@@ -7,6 +7,7 @@ from os import PathLike
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Union
 
+from ..camera_defaults import DEFAULT_VERTICAL_FOV
 from ..dataset.paths import dataset_path
 from ..route_batches import route_inputs
 
@@ -52,6 +53,7 @@ class CaptureConfig:
     variant_id: int = 0
     append: bool = False
     return_to_start: bool = False
+    fov: float = DEFAULT_VERTICAL_FOV  # Vertical field of view in degrees.
 
     def __post_init__(self) -> None:
         base = Path(self.map_dir).expanduser().resolve()
@@ -64,6 +66,9 @@ class CaptureConfig:
         for name in ("render_width", "render_height", "max_steps", "max_steps_without_progress"):
             if getattr(self, name) <= 0:
                 raise ValueError(name + " must be positive.")
+        if type(self.fov) not in (float, int) or not 0 < self.fov < 180:
+            raise ValueError("fov must be a finite vertical angle in (0, 180) degrees.")
+        self.fov = float(self.fov)
         if self.warmup_steps < 1:
             raise ValueError("warmup_steps must be at least 1.")
         if not 0 <= self.time_of_day < 24000:

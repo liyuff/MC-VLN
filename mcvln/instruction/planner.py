@@ -1,5 +1,23 @@
-"""Conservative compression of straight anchor intervals, after task annotation."""
+"""Plan landmark references before rendering and merge only safe straight runs."""
+from pathlib import Path
+
 from .intervals import can_merge
+from .landmarks import LandmarkPlanner
+
+
+def build_planner(scene, manifest, settings, legacy):
+    """Pin the resolved mode for saved-file replay, even if the map moves."""
+    if legacy or settings["landmark_mode"] == "legacy":
+        settings["landmark_mode"] = "legacy"
+        return None
+    voxels = Path(settings["map_dir"]) / "voxels.npz"
+    if settings["landmark_mode"] == "auto":
+        settings["landmark_mode"] = "voxel" if scene.buildings and voxels.is_file() else "semantic"
+    index = None
+    if settings["landmark_mode"] == "voxel":
+        from .visibility import VisibilityIndex
+        index = VisibilityIndex(manifest, voxels, **settings["visibility"])
+    return LandmarkPlanner(scene, settings["visibility"]["landmark_max_distance"], index)
 
 
 def _straight_run(parts, events):

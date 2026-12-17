@@ -648,6 +648,7 @@ def extract_events(
     heading_window: int = 3,
     straight_angle: float = 30.0,
     legacy: bool = False,
+    planned: bool = False,
 ) -> List[NavigationEvent]:
     """提取单条完整路线的事件，输入数据保持不变。
 
@@ -657,7 +658,8 @@ def extract_events(
     这些参数控制事件生成规则，不执行输入正确性或可见性核验。
     legacy=True 仅用于原版指令的复验，按 v1 的分类和字段复现事件。
 
-    点事件按路径下标排序；同一下标先 JUNCTION，再按建筑 ID 排列
+    planned=True 时加入去程 BYPASS 和 JUMP，是否提示由语言层决定。
+    点事件按路径下标排序；同一下标先列路口或障碍，再按建筑 ID 排列
     PASS_BUILDING，最后 ARRIVE。FOLLOW 填充点事件之间的行走区间。
     起点与终点建筑不生成 PASS；每栋沿途建筑最多生成一次 PASS。
     """
@@ -674,8 +676,17 @@ def extract_events(
     if include_pass_buildings:
         excluded = {target["building_id"] for target in (start, goal) if target.get("building_id") is not None}
         marks.extend(_pass_events(path, scene, excluded, pass_distance, heading_window, legacy))
+    if planned:
+        for item in route.get("obstacles", ()):
+            index = item["path_index"]
+            if index < route.get("turnaround_index", len(path) - 1):
+                slots = {"side": item["side"]} if item["kind"] == "bypass" else {}
+                marks.append(NavigationEvent(
+                    "", item["kind"].upper(), index, (index, index), path[index], slots,
+                    {"obstacle_id": item["obstacle_id"], "road_segment_id": item["road_segment_id"]},
+                ))
     marks.append(_arrival(route, path, goal, scene, legacy))
-    priority = {"JUNCTION": 0, "PASS_BUILDING": 1, "ARRIVE": 2}
+    priority = {"JUNCTION": 0, "BYPASS": 0, "JUMP": 0, "PASS_BUILDING": 1, "ARRIVE": 2}
     marks.sort(key=lambda event: (event.route_index, priority[event.type], str(event.source_ids.get("building_id", ""))))
 
     events = []

@@ -12,7 +12,7 @@
 generate_instructions 读取 manifest.json、选定批次的路线和模板，
 完成全部路线后写入对应的指令文件。实际路径由配置决定。
 generate_from_data 接收已加载的数据，只返回结果；可随后调用 result.save()。
-每条路线及全部语言版本在保存前做一致性校验。通行性、可见性和回放需另行检查。
+每条路线及全部语言版本在保存前做一致性校验。体素模式估计视线，画面辨识度需另行检查。
 
 路线输入明确支持三种外层形式：
 * [route, ...] 或内存中的路线迭代器；
@@ -45,7 +45,8 @@ from .events import build_scene_context, extract_events
 from .language import load_templates, render_variants
 from .obstacles import add_obstacle_hints, validate_obstacles
 from .return_to_start import add_return_cue
-from .planner import merge_straights
+from .planner import build_planner, merge_straights
+from .landmarks import sentence_mentions
 from .validation import check_record, check_route
 
 
@@ -200,6 +201,7 @@ def generate_from_data(
     anchor_records = _shared_anchors(anchors if anchors is not None else batch_anchors)
     library = load_templates(config.templates_path) if templates is None else templates
     scene = build_scene_context(manifest)
+    planner = build_planner(scene, manifest, settings, legacy)
     generated_routes: List[Dict[str, Any]] = []
     seen = set()
     if not route_records:
@@ -217,7 +219,11 @@ def generate_from_data(
             seen.add((world_id, route_id))
             check_route(route, anchor_records, scene)
             validate_obstacles(route, None, manifest)
-            events = extract_events(route, scene, anchors=anchor_records, legacy=legacy)
+            planned = planner is not None and bool(
+                route.get("edge_distances") or len(route.get("anchor_ids") or []) >= 2)
+            events = extract_events(route, scene, anchors=anchor_records, legacy=legacy, planned=planned)
+            if planned:
+                planner.plan(route, events)
             variants = render_variants(
                 events, library,
                 world_id=world_id,
@@ -246,9 +252,16 @@ def generate_from_data(
         try:
             if config.return_to_start:
                 add_return_cue(route, record)
-            add_obstacle_hints(route, record, config)
+            add_obstacle_hints(route, record, config, planned=planned)
             if config.granularity == "decision":
                 merge_straights(route, record)
+            if planned:
+                for variant in record["instructions"]:
+                    variant["landmark_planning"] = dict(
+                        mode=settings["landmark_mode"], **settings["visibility"])
+                    for sentence in variant["sentences"]:
+                        window = record["events"][slice(*sentence["event_span"])]
+                        sentence["landmark_mentions"] = sentence_mentions(window)
             check_record(route, record, config)
         except (KeyError, ValueError, IndexError, TypeError) as error:
             raise InstructionGenerationError(world_id, route_id, error) from error

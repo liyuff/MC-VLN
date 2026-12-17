@@ -32,6 +32,8 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--variant-id", type=int, default=0, help="English instruction variant to store.")
     parser.add_argument("--render-width", type=int, default=640)
     parser.add_argument("--render-height", type=int, default=360)
+    parser.add_argument("--fov", type=float, default=CaptureConfig.fov,
+                        help="Fixed vertical field of view in degrees.")
     parser.add_argument("--time-of-day", type=int, default=6000)
     parser.add_argument("--weather", choices=("clear", "rain", "thunder"), default="clear")
     parser.add_argument("--initial-pitch", type=float, default=0.0)

@@ -258,6 +258,11 @@ def _spatial_match(window, target, landmark, groups, patterns):
         else:
             slots.update(landmark_ref=ref, landmark_event_id=landmark["event_id"])
     if target["type"] == "ARRIVE":
+        if "distance_goal" in target["metadata"]:
+            distance = target["metadata"]["distance_goal"]
+            slots["distance_ref"] = f"{distance} block" + ("s" if distance != 1 else "")
+            choice = {"template_id": "distance_stop", "text": "Continue straight for {distance_ref} and stop."}
+            return [_GroupMatch("DISTANCE_STOP", len(window), (choice,), slots)]
         goal = facts.get("building_ref") or facts.get("goal_ref")
         if not goal:
             return None
@@ -308,6 +313,7 @@ def _edge_matches(
     # 每段最多提及一处可指称的地标。路口同位置的地标用于限定路口，
     # 不把它说成到达路口前已经经过的建筑。
     landmarks = [e for e in window if e["type"] == "PASS_BUILDING"
+                 and e["metadata"].get("landmark", {}).get("status", "selected") == "selected"
                  and e["slots"]["building_ref"] != "the building"]
     landmark = landmarks[-1] if landmarks else None
     # A sparse edge may contain several mandatory maneuvers. Keep the full

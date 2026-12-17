@@ -18,7 +18,7 @@ import json
 import sys
 from typing import Optional, Sequence
 
-from .config import InstructionConfig
+from .config import InstructionConfig, VISIBILITY_DEFAULTS
 from .generator import generate_instructions
 from .verify import verify_instructions
 
@@ -87,6 +87,13 @@ def _build_parser() -> argparse.ArgumentParser:
         "--granularity", choices=("anchor", "decision"), default="anchor",
         help="Use one sentence per anchor interval or combine consecutive straight intervals.",
     )
+    parser.add_argument("--landmark-mode", choices=("auto", "voxel", "semantic"), default="auto",
+                        help="Use voxels.npz when present, require it, or check semantics alone.")
+    for key, default in VISIBILITY_DEFAULTS.items():
+        flag = key if key not in ("width", "height", "pitch", "vertical_fov") else "visibility_" + key
+        parser.add_argument("--" + flag.replace("_", "-"), dest=key, default=default,
+                            type=_positive_int if key in ("width", "height", "visibility_sample_step") else float,
+                            help="Camera or landmark filter parameter in blocks, pixels or degrees.")
     parser.add_argument(
         "--obstacle-hint", choices=("off", "on", "mixed"), default="off",
         help="Mention jumps and bypasses on no routes, all routes, or a seeded sample of routes.",
@@ -127,6 +134,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             obstacle_hint=args.obstacle_hint,
             hint_probability=args.hint_probability,
             granularity=args.granularity,
+            landmark_mode=args.landmark_mode,
+            visibility={key: getattr(args, key) for key in VISIBILITY_DEFAULTS},
         )
         if args.verify_only:
             receipt = verify_instructions(config)

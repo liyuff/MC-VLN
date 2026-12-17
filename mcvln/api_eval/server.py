@@ -109,8 +109,11 @@ def initial_observation(sample, replay, stack):
             return None, Observation(image.copy(), Pose(**first["pose"]), 0)
 
     # Only use recorded render parameters. Never import a factory from a dataset.
-    recorded = sample["capture"]["config"]
-    fields = ("seed", "render_width", "render_height", "time_of_day", "weather",
+    capture = sample["capture"]
+    recorded = dict(capture["config"])
+    # Captures predating configurable FOV used a fixed 70-degree camera.
+    recorded.setdefault("fov", capture.get("backend", {}).get("fov", 70.0))
+    fields = ("seed", "render_width", "render_height", "fov", "time_of_day", "weather",
               "initial_pitch", "warmup_steps", "arrival_radius", "height_tolerance")
     config = CaptureConfig(sample["world_dir"], world_dir="save",
                            **{k: recorded[k] for k in fields if k in recorded})

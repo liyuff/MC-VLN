@@ -6,6 +6,7 @@ import re
 
 from .events import _anchor_lookup
 from .intervals import can_merge
+from .landmarks import sentence_mentions
 from .obstacles import check_obstacle_hints, route_hint
 from .return_to_start import RETURN_CUE, TASK
 
@@ -148,6 +149,18 @@ def check_sentence_windows(route, variant, events, ends, returning):
         if (first != cursor or not first < last <= len(events)
                 or sentence["event_ids"] != [e["event_id"] for e in window]):
             raise ValueError(f"{name}: missing, repeated or out-of-order events")
+        if variant.get("landmark_planning"):
+            mentions = sentence_mentions(window)
+            if sentence.get("landmark_mentions", []) != mentions:
+                raise ValueError(f"{name}: landmark mentions do not match the selected events")
+            for event in window:
+                info = event["metadata"].get("landmark")
+                if not info or info["status"] != "selected":
+                    continue
+                visible = info["expected_visible_span"]
+                if (not info["unique"] or (variant["landmark_planning"]["mode"] == "voxel"
+                        and not (visible and 0 <= visible[0] < visible[1] < event["route_index"]))):
+                    raise ValueError(f"{name}: ambiguous landmark or invalid visibility window")
         span = [window[0]["path_span"][0], window[-1]["path_span"][1]]
         if (sentence["path_span"] != span
                 or (granularity == "decision" and window[0]["type"] not in ("FOLLOW", "RETURN_TO_START"))
@@ -198,6 +211,6 @@ def check_record(route, record, config):
             check_sentence_windows(route, variant, events, ends, returning)
             if variant.get("obstacle_hint") is not record.get("obstacle_hint"):
                 raise ValueError("Inconsistent obstacle_hint across variants")
-            check_obstacle_hints(route, variant)
+            check_obstacle_hints(route, variant, events=events)
         except ValueError as exc:
             raise ValueError(f"variant {i}: {exc}") from exc

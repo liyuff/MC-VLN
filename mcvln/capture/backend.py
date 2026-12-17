@@ -184,7 +184,7 @@ class MineStudioBackend:
         spec = HumanSurvival(
             load_filename=escape(str(archive_path)),
             resolution=(self.config.render_width, self.config.render_height),
-            fov_range=[70.0, 70.0],
+            fov_range=[self.config.fov, self.config.fov],
             gamma_range=[2.0, 2.0],
             guiscale_range=[1, 1],
             cursor_size_range=[16, 16],
@@ -376,7 +376,7 @@ class MineStudioBackend:
             "rgb_source": "raw_obs.pov",
             "pose_source": "raw_obs.player_pos.{x,y,z,yaw,pitch}",
             "render_size": [self.config.render_width, self.config.render_height],
-            "fov": 70.0,
+            "fov": self.config.fov,
             "gamma": 2.0,
             "seed": self.config.seed,
             "warmup_steps": self.config.warmup_steps,

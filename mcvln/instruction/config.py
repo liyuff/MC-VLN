@@ -17,20 +17,28 @@ map_dir 相对构造配置时的工作目录解析。显式传入的其他相对
 from __future__ import annotations
 
 from dataclasses import dataclass
+from math import isfinite
 from os import PathLike
 from pathlib import Path
 from secrets import randbits
 from typing import Any, Dict, Optional, Union
 
 if __package__ == "instruction":
+    from camera_defaults import DEFAULT_VERTICAL_FOV
     from route_batches import route_inputs
 else:
+    from ..camera_defaults import DEFAULT_VERTICAL_FOV
     from ..route_batches import route_inputs
 
 
 __all__ = ["InstructionConfig"]
 
 PathInput = Union[str, PathLike[str]]
+
+VISIBILITY_DEFAULTS = dict(landmark_max_distance=24, visibility_lookahead=16,
+                           visibility_sample_step=1, min_visible_ratio=0.25,
+                           min_visible_distance=3, width=640, height=360, pitch=0.0,
+                           vertical_fov=DEFAULT_VERTICAL_FOV)
 
 
 def _resolve_path(
@@ -70,6 +78,8 @@ class InstructionConfig:
     obstacle_hint: str = "off"
     hint_probability: float = 0.5
     granularity: str = "anchor"
+    landmark_mode: str = "auto"
+    visibility: Optional[Dict[str, Any]] = None
 
     def __post_init__(self) -> None:
         map_dir = Path(self.map_dir).expanduser().resolve()
@@ -93,6 +103,18 @@ class InstructionConfig:
             raise ValueError("hint_probability must be between 0 and 1")
         if self.granularity not in ("anchor", "decision"):
             raise ValueError("granularity must be anchor or decision")
+        if self.landmark_mode not in ("auto", "voxel", "semantic", "legacy"):
+            raise ValueError("invalid landmark_mode")
+        if self.visibility is not None and not isinstance(self.visibility, dict):
+            raise ValueError("visibility must be a dictionary")
+        v = self.visibility = {**VISIBILITY_DEFAULTS, **(self.visibility or {})}
+        if (v.keys() != VISIBILITY_DEFAULTS.keys()
+                or any(type(x) not in (int, float) or not isfinite(x) for x in v.values())
+                or any(type(v[k]) is not int or v[k] < 1 for k in ("width", "height", "visibility_sample_step"))
+                or min(v["landmark_max_distance"], v["visibility_lookahead"], v["min_visible_distance"]) <= 0
+                or not 0 < v["min_visible_ratio"] <= 1 or not -90 <= v["pitch"] <= 90
+                or not 0 < v["vertical_fov"] < 180):
+            raise ValueError("invalid visibility settings")
 
     @classmethod
     def from_map_dir(
@@ -136,6 +158,8 @@ class InstructionConfig:
             "num_variants": self.num_variants,
             "combine_probability": self.combine_probability,
             "granularity": self.granularity,
+            "landmark_mode": self.landmark_mode,
+            "visibility": dict(self.visibility),
             **({"return_to_start": True} if self.return_to_start else {}),
             **({"obstacle_hint": self.obstacle_hint, "hint_probability": self.hint_probability}
                if self.obstacle_hint != "off" or self.hint_probability != 0.5 else {}),

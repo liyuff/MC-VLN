@@ -192,6 +192,7 @@ def verify_capture(root, row):
     from ..capture import CaptureConfig, Pose, RouteFollower
     from ..capture.obstacles import check_crossings
     from ..instruction.obstacles import check_obstacle_hints
+    from .landmarks import measure_recording, quality
     sample = _load(root, row)
     route, inst = sample["route"], sample["instruction"]
     cap, meta, timing = sample["capture_dir"], sample["capture"], sample["alignment"]
@@ -201,7 +202,7 @@ def verify_capture(root, row):
             ("frames", "states.jsonl", "actions.jsonl", "alignment.json"), "Non-portable recording paths")
     _check_labels(route, inst, timing, n)
     config = CaptureConfig(map_dir=sample["world_dir"], world_dir="save", **meta["config"])
-    check_obstacle_hints(route, inst)
+    check_obstacle_hints(route, inst, events=timing["events"])
     obstacles = route.get("obstacles", ())
     follower = RouteFollower(route["path_world"], config, obstacles)
     positions, jumps = [], []
@@ -253,6 +254,10 @@ def verify_capture(root, row):
     report = dict(status="passed", capture_id=row["capture_id"], num_frames=n, num_actions=n-1,
                   num_sentences=len(inst["sentences"]), final_error_xz=round(math.hypot(pose.x-x, pose.z-z), 5),
                   frames_sha256_tree=digest.hexdigest(), sha256=checksums)
+    evidence = measure_recording(sample)
+    require(timing.get("landmark_visibility") == evidence, "Landmark exposure differs from recorded poses")
+    if evidence is not None:
+        report["landmark_quality"] = quality(evidence)
     if obstacles:
         passages = check_crossings(route, positions, jumps, hinted=inst["obstacle_hint"],
                                    turnaround=timing.get("turnaround_frame"), expert=True)

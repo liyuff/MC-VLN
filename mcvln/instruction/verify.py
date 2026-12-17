@@ -50,6 +50,8 @@ def verify_instructions(config: InstructionConfig, *, anchors=None) -> dict:
     # Do not take file names from an untrusted instruction document. Use the
     # paths already resolved for this map/batch, including any CLI overrides.
     replay = replace(config, seed=seed, num_variants=count, combine_probability=probability,
+                     landmark_mode=settings.get("landmark_mode", "legacy"),
+                     visibility=settings.get("visibility"),
                      granularity=settings.get("granularity", "anchor"),
                      obstacle_hint=settings.get("obstacle_hint", "off"),
                      hint_probability=settings.get("hint_probability", 0.5))

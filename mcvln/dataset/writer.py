@@ -126,6 +126,8 @@ class DatasetWriter:
         identity = {k: route[k] for k in ("path_world", "anchor_ids", "edge_distances")}
         if inst.get("template_version") == "v2":
             identity["template_version"] = "v2"
+        if "landmark_planning" in inst:
+            identity["landmark_planning"] = inst["landmark_planning"]
         # A different sentence partition needs its own instruction and timing.
         # outbound_key still puts both versions in the same data split.
         if inst.get("granularity", "anchor") == "decision":
@@ -163,6 +165,13 @@ class DatasetWriter:
 
     def commit(self, row):
         folder = self.root / "captures" / row["capture_id"]
+        from .landmarks import measure_recording
+        sample = checks._load(self.root, row)
+        evidence = measure_recording(sample)
+        if evidence is not None:
+            timing = dict(sample["alignment"], landmark_visibility=evidence)
+            (folder / "alignment.json").write_text(
+                json.dumps(timing, ensure_ascii=False, indent=2, allow_nan=False) + "\n", encoding="utf-8")
         report = checks.verify_capture(self.root, row)
         _dump(folder / "validation.json", report)
         self.rows.append(row)
