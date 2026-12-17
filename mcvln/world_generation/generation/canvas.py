@@ -2,6 +2,7 @@
 
 import numpy as np
 
+from .geometry import layout_chunk_bounds
 from .rotator import read_template, rotated_blocks, world_entity
 
 GRASS = "minecraft:grass_block[snowy=false]"
@@ -9,15 +10,15 @@ GRASS = "minecraft:grass_block[snowy=false]"
 
 class VoxelCanvas:
     def __init__(self, spec, buildings, roads):
-        boxes = [b["footprint_xz"] for b in buildings] + [s["bbox_xz"] for s in roads["segments"]]
-        low = [(min(b["min"][i] for b in boxes) - spec.border_margin) // 16 * 16 for i in (0, 1)]
-        high = [(max(b["max"][i] for b in boxes) + spec.border_margin) // 16 * 16 + 15 for i in (0, 1)]
+        first, last = layout_chunk_bounds(buildings, roads, spec.border_margin)
+        ox, oz = (v * 16 for v in first)
+        width, depth = ((hi - lo + 1) * 16 for lo, hi in zip(first, last))
         top = max(b["bbox"]["max"][1] for b in buildings)
         height = max(32, ((top + 16) // 16) * 16)
         if height > 256:
             raise ValueError("building exceeds Minecraft world height")
-        self.origin = [low[0], 0, low[1]]
-        self.grid = np.zeros((high[0]-low[0]+1, height, high[1]-low[1]+1), dtype=np.uint16)
+        self.origin = [ox, 0, oz]
+        self.grid = np.zeros((width, height, depth), dtype=np.uint16)
         self.palette = []
         self._indices = {}
         self.entities = {}
@@ -31,7 +32,7 @@ class VoxelCanvas:
             box = segment["bbox_xz"]
             x, z = box["min"]
             xx, zz = box["max"]
-            self.grid[x-low[0]:xx-low[0]+1, y, z-low[1]:zz-low[1]+1] = road
+            self.grid[x-ox:xx-ox+1, y, z-oz:zz-oz+1] = road
 
     def index(self, state):
         if state not in self._indices:

@@ -10,11 +10,11 @@ import numpy as np
 from utils.nbt import read_root
 from obstacles import CLEARANCE, verify_obstacles
 from .anvil_exporter import DATA_VERSION, decode_region_blocks
-from .geometry import approach, overlaps, road_box
+from .geometry import approach, layout_chunk_bounds, overlaps, road_box
 from .layout import DISTRICT_SETBACK, INSTANCE_FIELDS, district_order, district_span
 from .sampler import district
 from .rotator import FORBIDDEN
-from .spec import DISTRICT_LAYOUTS, THEMES, TOPOLOGIES
+from .spec import DISTRICT_LAYOUTS, MIN_BORDER_MARGIN, THEMES, TOPOLOGIES
 
 
 def require(condition, message):
@@ -48,6 +48,12 @@ def _manifest(path):
     chunk_min = [lo[0] // 16, lo[2] // 16]
     chunk_max = [hi[0] // 16, hi[2] // 16]
     require(world["chunk_bounds"] == dict(min_chunk=chunk_min, max_chunk=chunk_max), "invalid chunk bounds")
+    margin = spec["border_margin"]
+    require(type(margin) is int and margin >= MIN_BORDER_MARGIN, "invalid border_margin")
+    first, last = layout_chunk_bounds(manifest["buildings"], manifest["road_network"], margin)
+    # Older saves may contain extra whole chunks. They must still cover the requested margin.
+    require(all(a <= b <= c <= d for a, b, c, d in zip(chunk_min, first, last, chunk_max)),
+            "world bounds do not cover the layout and border_margin")
     y = world["surface_y"]
     require(4 <= y <= 200 and world["feet_y"] == y+1 and spec["surface_y"] == y, "invalid surface_y")
     return manifest

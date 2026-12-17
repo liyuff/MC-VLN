@@ -32,6 +32,18 @@ def rotate_pos(pos, size, angle):
     raise ValueError(f"invalid rotation: {angle}")
 
 
+def layout_chunk_bounds(buildings, roads, margin):
+    """Smallest inclusive XZ chunk rectangle containing the layout and its margin."""
+    boxes = [b["footprint_xz"] for b in buildings]
+    boxes.extend(s["bbox_xz"] for s in roads["segments"])
+    if not boxes:
+        raise ValueError("cannot size a world without buildings or roads")
+    # Both box endpoints are occupied. Floor division also handles negative positions.
+    first = [(min(b["min"][i] for b in boxes) - margin) // 16 for i in (0, 1)]
+    last = [(max(b["max"][i] for b in boxes) + margin) // 16 for i in (0, 1)]
+    return first, last
+
+
 def overlaps(a, b, gap=0):
     """Closed XZ boxes; gap counts empty cells between their nearest edges."""
     return all(a["min"][i] <= b["max"][i] + gap and

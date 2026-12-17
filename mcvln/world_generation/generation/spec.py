@@ -12,6 +12,7 @@ from obstacles import MODES, DEFAULT_NODE_GAP, DEFAULT_SPACING, validate_setting
 from .block_registry import blocks_motion
 from .rotator import FORBIDDEN, format_block_state, parse_block_state
 
+MIN_BORDER_MARGIN = 4
 STYLES = ("desert", "plains", "savanna", "snowy", "taiga")
 THEMES = ("single_style", "mixed_style", "frontier_abandoned", "landmark_expedition")
 LEGACY_TOPOLOGIES = ("plaza_hub", "crossroads", "multi_cluster")
@@ -31,7 +32,7 @@ class WorldSpec:
     quota: dict = field(default_factory=dict)
     surface_y: int = 4
     road_block: str = "minecraft:grass_path"
-    border_margin: int = 16
+    border_margin: int = MIN_BORDER_MARGIN
     safe_lava: bool = False
     overwrite: bool = False
     district_layout: str = "auto"
@@ -48,7 +49,7 @@ class WorldSpec:
         if self.seed is None:
             self.seed = secrets.randbits(63)
         for key, low, high in (("seed", -(2**63), 2**63 - 1), ("building_count", 1, 60),
-                               ("surface_y", 4, 200), ("border_margin", 8, None),
+                               ("surface_y", 4, 200), ("border_margin", MIN_BORDER_MARGIN, None),
                                ("building_gap", 4, None)):
             value = getattr(self, key)
             if type(value) is not int or value < low or (high is not None and value > high):
@@ -86,6 +87,8 @@ class WorldSpec:
 
 def add_generate_args(parser):
     opts = parser.add_argument_group("世界生成参数")
+    opts.add_argument("--border-margin", type=int, default=argparse.SUPPRESS,
+                      help=f"建筑与道路外侧的最小留白，默认及下限为 {MIN_BORDER_MARGIN} 格，向外对齐到 16 格区块")
     opts.add_argument("--building-gap", type=int, default=argparse.SUPPRESS,
                       help="主体建筑占地边界之间的最小间距，默认 5 格，旧版 4 格")
     opts.add_argument("--obstacle-mode", choices=MODES, default=argparse.SUPPRESS,
@@ -99,8 +102,8 @@ def add_generate_args(parser):
     opts.add_argument("--district-layout", choices=("auto", *DISTRICT_LAYOUTS), default=argparse.SUPPRESS,
                       help="城乡相对位置，默认按种子随机选择")
     for name in ("library", "output-dir", "spec", "seed", "topology", "theme", "style",
-                 "building-count", "quota", "surface-y", "road-block", "border-margin"):
-        kind = int if name in {"seed", "building-count", "surface-y", "border-margin"} else str
+                 "building-count", "quota", "surface-y", "road-block"):
+        kind = int if name in {"seed", "building-count", "surface-y"} else str
         opts.add_argument("--" + name, type=kind, default=argparse.SUPPRESS)
     for name in ("safe-lava", "overwrite", "json-stdout"):
         opts.add_argument("--" + name, action="store_true", default=argparse.SUPPRESS)
