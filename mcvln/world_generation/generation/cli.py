@@ -17,7 +17,9 @@ def run(args):
     if getattr(args, "json_stdout", False):
         print(json.dumps(receipt, ensure_ascii=True))
     elif args.command == "generate":
-        print(f"地图生成完成：{receipt['building_count']} 栋建筑，目录 {receipt['output_dir']}")
+        styles = "、".join(f"{name} {count} 栋" for name, count in receipt["building_styles"].items())
+        print(f"地图生成完成，种子 {receipt['seed']}，共 {receipt['building_count']} 栋建筑（{styles}）")
+        print(f"地图目录 {receipt['output_dir']}")
     else:
         print(f"地图校验通过：{receipt['building_count']} 栋建筑，目录 {args.map_dir}")
 

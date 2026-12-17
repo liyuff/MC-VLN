@@ -1,5 +1,6 @@
 """Seeded selection with explicit keyword quotas ahead of theme preferences."""
 
+import random
 from collections import defaultdict
 from dataclasses import dataclass
 
@@ -19,6 +20,23 @@ class Pick:
     @property
     def prop(self):
         return self.record["worldgen_tier"] == "prop"
+
+
+def _single_style(spec, records, quotas):
+    """Choose one style that can supply both buildings and requested decorations."""
+    core = {r["style"] for r in records if r["worldgen_tier"] == "core_building"}
+    choices = [s for s in STYLES if s in core and spec.style in (None, s)]
+    for _, key, _, pool in quotas:
+        # Legacy landmarks without a style are available only via explicit quotas.
+        allowed = {r["style"] for r in pool}
+        if None not in allowed:
+            choices = [s for s in choices if s in allowed]
+        if not choices:
+            raise ValueError(f"no single style satisfies quota {key!r} with style={spec.style!r}")
+    if not choices:
+        raise ValueError(f"no core building templates for style={spec.style!r}")
+    # Replaying with the reported style must not shift the layout RNG.
+    return random.Random(f"style:{spec.seed}").choice(choices)
 
 
 def sample(spec, records, rng):
@@ -44,7 +62,19 @@ def sample(spec, records, rng):
     frontier = theme == "frontier_abandoned"
     if frontier and (not available or (spec.style and spec.style not in available)):
         raise ValueError(f"frontier_abandoned requires abandoned templates for style {spec.style!r}")
-    style = spec.style or rng.choice(available if frontier else STYLES)
+    quotas = []
+    for key, count in sorted(spec.quota.items()):
+        if count:
+            pool = [r for r in regular if key in r["keywords"]]
+            if not pool and regular is not records:
+                pool = [r for r in records if key in r["keywords"]]
+            if not pool:
+                raise ValueError(f"no templates match quota keyword {key!r}")
+            quotas.append((len(pool), key, count, pool))
+    if theme == "single_style":
+        style = _single_style(spec, records, quotas)
+    else:
+        style = spec.style or rng.choice(available if frontier else STYLES)
     abandoned = [r for r in abandoned if r["style"] == style]
     styles = [style]
     if theme == "mixed_style":
@@ -68,16 +98,9 @@ def sample(spec, records, rng):
         picks.append(Pick(r, index))
         return r
 
-    quotas = []
-    for key, count in sorted(spec.quota.items()):
-        if count:
-            pool = [r for r in regular if key in r["keywords"]]
-            if not pool and regular is not records:
-                pool = [r for r in records if key in r["keywords"]]
-            if not pool:
-                raise ValueError(f"no templates match quota keyword {key!r}")
-            quotas.append((len(pool), key, count, pool))
     for _, key, count, pool in sorted(quotas):
+        if theme == "single_style":
+            pool = [r for r in pool if r["style"] in (style, None)]
         if frontier and full_quota and not any(p.record["abandoned"] for p in picks):
             compatible = [r for r in abandoned if key in r["keywords"]]
             if compatible:

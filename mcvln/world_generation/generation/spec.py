@@ -24,10 +24,10 @@ DISTRICT_LAYOUTS = ("rural_west", "rural_east", "rural_north", "rural_south", "r
 class WorldSpec:
     output_dir: Path | None = None
     library: Path = DEFAULT_OUTPUT
-    seed: int | None = 42
+    seed: int | None = None
     topology: str = "plaza_grid"
     theme: str = "single_style"
-    style: str | None = "plains"
+    style: str | None = None
     building_count: int = 60
     quota: dict = field(default_factory=dict)
     surface_y: int = 4
@@ -87,6 +87,12 @@ class WorldSpec:
 
 def add_generate_args(parser):
     opts = parser.add_argument_group("世界生成参数")
+    opts.add_argument("--seed", type=int, default=argparse.SUPPRESS,
+                      help="世界种子，省略时每次随机生成，实际值写入 manifest.json")
+    opts.add_argument("--theme", choices=(*THEMES, "auto"), default=argparse.SUPPRESS,
+                      help="默认 single_style，每张地图只用一种建筑风格")
+    opts.add_argument("--style", choices=STYLES, default=argparse.SUPPRESS,
+                      help="指定建筑风格，省略时根据世界种子和模板配额随机选择")
     opts.add_argument("--border-margin", type=int, default=argparse.SUPPRESS,
                       help=f"建筑与道路外侧的最小留白，默认及下限为 {MIN_BORDER_MARGIN} 格，向外对齐到 16 格区块")
     opts.add_argument("--building-gap", type=int, default=argparse.SUPPRESS,
@@ -101,9 +107,8 @@ def add_generate_args(parser):
                       help="障碍中心与任一道路节点的最小格数，默认 11，至少 9")
     opts.add_argument("--district-layout", choices=("auto", *DISTRICT_LAYOUTS), default=argparse.SUPPRESS,
                       help="城乡相对位置，默认按种子随机选择")
-    for name in ("library", "output-dir", "spec", "seed", "topology", "theme", "style",
-                 "building-count", "quota", "surface-y", "road-block"):
-        kind = int if name in {"seed", "building-count", "surface-y"} else str
+    for name in ("library", "output-dir", "spec", "topology", "building-count", "quota", "surface-y", "road-block"):
+        kind = int if name in {"building-count", "surface-y"} else str
         opts.add_argument("--" + name, type=kind, default=argparse.SUPPRESS)
     for name in ("safe-lava", "overwrite", "json-stdout"):
         opts.add_argument("--" + name, action="store_true", default=argparse.SUPPRESS)

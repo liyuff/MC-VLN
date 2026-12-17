@@ -2,6 +2,7 @@
 
 import json
 import re
+from collections import Counter
 from itertools import combinations
 from pathlib import Path
 
@@ -251,6 +252,8 @@ def verify_generated_map(map_dir):
     result = dict(status="ok", seed=manifest["seed"], topology=manifest["topology"], theme=manifest["theme"],
                   building_count=spec["building_count"], prop_count=len(by_id)-spec["building_count"],
                   world_bounds=world["bounds"])
+    result["building_styles"] = dict(Counter(b["style"] or "unclassified" for b in by_id.values()
+                                            if b["worldgen_tier"] != "prop"))
     if manifest["road_network"].get("obstacles"):
         result.update(obstacle_mode=manifest["road_network"]["obstacle_mode"],
                       obstacle_count=len(manifest["road_network"]["obstacles"]))
