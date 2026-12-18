@@ -14,12 +14,11 @@ BYPASS_SIDES = ("left", "right", "either", "random")
 class RouteConfig:
     """长距离路线生成参数。
 
-    路线生成模块读取二维可通行地图和世界语义清单，
+    路线生成模块只读取世界语义清单，
     在经过验证的特征锚点图上生成长路线。
     """
 
     # 输入文件
-    map_path: str | Path
     manifest_path: str | Path
 
     # 地图元数据
@@ -63,12 +62,11 @@ class RouteConfig:
         x, _, z = world["bounds"]["min"]
         feet_y = world["feet_y"]
         options.setdefault("output_dir", directory / "routes")
-        return cls(map_path=directory / "walkable_map.json", manifest_path=manifest,
+        return cls(manifest_path=manifest,
                    origin=(x, feet_y, z), world_id=directory.name, feet_y=feet_y, **options)
 
     def __post_init__(self):
         """统一路径类型，并检查配置参数。"""
-        self.map_path = Path(self.map_path)
         self.manifest_path = Path(self.manifest_path)
         self.output_dir = self.manifest_path.parent / "routes" if self.output_dir is None else Path(self.output_dir)
 
@@ -76,9 +74,6 @@ class RouteConfig:
 
     def _validate(self):
         """检查配置参数是否合法。"""
-        if self.map_path.suffix not in {".json", ".npy"}:
-            raise ValueError("map_path must point to a .json or .npy file")
-
         if self.manifest_path.suffix != ".json":
             raise ValueError("manifest_path must point to a .json file")
 

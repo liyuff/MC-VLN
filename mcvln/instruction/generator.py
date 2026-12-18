@@ -43,7 +43,7 @@ from urllib.parse import quote
 from .config import InstructionConfig
 from .events import build_scene_context, extract_events
 from .language import load_templates, render_variants
-from .obstacles import add_obstacle_hints, validate_obstacles
+from .obstacles import ObstacleIndex, add_obstacle_hints, validate_obstacles
 from .return_to_start import add_return_cue
 from .planner import build_planner, merge_straights
 from .landmarks import sentence_mentions
@@ -207,6 +207,7 @@ def generate_from_data(
     if not route_records:
         raise ValueError("Cannot publish instructions for an empty route batch.")
 
+    obstacle_index = None
     for route in route_records:
         route_id = str(route["route_id"])
         route_world_id = route.get("world_id")
@@ -218,7 +219,9 @@ def generate_from_data(
                 raise ValueError("Duplicate route_id in the same world")
             seen.add((world_id, route_id))
             check_route(route, anchor_records, scene)
-            validate_obstacles(route, None, manifest)
+            if obstacle_index is None:
+                obstacle_index = ObstacleIndex(manifest)
+            validate_obstacles(route, obstacle_index)
             planned = planner is not None and bool(
                 route.get("edge_distances") or len(route.get("anchor_ids") or []) >= 2)
             events = extract_events(route, scene, anchors=anchor_records, legacy=legacy, planned=planned)

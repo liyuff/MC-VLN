@@ -5,43 +5,48 @@ from hashlib import sha256
 import json
 
 if __package__:
+    from .navigation import NavigationGeometry
     from .world_generation.obstacles import CLEARANCE, verify_obstacles
 else:
+    from navigation import NavigationGeometry
     from world_generation.obstacles import CLEARANCE, verify_obstacles
 
 
-def _lanes(obstacle, walk):
-    """Check the actual occupied cells and record traversable lanes in world axes."""
+def _lanes(obstacle, geometry, segment):
+    """Check straight approaches and side lanes against the declared road and occupancy."""
     dx, dz = (1, 0) if obstacle["axis"] == "x" else (0, 1)
-    if walk is None:  # Language generation can validate labels without a physical grid.
-        return {(dz, -dx), (-dz, dx)}
-    ox, oy, oz = walk["origin"]
-    grid = walk["grid"]
-    x, y, z = obstacle["center"]
+    if geometry is None:  # Minimal in-memory language fixtures have no world bounds.
+        return set() if obstacle["kind"] == "jump" else {(dz, -dx), (-dz, dx)}
+    ox, _, oz = geometry.origin
+    x, _, z = obstacle["center"]
+    box = segment["bbox_xz"]
+    (x0, z0), (x1, z1) = box["min"], box["max"]
 
-    def cell(a, b):
-        i, j = a - ox, b - oz
-        if not (0 <= j < len(grid) and 0 <= i < len(grid[j]) and oy == y):
-            raise ValueError(f"{obstacle['obstacle_id']}: obstacle outside walkable map")
-        return grid[j][i]
+    def clear(a, b):
+        return x0 <= a <= x1 and z0 <= b <= z1 and geometry.is_clear((a-ox, b-oz))
 
-    if any(cell(a, b) != 0 for a, _, b in obstacle["blocks"]):
-        raise ValueError(f"{obstacle['obstacle_id']}: obstacle missing from physical grid")
-    if any(cell(x + dx*t, z + dz*t) != 1 for t in range(-CLEARANCE, CLEARANCE + 1) if t):
+    if any(not (x0 <= a <= x1 and z0 <= b <= z1) for a, _, b in obstacle["blocks"]):
+        raise ValueError(f"{obstacle['obstacle_id']}: obstacle outside its road")
+    if any(not clear(x + dx*t, z + dz*t) for t in range(-CLEARANCE, CLEARANCE + 1) if t):
         raise ValueError(f"{obstacle['obstacle_id']}: obstructed approach or landing")
     if obstacle["kind"] == "jump":
         return set()
     return {(sx, sz) for sx, sz in ((dz, -dx), (-dz, dx))
-            if all(cell(x + sx + dx*t, z + sz + dz*t) == 1 for t in range(-4, 5))}
+            if all(clear(x + sx + dx*t, z + sz + dz*t) for t in range(-4, 5))}
 
 
 class ObstacleIndex:
     """Index fixed sites once per world. Only validated centers can be virtual steps."""
 
-    def __init__(self, manifest, walk):
-        sites = verify_obstacles(manifest.get("road_network", {}))
+    def __init__(self, manifest, geometry=None):
+        roads = manifest.get("road_network", {})
+        if geometry is None and roads.get("obstacles") and "bounds" in manifest.get("world", {}):
+            geometry = NavigationGeometry(manifest)
+        sites = geometry.sites if geometry is not None else verify_obstacles(roads)
         self.centers = {tuple(o["center"]): o for o in sites}
-        self.lanes = {o["obstacle_id"]: _lanes(o, walk) for o in sites}
+        segments = {s["segment_id"]: s for s in roads["segments"]} if sites else {}
+        self.lanes = {o["obstacle_id"]: _lanes(o, geometry, segments[o["road_segment_id"]])
+                      for o in sites}
         # An offset centerline must not silently hide a crossing from the labels.
         self.sections = {}
         for (x, y, z), site in self.centers.items():
@@ -118,10 +123,9 @@ def mirror_obstacles(obstacles, turnaround):
     return result
 
 
-def validate_obstacles(route, walk, manifest):
+def validate_obstacles(route, index):
     """Check completeness, world data, approach direction and physical lane feasibility."""
     try:
-        index = ObstacleIndex(manifest, walk)
         events = list(index.encounters(route))
         labels = route.get("obstacles", [])
         if not isinstance(labels, list) or len(events) != len(labels):

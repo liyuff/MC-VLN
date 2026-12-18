@@ -11,6 +11,7 @@ import numpy as np
 from utils.nbt import read_root
 from obstacles import CLEARANCE, verify_obstacles
 from .anvil_exporter import DATA_VERSION, decode_region_blocks
+from .canvas import GRASS
 from .geometry import approach, layout_chunk_bounds, overlaps, road_box
 from .layout import DISTRICT_SETBACK, INSTANCE_FIELDS, district_order, district_span
 from .sampler import district
@@ -216,6 +217,29 @@ def _buildings(manifest, by_id, segments):
                 f"footprint spacing: {a['instance_id']} and {b['instance_id']}")
 
 
+def _outdoor_space(manifest, grid, ids):
+    """Side entrances may connect across open ground outside the road rectangles."""
+    world = manifest["world"]
+    ox, _, oz = world["bounds"]["min"]
+    y = world["surface_y"]
+    grass, road = ids[GRASS], ids[world["road_block"]]
+
+    def exceptions(volume):
+        ground = volume[:, y, :]
+        return (np.count_nonzero((ground != grass) & (ground != road))
+                + np.count_nonzero(volume[:, y+1:y+3, :]))
+
+    # _buildings has proved that footprints are disjoint and do not touch roads.
+    # _roads and _obstacle_voxels have already matched every declared block.
+    unexplained = exceptions(grid)
+    for building in manifest["buildings"]:
+        box = building["footprint_xz"]
+        (x, z), (xx, zz) = box["min"], box["max"]
+        unexplained -= exceptions(grid[x-ox:xx-ox+1, :, z-oz:zz-oz+1])
+    unexplained -= sum(len(o["blocks"]) for o in manifest["road_network"].get("obstacles", []))
+    require(unexplained == 0, "unexpected outdoor ground or unlisted obstacle outside roads")
+
+
 def _regions(save, world, grid, ids):
     lo, size = world["bounds"]["min"], world["bounds"]["size"]
     chunk_min, chunk_max = world["chunk_bounds"]["min_chunk"], world["chunk_bounds"]["max_chunk"]
@@ -246,6 +270,7 @@ def verify_generated_map(map_dir):
         segments = _roads(manifest, by_id, grid, road)
         _obstacle_voxels(manifest, grid, ids)
         _buildings(manifest, by_id, segments)
+        _outdoor_space(manifest, grid, ids)
         _regions(path / manifest["files"]["world_dir"], world, grid, ids)
     except (AttributeError, KeyError, IndexError, TypeError) as exc:
         raise ValueError(f"invalid map field: {exc}") from exc

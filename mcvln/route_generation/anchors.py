@@ -375,11 +375,11 @@ def extract_candidate_anchors(
 
 def validate_anchors(
     candidates: list[Anchor],
-    grid_map: Any,
+    geometry: Any,
     origin: tuple[int, int, int],
     feet_y: int,
 ) -> AnchorResult:
-    """检查锚点是否位于地图范围内且真实可通行。"""
+    """检查锚点是否位于地图范围内且避开建筑和障碍。"""
     if len(origin) != 3:
         raise ValueError("origin must contain three coordinates")
 
@@ -398,11 +398,11 @@ def validate_anchors(
 
         grid_pos = (wx - ox, wz - oz)
 
-        if not _in_bounds(grid_map, grid_pos):
-            issues.append(AnchorIssue(anchor.anchor_id, "outside walkable map bounds"))
+        if not geometry.in_bounds(grid_pos):
+            issues.append(AnchorIssue(anchor.anchor_id, "outside world bounds"))
             continue
 
-        if not _is_walkable(grid_map, grid_pos):
+        if not geometry.is_clear(grid_pos):
             issues.append(AnchorIssue(anchor.anchor_id, "anchor position is not walkable"))
             continue
 
@@ -425,39 +425,15 @@ def validate_anchors(
 
 def extract_and_validate_anchors(
     manifest: dict,
-    grid_map: Any,
+    geometry: Any,
     origin: tuple[int, int, int],
     feet_y: int,
 ) -> AnchorResult:
     """提取候选锚点并执行地图位置验证。"""
     extracted = extract_candidate_anchors(manifest, feet_y)
-    validated = validate_anchors(extracted.anchors, grid_map, origin, feet_y)
+    validated = validate_anchors(extracted.anchors, geometry, origin, feet_y)
     return AnchorResult(
         anchors=validated.anchors,
         issues=extracted.issues + validated.issues,
         skipped_entrances=extracted.skipped_entrances,
     )
-
-
-def _in_bounds(grid_map: Any, point: Point) -> bool:
-    if hasattr(grid_map, "in_bounds"):
-        return bool(grid_map.in_bounds(point))
-
-    grid = getattr(grid_map, "grid", None)
-    if grid is None:
-        raise TypeError("grid_map must provide in_bounds() or grid")
-
-    x, z = point
-    return 0 <= z < len(grid) and 0 <= x < len(grid[z])
-
-
-def _is_walkable(grid_map: Any, point: Point) -> bool:
-    if hasattr(grid_map, "is_walkable"):
-        return bool(grid_map.is_walkable(point))
-
-    grid = getattr(grid_map, "grid", None)
-    if grid is None:
-        raise TypeError("grid_map must provide is_walkable() or grid")
-
-    x, z = point
-    return bool(grid[z][x] == 1)

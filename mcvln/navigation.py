@@ -1,0 +1,73 @@
+"""Geometry of the verified superflat world, queried in local (x, z) coordinates."""
+
+if __package__:
+    from .world_generation.obstacles import verify_obstacles
+else:
+    from world_generation.obstacles import verify_obstacles
+
+
+class NavigationGeometry:
+    """Keep only rectangles and recorded obstacle positions, independent of world area."""
+
+    def __init__(self, manifest):
+        world = manifest["world"]
+        bounds = world["bounds"]
+        low, size = bounds["min"], bounds["size"]
+        y = world["feet_y"]
+        if (len(low) != 3 or len(size) != 3 or any(type(n) is not int for n in (*low, *size, y))
+                or min(size) < 1 or not low[1] < y < low[1] + size[1] - 1
+                or ("max" in bounds and bounds["max"] != [a+b-1 for a, b in zip(low, size)])
+                or world.get("surface_y", y-1) != y-1):
+            raise ValueError("Invalid navigation bounds or feet height")
+        ox, _, oz = low
+        self.origin = (ox, y, oz)
+        self.width, _, self.length = size
+        buildings = manifest.get("buildings", [])
+        self.footprints = []
+        for building in buildings.values() if isinstance(buildings, dict) else buildings:
+            box = building.get("footprint_xz") or building.get("bbox")
+            if box is None and "schema_version" not in manifest:
+                continue  # Legacy entrance-only records.
+            if not box:
+                raise ValueError("Missing building footprint")
+            lo, hi = box["min"], box["max"]
+            if (len(lo) not in (2, 3) or len(hi) != len(lo)
+                    or any(type(v) is not int for v in (*lo, *hi))
+                    or lo[0] > hi[0] or lo[-1] > hi[-1]):
+                raise ValueError("Invalid building footprint")
+            self.footprints.append((lo[0]-ox, lo[-1]-oz, hi[0]-ox, hi[-1]-oz))
+
+        roads = manifest["road_network"]
+        if roads.get("surface_y", y-1) != y-1:
+            raise ValueError("Road and world elevation disagree")
+        segments = roads.get("segments", [])
+        for segment in segments.values() if isinstance(segments, dict) else segments:
+            if "bbox_xz" not in segment:  # Older segments use centerline and width.
+                continue
+            box = segment["bbox_xz"]
+            (x0, z0), (x1, z1) = box["min"], box["max"]
+            if (any(type(v) is not int for v in (x0, z0, x1, z1))
+                    or not (ox <= x0 <= x1 < ox + self.width and oz <= z0 <= z1 < oz + self.length)):
+                raise ValueError(f"{segment.get('segment_id')}: road outside world bounds")
+        self.sites = verify_obstacles(roads)
+        self.blocked = {(x-ox, z-oz) for ob in self.sites for x, _, z in ob["blocks"]}
+        self.centers = {(x-ox, z-oz) for x, _, z in (ob["center"] for ob in self.sites)}
+        if any(not self._outdoors(point) for point in self.blocked):
+            raise ValueError("Obstacle outside the world or inside a building")
+
+    def in_bounds(self, point):
+        x, z = point
+        return 0 <= x < self.width and 0 <= z < self.length
+
+    def _outdoors(self, point):
+        x, z = point
+        return self.in_bounds(point) and not any(
+            a <= x <= b and c <= z <= d for a, c, b, d in self.footprints)
+
+    def is_clear(self, point):
+        """An anchor, approach or bypass must have real space to stand."""
+        return point not in self.blocked and self._outdoors(point)
+
+    def allows_step(self, point):
+        """Only a recorded center may act as a virtual step on a reference path."""
+        return point in self.centers or self.is_clear(point)

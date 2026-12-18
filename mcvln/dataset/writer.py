@@ -95,8 +95,7 @@ class DatasetWriter:
     def world(self, folder, save=None):
         src = Path(folder).resolve()
         manifest = read(src / "manifest.json")
-        walk = read(src / "walkable_map.json")
-        original = walk["world_id"]
+        original = src.name
         require(manifest["files"]["world_dir"] in ("world", "save"), "Invalid source world path")
         save = Path(save).resolve() if save else src / manifest["files"]["world_dir"]
         require(not self.root.is_relative_to(save.resolve()), "Dataset must be outside the world save")
@@ -107,18 +106,15 @@ class DatasetWriter:
             wid = f"world_{len(self.worlds)+1:06d}"
             dst = self.root / "worlds" / wid
             dst.mkdir()
-            walk["world_id"] = wid
             _dump(dst / "manifest.json", manifest)
-            _dump(dst / "walkable_map.json", walk)
             shutil.copyfile(src / "voxels.npz", dst / "voxels.npz")
             shutil.copytree(save, dst / "save", copy_function=shutil.copyfile)
             self.worlds[identity] = wid, checks.verify_world(dst, wid)
-        wid, grid = self.worlds[identity]
-        require(dict(walk, world_id=wid) == grid, "Mismatched walkable map")
-        return wid, original, grid
+        wid, scene = self.worlds[identity]
+        return wid, original, scene
 
     def prepare(self, world, route, prompts, settings, backend, variant=0):
-        wid, source_id, walk = world
+        wid, source_id, scene = world
         inst = _select(prompts, variant)
         require(source_id == route["world_id"] == inst["world_id"] and
                 route["route_id"] == inst["route_id"], "Source world/route mismatch")
@@ -143,7 +139,7 @@ class DatasetWriter:
         path = dict(route, world_id=wid, route_id=rid)
         label = dict(inst, world_id=wid, route_id=rid, instruction_id=iid)
         if new_route:
-            checks.check_path(walk, path, read(self.root / "worlds" / wid / "manifest.json"))
+            checks.check_path(scene, path)
             self.outbound[rid] = checks.outbound_key(path)
             dest.mkdir()
             _dump(dest / "route.json", path)

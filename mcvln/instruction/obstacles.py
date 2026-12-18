@@ -4,9 +4,9 @@ import hashlib
 import json
 
 if __package__ == "instruction":
-    from obstacle_labels import mirror_obstacles, validate_obstacles
+    from obstacle_labels import ObstacleIndex, mirror_obstacles, validate_obstacles
 else:
-    from ..obstacle_labels import mirror_obstacles, validate_obstacles
+    from ..obstacle_labels import ObstacleIndex, mirror_obstacles, validate_obstacles
 
 
 def route_hint(record, config):

@@ -8,16 +8,16 @@ from pathlib import Path
 import random
 from typing import Any
 
-import numpy as np
-
 from .anchors import Anchor, extract_and_validate_anchors
 from .config import RouteConfig
 from .road_graph import RoadEdge, RoadGraph, build_road_graph
 
 if __package__ == "route_generation":
+    from navigation import NavigationGeometry
     from obstacle_labels import ObstacleIndex
     from route_batches import reserve_output
 else:
+    from ..navigation import NavigationGeometry
     from ..obstacle_labels import ObstacleIndex
     from ..route_batches import reserve_output
 
@@ -35,57 +35,16 @@ class RouteGenerationResult:
     report_path: Path
 
 
-class _GridMap:
-    """二维可通行地图的轻量查询接口。"""
-
-    def __init__(self, grid: np.ndarray):
-        self.grid = grid
-        self.length, self.width = grid.shape
-
-    def in_bounds(self, point: Point) -> bool:
-        x, z = point
-        return 0 <= x < self.width and 0 <= z < self.length
-
-    def is_walkable(self, point: Point) -> bool:
-        x, z = point
-        return self.in_bounds(point) and bool(self.grid[z, x] == 1)
-
-
-def _load_inputs(config: RouteConfig) -> tuple[_GridMap, dict]:
-    """读取并检查可通行地图和世界语义清单。"""
-    if not config.map_path.is_file():
-        raise FileNotFoundError(f"Walkable map not found: {config.map_path}")
-
-    if not config.manifest_path.is_file():
-        raise FileNotFoundError(f"Manifest not found: {config.manifest_path}")
-
-    with config.manifest_path.open("r", encoding="utf-8") as f:
-        manifest = json.load(f)
-
+def _load_inputs(config: RouteConfig) -> tuple[NavigationGeometry, dict]:
+    """只读取世界生成阶段验收过的清单。"""
+    manifest = json.loads(config.manifest_path.read_text(encoding="utf-8"))
     if not isinstance(manifest, dict):
         raise ValueError("manifest.json must contain a JSON object")
-
-    if config.map_path.suffix == ".json":
-        data = json.loads(config.map_path.read_text(encoding="utf-8"))
-        world = manifest["world"]
-        x, _, z = world["bounds"]["min"]
-        width, _, length = world["bounds"]["size"]
-        origin = [x, world["feet_y"], z]
-        if (data["world_id"] != config.world_id or data["origin"] != origin
-                or list(config.origin) != origin or config.feet_y != origin[1]):
-            raise ValueError("walkable map world ID, origin or feet height mismatch")
-        grid = np.asarray(data["grid"])
-        if (grid.shape != (length, width)
-                or (data["length"], data["width"]) != (length, width)):
-            raise ValueError("walkable map dimensions disagree with the manifest")
-    else:
-        grid = np.load(config.map_path, allow_pickle=False)
-    if grid.ndim != 2 or 0 in grid.shape:
-        raise ValueError("walkable map must be a non-empty 2D array")
-    if grid.dtype.kind not in "buif" or not np.all((grid == 0) | (grid == 1)):
-        raise ValueError("walkable map must contain only 0 and 1")
-
-    return _GridMap(grid.astype(np.uint8, copy=False)), manifest
+    geometry = NavigationGeometry(manifest)
+    if (config.world_id != config.manifest_path.parent.resolve().name
+            or tuple(config.origin) != geometry.origin or config.feet_y != geometry.origin[1]):
+        raise ValueError("Manifest world ID, origin or feet height mismatch")
+    return geometry, manifest
 
 
 def _edge_path(
@@ -158,9 +117,9 @@ def _turn_issue(turns: list[Turn], gap: int) -> str | None:
 
 
 class _RoadIndex:
-    """缓存物理合法的有向路径。局部绕行始终与未屏蔽已走路段的原图比较。"""
+    """缓存符合路网和障碍约束的有向路径。局部绕行始终与未屏蔽已走路段的原图比较。"""
 
-    def __init__(self, graph: RoadGraph, grid_map: _GridMap,
+    def __init__(self, graph: RoadGraph, geometry: NavigationGeometry,
                  obstacles: ObstacleIndex | None = None, config: RouteConfig | None = None):
         self.obstacles = obstacles
         self.crossings = {}
@@ -172,7 +131,7 @@ class _RoadIndex:
                 if not edge.walkable or edge.distance < 1:
                     continue
                 path = _edge_path(edge, key, graph)
-                if not path or not all(grid_map.is_walkable(p) for p in path):
+                if not path or not all(geometry.allows_step(p) for p in path):
                     continue
                 if obstacles and obstacles.centers:
                     # A connector can share a road ID without crossing its center.
@@ -242,7 +201,7 @@ class _RoadIndex:
 
 def _search_anchor_path(
     graph: RoadGraph,
-    grid_map: _GridMap,
+    geometry: NavigationGeometry,
     start: str,
     goal: str,
     config: RouteConfig,
@@ -255,7 +214,7 @@ def _search_anchor_path(
     if start_pos is None or graph.anchors[goal].grid_pos is None:
         return None
 
-    index = index or _RoadIndex(graph, grid_map)
+    index = index or _RoadIndex(graph, geometry)
     distances, hops = index.bounds(goal)
     if start not in distances or distances[start] > config.max_steps:
         return None
@@ -394,7 +353,7 @@ def _validate_route(
     anchor_ids: list[str],
     path_grid: list[Point],
     graph: RoadGraph,
-    grid_map: _GridMap,
+    geometry: NavigationGeometry,
     config: RouteConfig,
     index: _RoadIndex | None = None,
 ) -> str | None:
@@ -415,9 +374,9 @@ def _validate_route(
         return "repeated_grid_position"
 
     for point in path_grid:
-        if not grid_map.in_bounds(point):
+        if not geometry.in_bounds(point):
             return "grid_position_out_of_bounds"
-        if not grid_map.is_walkable(point):
+        if not geometry.allows_step(point):
             return "grid_position_not_walkable"
 
     for a, b in zip(path_grid, path_grid[1:]):
@@ -430,7 +389,7 @@ def _validate_route(
             return "missing_anchor_position"
 
     # 检查锚点是否按序出现在完整轨迹中。
-    index = index or _RoadIndex(graph, grid_map)
+    index = index or _RoadIndex(graph, geometry)
     visits = []
     cursor = 0
     for anchor_id in anchor_ids:
@@ -460,7 +419,7 @@ def _make_route_record(
     edges: list[RoadEdge],
     edge_paths: list[tuple[Point, ...]],
     graph: RoadGraph,
-    grid_map: _GridMap,
+    geometry: NavigationGeometry,
     config: RouteConfig,
     index: _RoadIndex | None = None,
 ) -> tuple[dict | None, str | None]:
@@ -468,7 +427,7 @@ def _make_route_record(
     if path_grid is None:
         return None, "path_expansion_failed"
 
-    reason = _validate_route(anchor_ids, path_grid, graph, grid_map, config, index)
+    reason = _validate_route(anchor_ids, path_grid, graph, geometry, config, index)
     if reason is not None:
         return None, reason
 
@@ -513,7 +472,7 @@ def _make_route_record(
 
 def _generate_one_route(
     graph: RoadGraph,
-    grid_map: _GridMap,
+    geometry: NavigationGeometry,
     config: RouteConfig,
     rng: random.Random,
     route_index: int,
@@ -551,7 +510,7 @@ def _generate_one_route(
 
         search_result = _search_anchor_path(
             graph,
-            grid_map,
+            geometry,
             start,
             goal,
             config,
@@ -572,7 +531,7 @@ def _generate_one_route(
             edges=edges,
             edge_paths=edge_paths,
             graph=graph,
-            grid_map=grid_map,
+            geometry=geometry,
             config=config,
             index=index,
         )
@@ -599,7 +558,7 @@ def _generate_one_route(
 
 
 def generate_routes(config: RouteConfig) -> RouteGenerationResult:
-    """读取地图和 manifest，构建锚点图并批量生成长路线。
+    """读取 manifest，构建锚点图并批量生成长路线。
 
     输出：
         默认在地图的 routes/batch_XXXXXX/ 下写入路线和报告。
@@ -608,34 +567,26 @@ def generate_routes(config: RouteConfig) -> RouteGenerationResult:
     if not isinstance(config, RouteConfig):
         raise TypeError("config must be a RouteConfig")
 
-    grid_map, manifest = _load_inputs(config)
+    geometry, manifest = _load_inputs(config)
 
     anchor_result = extract_and_validate_anchors(
         manifest=manifest,
-        grid_map=grid_map,
+        geometry=geometry,
         origin=config.origin,
         feet_y=config.feet_y,
     )
 
-    obstacles = ObstacleIndex(manifest, {"grid": grid_map.grid, "origin": config.origin})
-    if obstacles.centers:
-        # Preserve the physical map. Path indices refer to the road centerline,
-        # including one virtual point for each verified jump or bypass.
-        grid_map = _GridMap(grid_map.grid.copy())
-        ox, _, oz = config.origin
-        for x, _, z in obstacles.centers:
-            grid_map.grid[z - oz, x - ox] = 1
-
+    obstacles = ObstacleIndex(manifest, geometry)
     graph = build_road_graph(
         manifest=manifest,
         anchors=anchor_result.anchors,
-        grid_map=grid_map,
+        geometry=geometry,
         origin=config.origin,
         feet_y=config.feet_y,
         max_connector_distance=getattr(config, "max_connector_distance", 3),
     )
 
-    index = _RoadIndex(graph, grid_map, obstacles, config)
+    index = _RoadIndex(graph, geometry, obstacles, config)
     rng = random.Random(config.seed)
     routes = []
     seen_routes: set[tuple] = set()
@@ -644,7 +595,7 @@ def generate_routes(config: RouteConfig) -> RouteGenerationResult:
     for route_index in range(1, config.num_routes + 1):
         route, failures = _generate_one_route(
             graph=graph,
-            grid_map=grid_map,
+            geometry=geometry,
             config=config,
             rng=rng,
             route_index=route_index,

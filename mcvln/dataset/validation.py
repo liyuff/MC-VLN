@@ -10,6 +10,9 @@ import re
 import subprocess
 import sys
 
+from ..navigation import NavigationGeometry
+from ..obstacle_labels import ObstacleIndex, validate_obstacles
+
 SPLITS = ("train", "val_seen", "val_unseen", "test")
 IDS = ("episode_id", "world_id", "route_id", "instruction_id", "capture_id")
 
@@ -34,9 +37,9 @@ def save_hash(save):
 
 
 def verify_world(folder, world_id):
-    from ..walkable_map.builder import build_walkable_map
-    from ..walkable_map.config import WalkableConfig
-    require(read(folder / "manifest.json")["files"]["world_dir"] == "save", "Invalid world save path")
+    require(folder.name == world_id, "World directory and ID disagree")
+    manifest = read(folder / "manifest.json")
+    require(manifest["files"]["world_dir"] == "save", "Invalid world save path")
     run = subprocess.run(
         [sys.executable, "-B", "-m", "generation", "verify-map", "--map-dir", str(folder), "--json-stdout"],
         cwd=Path(__file__).resolve().parents[1] / "world_generation",
@@ -44,24 +47,26 @@ def verify_world(folder, world_id):
     )
     require(run.returncode == 0 and json.loads(run.stdout)["status"] == "ok",
             "Invalid Minecraft save or voxels: " + (run.stderr or run.stdout)[-800:])
-    walk = read(folder / "walkable_map.json")
-    require(walk["world_id"] == world_id and walk == build_walkable_map(WalkableConfig(folder)),
-            "Grid does not match the saved world")
-    return walk
+    return world_geometry(manifest)
 
 
-def check_path(walk, route, manifest=None):
-    from ..obstacle_labels import validate_obstacles
-    if route.get("obstacles") or (manifest and manifest.get("road_network", {}).get("obstacles")):
-        require(manifest is not None, "Cannot verify obstacles without a manifest")
-        validate_obstacles(route, walk, manifest)
+def world_geometry(manifest):
+    """Reuse the verified world geometry and obstacle lanes across all its routes."""
+    geometry = NavigationGeometry(manifest)
+    return geometry, ObstacleIndex(manifest, geometry)
+
+
+def check_path(scene, route):
+    geometry, obstacles = scene
+    validate_obstacles(route, obstacles)
     centers = {o["path_index"] for o in route.get("obstacles", [])}
-    ox, y, oz = walk["origin"]
+    ox, y, oz = geometry.origin
     require(len(route["path_grid"]) == len(route["path_world"]) == route["num_steps"]+1, "Route length")
-    for i, (x,z) in enumerate(route["path_grid"]):
-        require(0 <= x < walk["width"] and 0 <= z < walk["length"]
-                and walk["grid"][z][x] == (0 if i in centers else 1)
-                and route["path_world"][i] == [x+ox, y, z+oz], f"Invalid route point {i}")
+    for i, (x, z) in enumerate(route["path_grid"]):
+        require(type(x) is int and type(z) is int
+                and route["path_world"][i] == [x+ox, y, z+oz]
+                and ((x, z) in geometry.centers if i in centers else geometry.is_clear((x, z))),
+                f"Invalid route point {i}")
         if i:
             u,v = route["path_grid"][i-1]
             require(abs(x-u)+abs(z-v) == 1, f"Discontinuous route at {i}")
@@ -298,7 +303,7 @@ def verify_dataset(directory):
                 "Conflicting global IDs")
         if wid not in worlds:
             worlds[wid] = verify_world(data["world_dir"], wid)
-        check_path(worlds[wid], data["route"], read(data["world_dir"] / "manifest.json"))
+        check_path(worlds[wid], data["route"])
         outbound[rid] = outbound_key(data["route"])
         report = verify_capture(root, row)
         require(read(data["capture_dir"] / "validation.json") == report, "Validation report mismatch")

@@ -28,12 +28,6 @@ def main():
     options = {key: value for key, value in args.items() if value is not None}
     try:
         config = RouteConfig.from_map_dir(directory, **options)
-        if not config.map_path.exists():
-            if __package__ == "route_generation":
-                from walkable_map.builder import WalkableConfig, generate_walkable_map
-            else:
-                from ..walkable_map.builder import WalkableConfig, generate_walkable_map
-            generate_walkable_map(WalkableConfig(config.map_path.parent))
         result = generate_routes(config)
     except (OSError, ValueError, KeyError, TypeError) as error:
         parser.exit(1, f"路线生成失败：{error}\n")
