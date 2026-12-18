@@ -13,10 +13,12 @@ from .config import RouteConfig
 from .road_graph import RoadEdge, RoadGraph, build_road_graph
 
 if __package__ == "route_generation":
+    from instruction.decisions import LandmarkDecisions, unmet_requirement
     from navigation import NavigationGeometry
     from obstacle_labels import ObstacleIndex
     from route_batches import reserve_output
 else:
+    from ..instruction.decisions import LandmarkDecisions, unmet_requirement
     from ..navigation import NavigationGeometry
     from ..obstacle_labels import ObstacleIndex
     from ..route_batches import reserve_output
@@ -478,6 +480,8 @@ def _generate_one_route(
     route_index: int,
     seen_routes: set[tuple],
     index: _RoadIndex,
+    landmarks: LandmarkDecisions | None,
+    requirements: dict[str, int],
 ) -> tuple[dict | None, Counter]:
     """随机采样起终点并搜索一条满足约束的完整路线。"""
     failures = Counter()
@@ -500,6 +504,12 @@ def _generate_one_route(
                 and (minimum > len(lengths) or sum(lengths[:minimum]) > config.max_steps))):
         failures["obstacle_constraints_unavailable"] += 1
         return None, failures
+
+    if landmarks is not None:
+        if (len(landmarks.scene.buildings) < max(requirements.values())
+                or landmarks.building_count < config.min_landmark_dependent_junctions):
+            failures["landmark_constraints_unavailable"] += 1
+            return None, failures
 
     max_states = getattr(config, "max_search_states", 10000)
 
@@ -548,6 +558,15 @@ def _generate_one_route(
             failures["duplicate_route"] += 1
             continue
 
+        if landmarks is not None:
+            counts = landmarks.preview(route)
+            reason = unmet_requirement(counts, requirements)
+            if reason:
+                failures[reason] += 1
+                continue
+            route["landmark_requirements"] = requirements.copy()
+            route["landmark_preview"] = counts
+
         seen_routes.add(key)
         return route, failures
 
@@ -587,6 +606,9 @@ def generate_routes(config: RouteConfig) -> RouteGenerationResult:
     )
 
     index = _RoadIndex(graph, geometry, obstacles, config)
+    requirements = dict(min_landmark_decisions=config.min_landmark_decisions,
+                        min_landmark_dependent_junctions=config.min_landmark_dependent_junctions)
+    landmarks = LandmarkDecisions.from_manifest(manifest) if any(requirements.values()) else None
     rng = random.Random(config.seed)
     routes = []
     seen_routes: set[tuple] = set()
@@ -601,6 +623,8 @@ def generate_routes(config: RouteConfig) -> RouteGenerationResult:
             route_index=route_index,
             seen_routes=seen_routes,
             index=index,
+            landmarks=landmarks,
+            requirements=requirements,
         )
         failure_counts.update(failures)
 
@@ -637,6 +661,7 @@ def generate_routes(config: RouteConfig) -> RouteGenerationResult:
             for issue in graph.issues
         ],
         "route_mode": config.route_mode,
+        **requirements,
         "min_turn_gap": config.min_turn_gap,
         "max_local_detour": config.max_local_detour,
         "local_steps": _LOCAL_STEPS,

@@ -23,6 +23,10 @@ def main():
     parser.add_argument("--required-obstacles", nargs="+", choices=OBSTACLE_KINDS,
                         help="每条去程必须经过的障碍类型，每种至少一个")
     parser.add_argument("--bypass-side", choices=BYPASS_SIDES, help="绕行方向，默认 either")
+    parser.add_argument("--min-landmark-decisions", type=int,
+                        help="每条去程至少有几处地标转向决策，默认 2")
+    parser.add_argument("--min-landmark-dependent-junctions", type=int,
+                        help="其中至少有几处需靠建筑区分同向转弯路口，默认 1")
     args = vars(parser.parse_args())
     directory = args.pop("map_dir")
     options = {key: value for key, value in args.items() if value is not None}

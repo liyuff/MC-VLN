@@ -54,6 +54,7 @@ Point3 = Tuple[float, float, float]
 Record = Mapping[str, Any]
 Box2 = Tuple[float, float, float, float]
 EPS = 1e-8
+PASS_DISTANCE = 6.0
 JUNCTION_KINDS = {"intersection", "junction", "spur_junction", "crossroads", "t_junction"}
 ENDPOINT_KINDS = {"endpoint", "road_endpoint", "dead_end"}
 
@@ -644,7 +645,7 @@ def extract_events(
     *,
     anchors: Any = None,
     include_pass_buildings: bool = True,
-    pass_distance: float = 6.0,
+    pass_distance: float = PASS_DISTANCE,
     heading_window: int = 3,
     straight_angle: float = 30.0,
     legacy: bool = False,

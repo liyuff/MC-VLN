@@ -52,6 +52,8 @@ class RouteConfig:
     max_obstacles: int | None = None
     required_obstacles: tuple[str, ...] = ()
     bypass_side: str = "either"
+    min_landmark_decisions: int = 2
+    min_landmark_dependent_junctions: int = 1
 
     @classmethod
     def from_map_dir(cls, map_dir: str | Path, **options):
@@ -136,5 +138,8 @@ class RouteConfig:
                 type(self.max_obstacles) is not int
                 or self.max_obstacles < max(self.min_obstacles, len(self.required_obstacles))):
             raise ValueError("max_obstacles is incompatible with min_obstacles or required_obstacles")
+        for name in ("min_landmark_decisions", "min_landmark_dependent_junctions"):
+            if type(getattr(self, name)) is not int or getattr(self, name) < 0:
+                raise ValueError(f"{name} must be a non-negative integer")
         if self.bypass_side not in BYPASS_SIDES:
             raise ValueError("invalid bypass_side")

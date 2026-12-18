@@ -41,6 +41,7 @@ from typing import Any, Dict, Iterable, List, Mapping, Optional, Tuple, Union
 from urllib.parse import quote
 
 from .config import InstructionConfig
+from .decisions import LandmarkDecisions, unmet_requirement
 from .events import build_scene_context, extract_events
 from .language import load_templates, render_variants
 from .obstacles import ObstacleIndex, add_obstacle_hints, validate_obstacles
@@ -202,6 +203,7 @@ def generate_from_data(
     library = load_templates(config.templates_path) if templates is None else templates
     scene = build_scene_context(manifest)
     planner = build_planner(scene, manifest, settings, legacy)
+    decisions = None
     generated_routes: List[Dict[str, Any]] = []
     seen = set()
     if not route_records:
@@ -266,6 +268,19 @@ def generate_from_data(
                         window = record["events"][slice(*sentence["event_span"])]
                         sentence["landmark_mentions"] = sentence_mentions(window)
             check_record(route, record, config)
+            if "landmark_requirements" in route:
+                if not planned:
+                    raise ValueError("Landmark requirements need planned instructions")
+                if decisions is None:
+                    decisions = LandmarkDecisions(scene, planner)
+                for variant in record["instructions"]:
+                    counts = decisions.measure(route, events, variant["sentences"])
+                    reason = unmet_requirement(counts, route["landmark_requirements"])
+                    if reason:
+                        raise ValueError(f"{reason} in variant {variant['variant_id']}: "
+                                         f"{counts['landmark_decisions']} decisions, "
+                                         f"{counts['landmark_dependent_junctions']} dependent junctions")
+                    variant["landmark_counts"] = counts
         except (KeyError, ValueError, IndexError, TypeError) as error:
             raise InstructionGenerationError(world_id, route_id, error) from error
         generated_routes.append(record)

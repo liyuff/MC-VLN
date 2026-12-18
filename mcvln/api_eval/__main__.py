@@ -26,7 +26,7 @@ def main(argv=None):
         if not url:
             raise SystemExit("Set MCVLN_API_URL to a full /chat/completions endpoint or use --mock.")
         try:
-            exchange = ChatClient(url, key, timeout=args.timeout).exchange
+            exchange = ChatClient(url, key, timeout=args.timeout, memory=args.memory).exchange
         except ValueError as exc:
             raise SystemExit(str(exc)) from None
     try:

@@ -14,12 +14,25 @@ import sys
 from PIL import Image
 
 from . import validate_action
+from .adherence import route_adherence
 from ..capture import CaptureConfig, Observation, Pose, RouteFollower, create_backend
 from ..capture.obstacles import check_crossings
 from ..dataset import load_sample
 
 STOP_RADIUS = 0.75
 TOKEN_KEYS = ("prompt_tokens", "completion_tokens")
+
+
+def _route_width(value):
+    if value == "auto":
+        return value
+    try:
+        width = float(value)
+    except ValueError:
+        width = math.nan
+    if not math.isfinite(width) or width <= 0:
+        raise argparse.ArgumentTypeError("expected auto or a positive total width in blocks")
+    return width
 
 
 def parse_args(argv=None, *, direct=False):
@@ -33,9 +46,13 @@ def parse_args(argv=None, *, direct=False):
     parser.add_argument("--model", required=not direct,
                         help="Model name (optional for offline mock)" if direct else "Model name")
     parser.add_argument("--max-calls", type=int, default=1, help="Decision limit, default 1 (unscored)")
+    parser.add_argument("--route-width-blocks", type=_route_width, default="auto",
+                        help="RAR corridor: auto for road bounds or a positive total width")
     parser.add_argument("--mock", action="store_true", help="Use simulated replies without network access")
     parser.add_argument("--replay", action="store_true", help="Use only the first recorded frame with --mock")
     if direct:
+        parser.add_argument("--memory", choices=("none", "visual", "semantic"), default="none",
+                            help="Direct client history: single image, last 3 frames, or keyframes and notes")
         parser.add_argument("--timeout", type=float, default=90, help="HTTP socket timeout in seconds")
     args = parser.parse_args(argv)
     if args.model is None and args.mock:
@@ -46,6 +63,8 @@ def parse_args(argv=None, *, direct=False):
         parser.error("--max-calls must be positive")
     if args.replay and (not args.mock or args.max_calls != 1):
         parser.error("--replay requires --mock and --max-calls 1")
+    if args.mock and getattr(args, "memory", "none") != "none":
+        parser.error("The scripted mock does not use a model or its memory")
     if args.out.resolve().is_relative_to(args.dataset.resolve()):
         parser.error("--out must be outside the dataset")
     return args
@@ -194,6 +213,15 @@ def rollout(args, decide):
                    max_calls=args.max_calls, calls=step, sim_steps=obs.sim_step, usage=tokens,
                    stop_radius=STOP_RADIUS, final_distance=distance, turnaround_reached=reached,
                    ending=ending, scored=scored, out=str(args.out))
+    if hasattr(args, "memory"):
+        summary["memory_mode"] = args.memory
+    # Scoring runs only after the rollout. Never include map data in model requests.
+    if scored and route.get("road_segment_ids"):
+        manifest = json.loads((sample["world_dir"] / "manifest.json").read_text(encoding="utf-8"))
+        width = getattr(args, "route_width_blocks", "auto")
+        summary["route_width_blocks"] = width
+        summary["rar"] = route_adherence(route, manifest, positions, width=width,
+                                         turnaround_frame=turnaround_frame)
     if route.get("obstacles"):
         passages = check_crossings(route, positions, jumps, hinted=sample["instruction"]["obstacle_hint"],
                                    turnaround=turnaround_frame)
@@ -210,6 +238,8 @@ def _evaluate(args, decide):
     except Exception as exc:
         failure = dict(episode=args.episode, model=args.model, mock=args.mock, replay=args.replay,
                        ending="error", error=type(exc).__name__, scored=False, success=None)
+        if hasattr(args, "memory"):
+            failure["memory_mode"] = args.memory
         (args.out / "summary.json").write_text(line(failure), encoding="utf-8")
         raise
     (args.out / "summary.json").write_text(line(summary), encoding="utf-8")
