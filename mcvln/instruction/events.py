@@ -165,7 +165,13 @@ def build_scene_context(manifest: Record) -> SceneContext:
     building_entrances: Dict[str, List[Dict[str, Any]]] = {}
     adjacency: Dict[str, set] = defaultdict(set)
 
-    for segment in segments.values():
+    # Old maps split streets at prop frontages. Keep their original IDs for
+    # replay, but do not count a decorative connector as a navigation choice.
+    prop_ids = {key for key, b in buildings.items()
+                if b.get("worldgen_tier") == "prop" or b.get("structure_kind") == "prop"}
+    roads = [s for s in segments.values()
+             if not (s.get("kind") == "spur" and str(s.get("target_building_id")) in prop_ids)]
+    for segment in roads:
         a, b = str(segment["from_node"]), str(segment["to_node"])
         adjacency[a].add(b)
         adjacency[b].add(a)
@@ -197,7 +203,7 @@ def build_scene_context(manifest: Record) -> SceneContext:
         exits=road_exits(
             {key: _position(node) for key, node in nodes.items()},
             ((str(s["from_node"]), str(s["to_node"]), [_xz(p) for p in s.get("centerline") or ()])
-             for s in segments.values()),
+             for s in roads),
         ),
     )
 

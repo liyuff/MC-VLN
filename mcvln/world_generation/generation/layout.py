@@ -59,8 +59,9 @@ def instance(pick, entries, primary, facing, x, z, feet, number):
     def world(pos):
         return [a + b for a, b in zip(origin, rotate_pos(pos, r["size"], angle))]
 
+    # A prop faces the street, but its placement reference is not an entrance.
     entrances = []
-    for i, entry in enumerate(entries):
+    for i, entry in enumerate(() if pick.prop else entries):
         connectors = [world(p) for p in entry["connector_positions"]]
         pos = world(entry["pos"])
         direction = rotate_direction(entry["outdoor_facing"], angle)
@@ -75,7 +76,7 @@ def instance(pick, entries, primary, facing, x, z, feet, number):
                 **{k: r[k] for k in ("name_en", "building_ref") if k in r}, instance_id=identifier,
                 district=district(r), origin=origin, size=list(size), bbox=bbox, footprint_xz=footprint, rotation=angle,
                 palette_index=pick.palette_index, entrances=entrances,
-                primary_entrance_id=entrances[primary]["entrance_id"])
+                primary_entrance_id=None if pick.prop else entrances[primary]["entrance_id"])
 
 
 @dataclass
@@ -137,8 +138,7 @@ def _network(streets, spurs, spawn, spec):
             segment(a, b, s.axis, "main", 3)
     for a, b, axis, building in spurs:
         entry = next(e for e in building["entrances"] if e["is_primary"])
-        width = 1 if building["worldgen_tier"] == "prop" else 2
-        entry["connected_road_segment_id"] = segment(a, b, axis, "spur", width, building["instance_id"])
+        entry["connected_road_segment_id"] = segment(a, b, axis, "spur", 2, building["instance_id"])
     return dict(road_block=spec.road_block, surface_y=spec.surface_y, main_width=3, spur_width=2,
                 nodes=list(nodes.values()), segments=segments)
 
@@ -408,7 +408,9 @@ def _place(spec, topology, picks, rng, grid=None):
             x, z, junction, end, axis, box = lot
             building = instance(pick, entries, primary, facing, x, z, feet, len(buildings) + 1)
             buildings.append(building)
-            spurs.append((junction, end, axis, building))
+            if not pick.prop:
+                spurs.append((junction, end, axis, building))
+            # Preserve the frontage clearance without cutting or paving a road to a prop.
             spur_boxes.append(box)
             loads[lane] += 1
             directions[tid, facing] += 1

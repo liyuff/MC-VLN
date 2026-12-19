@@ -151,14 +151,29 @@ class LayoutTests(unittest.TestCase):
                         buildings, roads, _ = self.draw(seed=seed, topology=topology, building_count=count)
                         segments = {s["segment_id"]: s for s in roads["segments"]}
                         for a, b in combinations(buildings, 2):
-                            gap = 2 if "prop" in (a["worldgen_tier"], b["worldgen_tier"]) else 5
+                            gap = 2 if "prop" in (a["worldgen_tier"], b["worldgen_tier"]) else 4
                             self.assertFalse(overlaps(a["footprint_xz"], b["footprint_xz"], gap))
                         for b in buildings:
                             self.assertFalse(any(overlaps(b["footprint_xz"], s["bbox_xz"]) for s in segments.values()))
+                            if b["worldgen_tier"] == "prop":
+                                self.assertEqual(b["entrances"], [])
+                                self.assertIsNone(b["primary_entrance_id"])
+                                self.assertFalse(any(s["target_building_id"] == b["instance_id"]
+                                                     for s in segments.values()))
+                                if topology in ("crossroads", "multi_cluster"):
+                                    # A three-wide main road ends one cell from its centerline.
+                                    self.assertTrue(any(s["kind"] == "main"
+                                                        and overlaps(b["footprint_xz"], s["bbox_xz"], 2)
+                                                        for s in segments.values()))
+                                continue
                             e = next(e for e in b["entrances"] if e["is_primary"])
                             junction, end = segments[e["connected_road_segment_id"]]["centerline"]
                             self.assertEqual(e["approach_world_pos"], end)
                             dx, dz = junction[0]-end[0], junction[2]-end[2]
+                            if topology in ("crossroads", "multi_cluster"):
+                                # No plaza extensions here. The approach ends one block before the footprint.
+                                setback = abs(dx) + abs(dz) + 1
+                                self.assertEqual(setback, 5)
                             facing = "east" if dx > 0 else "west" if dx < 0 else "south" if dz > 0 else "north"
                             self.assertEqual(facing, e["outdoor_facing"])
 

@@ -195,6 +195,12 @@ def _buildings(manifest, by_id, segments):
                 require(s["axis"] == "diag" and not any(
                     low[0] <= x <= high[0] and low[2] <= z <= high[2] for x, z in s["cells_xz"]
                 ), f"{bid}: road crosses footprint")
+        # Older maps have a real segment record for each prop. Check those as before.
+        if b["worldgen_tier"] == "prop" and b["entrances"] == []:
+            require(b["primary_entrance_id"] is None
+                    and not any(s["target_building_id"] == bid for s in segments.values()),
+                    f"{bid}: prop has a dangling entrance or road")
+            continue
         entries = [e for e in b["entrances"] if e["is_primary"]]
         require(len(entries) == 1 and entries[0]["entrance_id"] == b["primary_entrance_id"], f"{bid}: primary ID")
         e = entries[0]
