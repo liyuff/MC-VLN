@@ -139,6 +139,17 @@ class InstructionGenerationError(RuntimeError):
         )
 
 
+class _LandmarkShortfall(InstructionGenerationError):
+    """Only a valid candidate missing its landmark quota can be resampled."""
+
+    def __init__(self, world_id, route_id, reason, variant_id, counts):
+        self.reason = reason
+        self.variant_id = variant_id
+        detail = (f"{reason} in variant {variant_id}: {counts['landmark_decisions']} decisions, "
+                  f"{counts['landmark_dependent_junctions']} dependent junctions")
+        super().__init__(world_id, route_id, ValueError(detail))
+
+
 def _read_json(path: PathInput) -> Any:
     with Path(path).open("r", encoding="utf-8") as stream:
         return json.load(stream)
@@ -195,6 +206,10 @@ def generate_from_data(
     num_variants 个版本。沿用配置中的实际 seed，不另建路线级基础种子。
     任一路线生成失败时抛出 InstructionGenerationError，并链式保留原因。
     """
+    return _generate(manifest, routes, config, anchors, templates, legacy)
+
+
+def _generate(manifest, routes, config, anchors, templates, legacy, *, repair=None):
     settings = config.to_dict()
     output_path = config.output_path
     route_records, batch_world_id, batch_anchors = _unpack_routes(routes)
@@ -210,16 +225,10 @@ def generate_from_data(
         raise ValueError("Cannot publish instructions for an empty route batch.")
 
     obstacle_index = None
-    for route in route_records:
-        route_id = str(route["route_id"])
-        route_world_id = route.get("world_id")
-        world_id = str(route_world_id) if route_world_id is not None else default_world_id
+
+    def render(route, world_id, route_id):
+        nonlocal obstacle_index, decisions
         try:
-            if not world_id.strip() or route["route_id"] is None or not route_id.strip():
-                raise ValueError("Missing world_id or route_id")
-            if (world_id, route_id) in seen:
-                raise ValueError("Duplicate route_id in the same world")
-            seen.add((world_id, route_id))
             check_route(route, anchor_records, scene)
             if obstacle_index is None:
                 obstacle_index = ObstacleIndex(manifest)
@@ -277,12 +286,30 @@ def generate_from_data(
                     counts = decisions.measure(route, events, variant["sentences"])
                     reason = unmet_requirement(counts, route["landmark_requirements"])
                     if reason:
-                        raise ValueError(f"{reason} in variant {variant['variant_id']}: "
-                                         f"{counts['landmark_decisions']} decisions, "
-                                         f"{counts['landmark_dependent_junctions']} dependent junctions")
+                        raise _LandmarkShortfall(world_id, route_id, reason, variant["variant_id"], counts)
                     variant["landmark_counts"] = counts
         except (KeyError, ValueError, IndexError, TypeError) as error:
             raise InstructionGenerationError(world_id, route_id, error) from error
+        return record
+
+    for route in route_records:
+        route_id = str(route["route_id"])
+        route_world_id = route.get("world_id")
+        world_id = str(route_world_id) if route_world_id is not None else default_world_id
+        try:
+            if not world_id.strip() or route["route_id"] is None or not route_id.strip():
+                raise ValueError("Missing world_id or route_id")
+            if (world_id, route_id) in seen:
+                raise ValueError("Duplicate route_id in the same world")
+            seen.add((world_id, route_id))
+        except ValueError as error:
+            raise InstructionGenerationError(world_id, route_id, error) from error
+        try:
+            record = render(route, world_id, route_id)
+        except _LandmarkShortfall as error:
+            if repair is None:
+                raise
+            record = repair(route, error, render)
         generated_routes.append(record)
 
     return GenerationResult(
@@ -297,13 +324,31 @@ def generate_from_data(
 def generate_instructions(
     config: InstructionConfig, *, anchors: Any = None,
 ) -> GenerationResult:
-    """按配置读取输入，生成整批指令并保存到 config.output_path。
+    """按配置读取输入并生成整批指令。补采成功后另存配套批次。
+
+    实际输出以 result.output_path 和 result.config["routes_path"] 为准。
 
     自动创建输出目录。读取或生成失败时，异常向调用方传播，已有输出
     保持不变；不会跳过失败路线并写出一个被当成完整结果的子集。
     """
     manifest = _read_json(config.manifest_path)
     routes = _read_json(config.routes_path)
-    result = generate_from_data(manifest, routes, config, anchors=anchors)
-    result.save()
+    sampler = None
+
+    def repair(route, error, render):
+        nonlocal sampler
+        if sampler is None:
+            if __package__ == "instruction":
+                from route_generation.resample import BatchResampler
+            else:
+                from ..route_generation.resample import BatchResampler
+            sampler = BatchResampler(config, manifest, routes, error)
+        return sampler.replace(route, error, render)
+
+    result = _generate(manifest, routes, config, anchors, None, False,
+                       repair=repair if anchors is None else None)
+    if sampler is None:
+        result.save()
+    else:
+        sampler.publish(result)
     return result

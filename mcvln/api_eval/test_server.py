@@ -256,6 +256,15 @@ class ServerTests(unittest.TestCase):
         self.assertFalse(result["turnaround_reached"])
         self.assertIs(result["success"], False)
 
+    def test_summary_versions_auto_road_bounds(self):
+        self.route.update(road_segment_ids=["road"], edge_distances=[2])
+        segment = dict(segment_id="road", bbox_xz={"min": [-1, 0], "max": [1, 2]})
+        (self.root / "manifest.json").write_text(json.dumps(dict(road_network=dict(segments=[segment]))))
+        result = self.exercise([("forward", 4), ("stop", 0)])
+        self.assertEqual(result["route_width_blocks"], "auto")
+        self.assertEqual(result["rar_version"], 2)
+        self.assertEqual(result["rar"]["outbound"], dict(rar=.75, inside=3., total=4.))
+
     def test_turnaround_detected_within_action(self):
         self.return_route()
         result = self.exercise([("forward", 3), ("right", 9), ("right", 9), ("forward", 3), ("stop", 0)])

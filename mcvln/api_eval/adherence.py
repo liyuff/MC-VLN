@@ -3,6 +3,8 @@ from itertools import accumulate, groupby, pairwise
 import math
 
 
+RAR_VERSION = 2
+
 _RADII = {"intersection": 1.5, "junction": 1.5, "spur_junction": 1.5,
           "building_approach": .75, "entrance": .75}
 
@@ -74,7 +76,8 @@ def _clip(a, b, low, high):
 def _fraction(a, b, road, width):
     if width == "auto" and road.get("bbox_xz"):
         box = road["bbox_xz"]
-        lo, hi = _clip(a, b, [x-.5 for x in box["min"]], [x+.5 for x in box["max"]])
+        # bbox_xz indexes the first and last paved blocks. Block i spans [i, i+1].
+        lo, hi = _clip(a, b, box["min"], [x+1 for x in box["max"]])
         return hi-lo
     # The strip of a finite polyline is a union of rectangles and vertex disks.
     radius = (road["width"] if width == "auto" else width) / 2

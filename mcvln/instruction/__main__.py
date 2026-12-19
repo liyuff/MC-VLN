@@ -147,6 +147,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 "seed": result.config["seed"],
                 "output_path": str(result.output_path),
             }
+            if result.config["routes_path"] != str(config.routes_path):
+                receipt["resampled"] = True
+                receipt["routes_path"] = result.config["routes_path"]
         receipt["validation"] = "passed"
         if args.json_stdout:
             print(json.dumps(receipt, ensure_ascii=False))
@@ -155,6 +158,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             print("Routes: {}".format(receipt["num_routes"]))
             print("Instructions: {}".format(receipt["num_instructions"]))
             print("Seed: {}".format(receipt["seed"]))
+            if receipt.get("resampled"):
+                print("已补采并另存新批次，请使用配套路线：{}".format(receipt["routes_path"]))
             print("Output: {}".format(receipt["output_path"]))
     except Exception as error:
         print("instruction: {}".format(error), file=sys.stderr)

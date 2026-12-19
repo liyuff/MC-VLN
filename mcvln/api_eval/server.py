@@ -14,7 +14,7 @@ import sys
 from PIL import Image
 
 from . import validate_action
-from .adherence import route_adherence
+from .adherence import RAR_VERSION, route_adherence
 from ..capture import CaptureConfig, Observation, Pose, RouteFollower, create_backend
 from ..capture.obstacles import check_crossings
 from ..dataset import load_sample
@@ -220,6 +220,7 @@ def rollout(args, decide):
         manifest = json.loads((sample["world_dir"] / "manifest.json").read_text(encoding="utf-8"))
         width = getattr(args, "route_width_blocks", "auto")
         summary["route_width_blocks"] = width
+        summary["rar_version"] = RAR_VERSION
         summary["rar"] = route_adherence(route, manifest, positions, width=width,
                                          turnaround_frame=turnaround_frame)
     if route.get("obstacles"):

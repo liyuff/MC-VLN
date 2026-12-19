@@ -1,7 +1,8 @@
 """在特征锚点图上生成并验收完整长距离路线。"""
 
 from collections import Counter, deque
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
+import hashlib
 import heapq
 import json
 from pathlib import Path
@@ -472,6 +473,10 @@ def _make_route_record(
     return route, None
 
 
+def _route_key(route):
+    return tuple(route["anchor_ids"]), tuple(map(tuple, route["path_grid"]))
+
+
 def _generate_one_route(
     graph: RoadGraph,
     geometry: NavigationGeometry,
@@ -482,6 +487,7 @@ def _generate_one_route(
     index: _RoadIndex,
     landmarks: LandmarkDecisions | None,
     requirements: dict[str, int],
+    accept=None,
 ) -> tuple[dict | None, Counter]:
     """随机采样起终点并搜索一条满足约束的完整路线。"""
     failures = Counter()
@@ -550,10 +556,7 @@ def _generate_one_route(
             failures[reason] += 1
             continue
 
-        key = (
-            tuple(route["anchor_ids"]),
-            tuple(tuple(point) for point in route["path_grid"]),
-        )
+        key = _route_key(route)
         if key in seen_routes:
             failures["duplicate_route"] += 1
             continue
@@ -568,6 +571,11 @@ def _generate_one_route(
             route["landmark_preview"] = counts
 
         seen_routes.add(key)
+        if accept is not None:
+            reason = accept(route)
+            if reason:
+                failures[reason] += 1
+                continue
         return route, failures
 
     if not failures:
@@ -576,18 +584,7 @@ def _generate_one_route(
     return None, failures
 
 
-def generate_routes(config: RouteConfig) -> RouteGenerationResult:
-    """读取 manifest，构建锚点图并批量生成长路线。
-
-    输出：
-        默认在地图的 routes/batch_XXXXXX/ 下写入路线和报告。
-        通过返回值的 routes_path、report_path 取得实际输出路径。
-    """
-    if not isinstance(config, RouteConfig):
-        raise TypeError("config must be a RouteConfig")
-
-    geometry, manifest = _load_inputs(config)
-
+def _sampling_context(config, geometry, manifest):
     anchor_result = extract_and_validate_anchors(
         manifest=manifest,
         geometry=geometry,
@@ -609,6 +606,23 @@ def generate_routes(config: RouteConfig) -> RouteGenerationResult:
     requirements = dict(min_landmark_decisions=config.min_landmark_decisions,
                         min_landmark_dependent_junctions=config.min_landmark_dependent_junctions)
     landmarks = LandmarkDecisions.from_manifest(manifest) if any(requirements.values()) else None
+    return anchor_result, graph, obstacles, index, requirements, landmarks
+
+
+def sampling_options(config):
+    # Never restore machine-specific paths or world geometry from a report.
+    derived = {"manifest_path", "output_dir", "origin", "feet_y", "world_id"}
+    return {f.name: getattr(config, f.name) for f in fields(RouteConfig) if f.name not in derived}
+
+
+def sampling_digest(manifest, options, routes):
+    data = json.dumps([manifest, options, routes], sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(data.encode()).hexdigest()
+
+
+def _plan_routes(config, geometry, manifest):
+    anchor_result, graph, obstacles, index, requirements, landmarks = _sampling_context(
+        config, geometry, manifest)
     rng = random.Random(config.seed)
     routes = []
     seen_routes: set[tuple] = set()
@@ -678,16 +692,21 @@ def generate_routes(config: RouteConfig) -> RouteGenerationResult:
                       required_obstacles=list(config.required_obstacles), bypass_side=config.bypass_side,
                       obstacle_counts=[len(route.get("obstacles", [])) for route in routes])
 
-    folder, managed = reserve_output(config.manifest_path.parent, config.output_dir)
-    routes_path = folder / "routes.json"
-    report_path = folder / "generation_report.json"
-
     routes_data = {
         "world_id": config.world_id,
         "seed": config.seed,
         "routes": routes,
     }
 
+    report["sampling_config"] = sampling_options(config)
+    report["sampling_digest"] = sampling_digest(manifest, report["sampling_config"], routes_data)
+    return routes_data, report
+
+
+def write_batch(folder, routes_data, report):
+    """Write into a reserved directory. The caller publishes the completion marker."""
+    routes_path = folder / "routes.json"
+    report_path = folder / "generation_report.json"
     with routes_path.open("x", encoding="utf-8", newline="\n") as f:
         json.dump(routes_data, f, ensure_ascii=False, indent=2)
         f.write("\n")
@@ -696,11 +715,29 @@ def generate_routes(config: RouteConfig) -> RouteGenerationResult:
         json.dump(report, f, ensure_ascii=False, indent=2)
         f.write("\n")
 
+    return routes_path, report_path
+
+
+def generate_routes(config: RouteConfig) -> RouteGenerationResult:
+    """读取 manifest，构建锚点图并批量生成长路线。
+
+    输出：
+        默认在地图的 routes/batch_XXXXXX/ 下写入路线和报告。
+        通过返回值的 routes_path、report_path 取得实际输出路径。
+    """
+    if not isinstance(config, RouteConfig):
+        raise TypeError("config must be a RouteConfig")
+
+    geometry, manifest = _load_inputs(config)
+
+    routes_data, report = _plan_routes(config, geometry, manifest)
+    folder, managed = reserve_output(config.manifest_path.parent, config.output_dir)
+    routes_path, report_path = write_batch(folder, routes_data, report)
     if managed and not report["failed_routes"]:
         (folder / ".complete").touch(exist_ok=False)
 
     return RouteGenerationResult(
-        routes=routes,
+        routes=routes_data["routes"],
         report=report,
         routes_path=routes_path,
         report_path=report_path,
