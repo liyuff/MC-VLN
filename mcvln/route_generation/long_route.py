@@ -5,6 +5,7 @@ from dataclasses import dataclass, fields
 import hashlib
 import heapq
 import json
+from math import sqrt
 from pathlib import Path
 import random
 from typing import Any
@@ -90,7 +91,12 @@ def _edge_path(
             return None
 
     for a, b in zip(path, path[1:]):
-        if abs(a[0] - b[0]) + abs(a[1] - b[1]) != 1:
+        dx, dz = abs(a[0] - b[0]), abs(a[1] - b[1])
+        if (edge.diagonal and (dx, dz) != (1, 1)) or (not edge.diagonal and dx + dz != 1):
+            return None
+    if edge.diagonal:
+        # A zigzag cannot claim the length or maneuver of a single straight diagonal.
+        if any(abs(path[-1][k]-path[0][k]) != edge.distance for k in (0, 1)):
             return None
 
     return path
@@ -106,6 +112,17 @@ Turn = tuple[int, Point]
 def _turns(points, offset: int = 0) -> list[Turn]:
     return [(i, b) for i, (a, b, c) in enumerate(zip(points, points[1:], points[2:]), offset + 1)
             if (b[0] - a[0], b[1] - a[1]) != (c[0] - b[0], c[1] - b[1])]
+
+
+def _sharp_turn(a: Point, b: Point, c: Point) -> bool:
+    """Negative dot product means a 135° turn or a reversal on this grid."""
+    return (b[0]-a[0]) * (c[0]-b[0]) + (b[1]-a[1]) * (c[1]-b[1]) < 0
+
+
+def _minimum_diagonals(graph: RoadGraph, config: RouteConfig) -> int:
+    if config.min_diagonal_segments is not None:
+        return config.min_diagonal_segments
+    return int(graph.diagonal_map and config.max_diagonal_segments > 0)
 
 
 def _turn_issue(turns: list[Turn], gap: int) -> str | None:
@@ -127,6 +144,7 @@ class _RoadIndex:
         self.obstacles = obstacles
         self.crossings = {}
         self.crossing_lengths = {}
+        self.diagonals = []
         self.unavailable = set()
         self.adj = {key: [] for key in graph.anchors}
         for key in self.adj:
@@ -159,11 +177,13 @@ class _RoadIndex:
                             self.crossings[arc] = site["kind"]
                             shortest = self.crossing_lengths.get(edge.road_segment_id, edge.distance)
                             self.crossing_lengths[edge.road_segment_id] = min(shortest, edge.distance)
+                if edge.diagonal:
+                    self.diagonals.append((key, other, edge))
                 self.adj[key].append((other, edge, path))
-        self._bounds: dict[str, tuple[dict[str, int], dict[str, int]]] = {}
+        self._bounds: dict[str, tuple[dict[str, float], dict[str, int]]] = {}
 
-    def bounds(self, goal: str) -> tuple[dict[str, int], dict[str, int]]:
-        """无向图上到指定锚点的最少步数与最少边数，作为 DFS 的乐观下界。"""
+    def bounds(self, goal: str) -> tuple[dict[str, float], dict[str, int]]:
+        """按实际长度计算最短距离，另算最少边数，作为 DFS 的乐观下界。"""
         if goal in self._bounds:
             return self._bounds[goal]
         distance = {goal: 0}
@@ -173,7 +193,7 @@ class _RoadIndex:
             if dist != distance[current]:
                 continue
             for neighbor, edge, _ in self.adj[current]:
-                new_dist = dist + edge.distance
+                new_dist = dist + edge.length_blocks
                 if new_dist < distance.get(neighbor, float("inf")):
                     distance[neighbor] = new_dist
                     heapq.heappush(heap, (new_dist, neighbor))
@@ -190,14 +210,14 @@ class _RoadIndex:
         self._bounds[goal] = distance, hops
         return distance, hops
 
-    def local_detour(self, visits: list[tuple[str, int]], end: str, step: int, limit: float) -> bool:
+    def local_detour(self, visits: list[tuple[str, float]], end: str, step: float, limit: float) -> bool:
         """检查以新锚点结尾的每个局部子路径，不对长途任务施加全局最短路限制。"""
         distances, _ = self.bounds(end)
         for anchor, earlier in reversed(visits):
             length = step - earlier
             if length > _LOCAL_STEPS:
                 break
-            if length > limit * distances[anchor]:
+            if length > limit * distances[anchor] + 1e-9:
                 return True
         return False
 
@@ -222,6 +242,10 @@ def _search_anchor_path(
     if start not in distances or distances[start] > config.max_steps:
         return None
     normal = config.route_mode == "normal"
+    minimum_diagonals = _minimum_diagonals(graph, config)
+    # Optimistic lower bound via either endpoint of each required diagonal.
+    via = [(index.bounds(a)[0], edge.length_blocks + distances[b])
+           for a, b, edge in index.diagonals if minimum_diagonals and b in distances]
     detour_threshold = distances[start] * config.max_local_detour
     if not normal and config.max_steps <= detour_threshold:
         return None
@@ -235,18 +259,24 @@ def _search_anchor_path(
     shortest_crossing = min(index.crossing_lengths.values(), default=config.max_steps + 1)
     state_count = 0
 
-    def dfs(current: str, used_steps: int, last_turns: list[Turn]):
+    def dfs(current: str, used_steps: int, last_turns: list[Turn], diagonal_count: int):
         nonlocal state_count
         if state_count >= max_states:
             return None
         state_count += 1
+        length = visits[-1][1]
+        if diagonal_count < minimum_diagonals and not any(
+                length + to_a.get(current, float("inf")) + rest <= config.max_steps
+                for to_a, rest in via):
+            return None
 
         if current == goal:
             if (config.min_steps <= used_steps <= config.max_steps
+                    and diagonal_count >= minimum_diagonals
                     and config.min_anchors <= len(visits) <= config.max_anchors
                     and len(encountered) >= config.min_obstacles
                     and all(kind in encountered for kind in config.required_obstacles)
-                    and (normal or used_steps > detour_threshold)):
+                    and (normal or length > detour_threshold)):
                 return [key for key, _ in visits], list(path_edges), list(edge_paths)
             return None
         if len(visits) >= config.max_anchors:
@@ -255,7 +285,7 @@ def _search_anchor_path(
             # Optimistic lower bound: one remaining obstacle per edge.
             needed = max(config.min_obstacles - len(encountered),
                          sum(kind not in encountered for kind in config.required_obstacles))
-            if (used_steps + needed * shortest_crossing > config.max_steps
+            if (length + needed * shortest_crossing > config.max_steps
                     or len(visits) + needed > config.max_anchors
                     or (config.max_obstacles is not None and len(encountered) + needed > config.max_obstacles)):
                 return None
@@ -266,8 +296,15 @@ def _search_anchor_path(
                 continue
             if config.no_revisit_grid and not used_grid.isdisjoint(segment[1:]):
                 continue
-            new_steps = used_steps + edge.distance
-            if new_steps + distances[next_id] > config.max_steps:
+            if edge.diagonal and (not path_edges or next_id == goal or path_edges[-1].diagonal
+                                  or diagonal_count >= config.max_diagonal_segments):
+                # A diagonal is a complete maneuver, with a 45° entry and exit.
+                continue
+            if (graph.diagonal_map and edge_paths
+                    and _sharp_turn(edge_paths[-1][-2], segment[0], segment[1])):
+                continue
+            new_length = length + edge.length_blocks
+            if new_length + distances[next_id] > config.max_steps:
                 continue
             if len(visits) + 1 + hops[next_id] > config.max_anchors:
                 continue
@@ -289,7 +326,7 @@ def _search_anchor_path(
                 turns = last_turns + added
                 if _turn_issue(turns, config.min_turn_gap):
                     continue
-                if index.local_detour(visits, next_id, new_steps, config.max_local_detour):
+                if index.local_detour(visits, next_id, new_length, config.max_local_detour):
                     continue
                 bends_here = bool(added and added[0][0] == used_steps)
             options.append((bends_here, next_id, edge, segment, turns[-2:], kind))
@@ -297,9 +334,11 @@ def _search_anchor_path(
         rng.shuffle(options)
         if normal and len(options) > 1 and rng.random() < 0.7:
             options.sort(key=lambda option: option[0])
+        if diagonal_count < minimum_diagonals:
+            options.sort(key=lambda option: not option[2].diagonal)
 
         for _, next_id, edge, segment, turns, kind in options:
-            visits.append((next_id, used_steps + edge.distance))
+            visits.append((next_id, length + edge.length_blocks))
             path_edges.append(edge)
             edge_paths.append(segment)
             if config.no_revisit_anchors:
@@ -308,7 +347,7 @@ def _search_anchor_path(
                 used_grid.update(segment[1:])
             if kind:
                 encountered.append(kind)
-            result = dfs(next_id, used_steps + edge.distance, turns)
+            result = dfs(next_id, used_steps + edge.distance, turns, diagonal_count + edge.diagonal)
             if result is not None:
                 return result
             if kind:
@@ -324,7 +363,7 @@ def _search_anchor_path(
                 break
         return None
 
-    return dfs(start, 0, [])
+    return dfs(start, 0, [], 0)
 
 
 def _expand_path(
@@ -382,9 +421,16 @@ def _validate_route(
         if not geometry.allows_step(point):
             return "grid_position_not_walkable"
 
+    lengths = [0]
     for a, b in zip(path_grid, path_grid[1:]):
-        if abs(a[0] - b[0]) + abs(a[1] - b[1]) != 1:
+        dx, dz = abs(a[0]-b[0]), abs(a[1]-b[1])
+        if max(dx, dz) != 1 or (dx and dz and not graph.diagonal_map):
             return "non_adjacent_grid_move"
+        lengths.append(lengths[-1] + (sqrt(2) if dx and dz else 1))
+    if lengths[-1] > config.max_steps:
+        return "length_blocks_out_of_range"
+    if graph.diagonal_map and any(_sharp_turn(a, b, c) for a, b, c in zip(path_grid, path_grid[1:], path_grid[2:])):
+        return "sharp_diagonal_turn"
 
     for anchor_id in anchor_ids:
         anchor = graph.anchors.get(anchor_id)
@@ -395,22 +441,41 @@ def _validate_route(
     index = index or _RoadIndex(graph, geometry)
     visits = []
     cursor = 0
+    previous_index = 0
+    diagonal_count = 0
+    previous_diagonal = False
     for anchor_id in anchor_ids:
         target = graph.anchors[anchor_id].grid_pos
         while cursor < len(path_grid) and path_grid[cursor] != target:
             cursor += 1
         if cursor == len(path_grid):
             return "anchor_order_mismatch"
+        if graph.diagonal_map and visits:
+            # Only a complete, verified diagonal edge permits a simultaneous X/Z step.
+            segment = tuple(path_grid[previous_index:cursor+1])
+            match = next((edge for other, edge, path in index.adj[visits[-1][0]]
+                          if other == anchor_id and path == segment), None)
+            if match is None:
+                return "unverified_diagonal_path"
+            if match.diagonal:
+                if previous_diagonal or previous_index == 0 or cursor == num_steps:
+                    return "incomplete_diagonal_turn"
+                diagonal_count += 1
+            previous_diagonal = match.diagonal
         if config.route_mode == "normal" and index.local_detour(
-                visits, anchor_id, cursor, config.max_local_detour):
+                visits, anchor_id, lengths[cursor], config.max_local_detour):
             return "excessive_local_detour"
-        visits.append((anchor_id, cursor))
+        visits.append((anchor_id, lengths[cursor]))
+        previous_index = cursor
         cursor += 1
+
+    if not _minimum_diagonals(graph, config) <= diagonal_count <= config.max_diagonal_segments:
+        return "diagonal_count_out_of_range"
 
     if config.route_mode == "normal":
         return _turn_issue(_turns(path_grid), config.min_turn_gap)
     shortest, _ = index.bounds(anchor_ids[-1])
-    if num_steps <= config.max_local_detour * shortest[anchor_ids[0]]:
+    if lengths[-1] <= config.max_local_detour * shortest[anchor_ids[0]]:
         return "detour_too_short"
     return None
 
@@ -464,6 +529,9 @@ def _make_route_record(
         "path_world": path_world,
         "num_steps": len(path_grid) - 1,
     }
+    if graph.diagonal_map:
+        route.update(length_blocks=sum(edge.length_blocks for edge in edges),
+                     diagonal_segments=sum(edge.diagonal for edge in edges))
 
     if index and index.obstacles:
         try:
@@ -499,6 +567,16 @@ def _generate_one_route(
 
     if not graph.edges:
         failures["empty_road_graph"] += 1
+        return None, failures
+
+    needed = _minimum_diagonals(graph, config)
+    diagonal_steps = {edge.road_segment_id: edge.distance for _, _, edge in index.diagonals}
+    if len(diagonal_steps) < needed:
+        failures["diagonal_constraints_unavailable"] += 1
+        return None, failures
+    # A diagonal step consumes one index but sqrt(2) blocks of the length budget.
+    if needed and config.min_steps + needed * min(diagonal_steps.values()) * (sqrt(2)-1) > config.max_steps:
+        failures["diagonal_length_budget_too_small"] += 1
         return None, failures
 
     minimum = max(config.min_obstacles, len(config.required_obstacles))
@@ -691,6 +769,10 @@ def _plan_routes(config, geometry, manifest):
         report.update(min_obstacles=config.min_obstacles, max_obstacles=config.max_obstacles,
                       required_obstacles=list(config.required_obstacles), bypass_side=config.bypass_side,
                       obstacle_counts=[len(route.get("obstacles", [])) for route in routes])
+    if graph.diagonal_map or config.min_diagonal_segments:
+        report.update(min_diagonal_segments=_minimum_diagonals(graph, config),
+                      max_diagonal_segments=config.max_diagonal_segments,
+                      diagonal_counts=[route["diagonal_segments"] for route in routes])
 
     routes_data = {
         "world_id": config.world_id,

@@ -206,7 +206,9 @@ class VisibilityIndex:
                 continue
             if previous is not None and distance - previous < self.step and i != start:
                 continue
-            gap = previous is not None and distance - previous > self.step
+            # Contiguous diagonal neighbors are sqrt(2) blocks apart. Exposure
+            # uses actual distance, while a missing grid interval breaks the span.
+            gap = previous is not None and max(abs(dx), abs(dz)) > self.step
             previous = distance
             yaw = degrees(atan2(-dx, dz))
             seen = self.visible_ratio(building_id, path_world[i], yaw) >= self.min_ratio

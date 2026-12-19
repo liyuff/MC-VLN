@@ -85,8 +85,6 @@ class LandmarkPlanner:
                     info = self._assess(event, "destination", path, 0)
                     if info["status"] == "eligible":
                         info["status"] = "selected"
-                    else:
-                        self._distance_goal(event, path, edge[0].route_index)
                 if event.type != "PASS_BUILDING":
                     continue
                 at = event.route_index
@@ -100,26 +98,10 @@ class LandmarkPlanner:
                 lo, hi = info["expected_visible_span"] or (0, 0)
                 score = (at == end, hi - lo, "side" in event.slots, at)
                 candidates.append((score, info))
-            # A measured distance starts at the anchor, never at an intervening landmark.
-            if candidates and "distance_goal" not in edge[-1].metadata:
+            if candidates:
                 max(candidates, key=lambda item: item[0])[1]["status"] = "selected"
             if turns:
                 last_turn = turns[-1]
-
-    @staticmethod
-    def _distance_goal(event, path, start):
-        # Only count unit steps on one straight, level approach. The physical
-        # destination and its IDs stay intact even when its name is unusable.
-        end = event.route_index
-        dx, dy, dz = (b-a for a, b in zip(path[start], path[end]))
-        if (not dy and (not dx or not dz) and abs(dx) + abs(dz) == end - start
-                and all(a[1] == b[1] and abs(a[0]-b[0]) + abs(a[2]-b[2]) == 1
-                        for a, b in zip(path[start:end], path[start+1:end+1]))):
-            event.metadata["distance_goal"] = end - start
-        else:
-            # No reliable distance wording for a sparse, multi-turn edge.
-            # Retain the explicit task target with its failed check recorded.
-            event.metadata["landmark"]["required_target"] = True
 
 
 def sentence_mentions(events):
@@ -127,7 +109,7 @@ def sentence_mentions(events):
     result = []
     for event in events:
         info = event["metadata"].get("landmark")
-        if info and (info["status"] == "selected" or info.get("required_target")):
+        if info and info["status"] == "selected":
             result.append(dict(event_id=event["event_id"], building_id=event["source_ids"]["building_id"],
                                role=info["role"], unique=info["unique"],
                                expected_visible_span=list(info["expected_visible_span"])

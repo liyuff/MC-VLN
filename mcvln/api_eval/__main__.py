@@ -9,7 +9,7 @@ from .client import ChatClient
 
 
 def mock_exchange(request):
-    moves = (("forward", 5), ("right", 9), ("stop", 0))
+    moves = (("forward", 5), ("right", 90 // request.get("turn_degrees", 10)), ("stop", 0))
     action, ticks = moves[min(request["step"], len(moves)) - 1]
     return dict(id=request["id"], step=request["step"], model=request["model"],
                 mock=True, action=action, ticks=ticks, usage={}, elapsed_ms=0)

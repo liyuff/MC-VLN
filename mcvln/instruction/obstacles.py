@@ -18,12 +18,30 @@ def route_hint(record, config):
     return draw < config.hint_probability * (1 << 64)
 
 
+_NAMES = {
+    "oak_post": "wooden post",
+    "scarecrow": "pumpkin on a hay bale",
+    "flower_bookshelf": "bookshelf with a flower pot",
+    "anvil_stand": "anvil on a smithing table",
+    "target_post": "target on a post",
+    "ice_pillar": "snow-capped ice pillar",
+    "oak_barrier": "low wooden barrier",
+    "road_barrier": "red and white road barrier",
+    "hay_bales": "row of hay bales",
+    "mossy_wall": "low mossy stone wall",
+    "log_row": "row of logs",
+    "brick_kiln": "furnace between the brick blocks",
+}
+
+
 def _action(item):
+    legacy = "oak_barrier" if item["kind"] == "jump" else "oak_post"
+    name = _NAMES[item.get("template_id", legacy)]
     if item["kind"] == "jump":
-        return "jump over the low wooden barrier"
+        return f"jump over the {name}"
     if item["side"] == "either":
-        return "go around the wooden post"
-    return f"pass to the {item['side']} of the wooden post"
+        return f"go around the {name}"
+    return f"pass to the {item['side']} of the {name}"
 
 
 def _outbound(route):
@@ -152,7 +170,7 @@ def check_obstacle_hints(route, variant, *, events=None):
     sentences = variant["sentences"]
     for sentence, items in _crossings(route, sentences):
         text = sentence["text"].lower()
-        count = text.count("wooden post") + text.count("wooden barrier")
+        count = sum(text.count(name) for name in _NAMES.values())
         if count != (len(items) if enabled else 0):
             raise ValueError(f"Wrong obstacle hint in {sentence['sentence_id']}")
         if enabled and items:

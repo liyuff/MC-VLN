@@ -451,7 +451,7 @@ def _junction_events(
         node = scene.nodes[node_id]
         exits = () if legacy else scene.exits.get(node_id, ())
         # A bend may carry a plain connection label in an older graph.
-        bend = len(exits) == 2 and len({abs(dx) for dx, _ in exits}) == 2
+        bend = len(exits) == 2 and any((-dx, -dz) not in exits for dx, dz in exits)
         if (_kind(node) in JUNCTION_KINDS or len(scene.adjacency.get(node_id, ())) >= 3
                 or len(exits) >= 3 or bend):
             for index in indices:
@@ -484,6 +484,10 @@ def _junction_events(
                  "junction_ref": _reference(scene.nodes[node_id], "junction_ref", "the next intersection")}
         if not legacy:
             slots.update(junction_slots(exits, a, b) or {"junction_kind": "junction"})
+            incoming_diag = scene.segments.get(incoming_id, {}).get("axis") == "diag"
+            outgoing_diag = scene.segments.get(outgoing_id, {}).get("axis") == "diag"
+            if incoming_diag != outgoing_diag:
+                slots["diagonal_transition"] = "enter" if outgoing_diag else "exit"
         events.append(NavigationEvent(
             "", "JUNCTION", index, (index, index), path[index],
             slots, source_ids, {"turn_angle_degrees": angle},

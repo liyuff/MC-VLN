@@ -7,9 +7,11 @@ from math import ceil, inf, sqrt
 from .geometry import (DIRECTIONS, approach, overlaps, road_box, rotate_direction, rotate_pos,
                        rotated_size, rotation_to)
 from .sampler import district
+from .diagonal import add_diagonals
 
 # Leave the dividing street and its verges free of building footprints.
 DISTRICT_SETBACK = 4
+BUILDING_SETBACK = 5  # From the street centerline to the nearest row of the footprint.
 
 INSTANCE_FIELDS = ("template_id", "worldgen_tier", "structure_kind", "category", "subcategory",
                    "style", "abandoned", "keywords", "placement_ground_y", "placement_ground_source")
@@ -390,7 +392,9 @@ def _place(spec, topology, picks, rng, grid=None):
     mode = spec.district_layout if mixed else None
     for index, (pick, group, limits) in enumerate(_frontages(remaining, streets, groups, grid, mode, buildings)):
         entries, primary = local_entrances(pick)
-        setback = rng.randint(2, 3) if pick.prop else rng.randint(3, 4)
+        # Keep one two-way draw per lot so subsequent seeded lane choices stay in sync.
+        prop_setback = rng.randint(2, 3)
+        setback = prop_setback if pick.prop else BUILDING_SETBACK
         tid = pick.record["template_id"]
         lanes = _lanes(streets, group, ring_count, index < 8, tid, loads, directions, rng, radius)
         for lane in lanes:
@@ -443,5 +447,7 @@ def layout(spec, topology, picks, rng):
     for extra in range(0, growth + 1, 4):
         result = _place(spec, topology, picks, rng, (blocks, spacing + extra))
         if result is not None:
+            if spec.road_geometry == "diagonal" and not add_diagonals(result[1], result[0], spec.seed):
+                continue
             return result
     raise ValueError(f"plaza_grid: could not place {count} buildings in {blocks}x{blocks} blocks")

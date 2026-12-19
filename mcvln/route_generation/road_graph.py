@@ -2,7 +2,7 @@
 
 from collections import deque
 from dataclasses import dataclass, field
-from math import hypot
+from math import hypot, sqrt
 from typing import Any, Collection
 
 from .anchors import Anchor, AnchorIssue
@@ -21,6 +21,12 @@ class RoadEdge:
     distance: int
     path_grid: tuple[Point, ...]
     walkable: bool = True
+    diagonal: bool = False
+
+    @property
+    def length_blocks(self) -> float:
+        """Physical length. distance remains the number of reference path indices."""
+        return self.distance * sqrt(2) if self.diagonal else self.distance
 
     def path_from(self, anchor_id: str) -> tuple[Point, ...]:
         """返回从指定端点出发的有向路径。"""
@@ -55,6 +61,7 @@ class RoadGraph:
     issues: list[RoadGraphIssue] = field(default_factory=list)
     adjacency: dict[str, list[RoadEdge]] = field(default_factory=dict)
     skipped_entrances: list[AnchorIssue] = field(default_factory=list)
+    diagonal_map: bool = False
 
     def __post_init__(self):
         self.rebuild_adjacency()
@@ -86,6 +93,38 @@ class RoadGraph:
         ]
 
 
+def diagonal_path(segment: dict, origin: tuple[int, int, int], geometry: Any) -> tuple[Point, ...] | None:
+    """Return the verified local 45° centerline, including both ends, or None.
+
+    The bbox of a diagonal includes unrelated land. Every move must be on
+    pavement, with both adjacent cardinal cells free to avoid cutting corners.
+    """
+    if (segment.get("axis") != "diag" or segment.get("kind") != "main"
+            or segment.get("width") != 3 or not isinstance(segment.get("cells_xz"), list)):
+        return None
+    line = _centerline_to_grid(segment.get("centerline"), origin, origin[1])
+    if len(line) != 2 or not all(geometry.in_bounds(p) for p in line):
+        return None
+    (x, z), (u, v) = line
+    n = abs(u-x)
+    if not n or n != abs(v-z):
+        return None
+    ox, _, oz = origin
+    pavement = set()
+    for cell in segment["cells_xz"]:
+        if not isinstance(cell, (list, tuple)) or len(cell) != 2 or any(type(i) is not int for i in cell):
+            return None
+        pavement.add((cell[0]-ox, cell[1]-oz))
+    dx, dz = (u-x)//n, (v-z)//n
+    path = tuple((x+i*dx, z+i*dz) for i in range(n+1))
+    required = set(path)
+    for a, b in path[:-1]:
+        required.update(((a+dx, b), (a, b+dz)))
+    if not required <= pavement or not all(geometry.is_clear(p) for p in required):
+        return None
+    return path
+
+
 def build_road_graph(
     manifest: dict,
     anchors: list[Anchor],
@@ -97,7 +136,7 @@ def build_road_graph(
     """构建经过几何验证的锚点图。
 
     道路段边：
-        使用 centerline 和 width 生成道路走廊，在走廊内 BFS。
+        普通道路在走廊内 BFS。斜路只沿审核通过的中心线，不从侧门中途接入。
 
     建筑入口边：
         使用 entrance 的 connected_road_segment_id（或道路段的
@@ -127,6 +166,8 @@ def build_road_graph(
     }
 
     segment_records = _records(road_network.get("segments", []), ("segment_id", "id"))
+    graph.diagonal_map = (road_network.get("geometry") == "diagonal"
+                          or any(s.get("axis") == "diag" for _, s in segment_records))
     segment_info: dict[str, dict] = {}
 
     # 先构建道路段及道路节点之间的边。
@@ -166,6 +207,15 @@ def build_road_graph(
         width = segment.get("width")
         if isinstance(width, bool) or not isinstance(width, (int, float)) or width <= 0:
             graph.issues.append(RoadGraphIssue(segment_id, "invalid road width"))
+            continue
+
+        if segment.get("axis") == "diag":
+            path = diagonal_path(segment, origin, geometry)
+            if path is None or (path[0], path[-1]) != (start_anchor.grid_pos, end_anchor.grid_pos):
+                graph.issues.append(RoadGraphIssue(segment_id, "invalid or blocked diagonal centerline"))
+                continue
+            graph.edges.append(RoadEdge(start_anchor.anchor_id, end_anchor.anchor_id,
+                                        segment_id, len(path)-1, path, diagonal=True))
             continue
 
         if "bbox_xz" in segment:

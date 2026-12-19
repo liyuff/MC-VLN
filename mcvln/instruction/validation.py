@@ -1,7 +1,7 @@
 """Check navigation labels independently of the renderer, before publishing a batch."""
 
 from itertools import accumulate
-from math import isfinite
+from math import atan2, degrees, isfinite
 import re
 
 from .events import _anchor_lookup
@@ -83,11 +83,22 @@ def check_events(path, events, returning):
             if (not isfinite(angle) or event["slots"]["direction"] != direction
                     or (event["slots"].get("junction_kind") == "bend" and direction == "straight")):
                 raise ValueError(f"{name}: direction disagrees with junction heading")
+            transition = event["slots"].get("diagonal_transition")
+            if transition:
+                if not 0 < start < end:
+                    raise ValueError(f"{name}: missing diagonal approach or departure")
+                a, b, c = path[start-1:start+2]
+                dx, dz = b[0]-a[0], b[2]-a[2]
+                ex, ez = c[0]-b[0], c[2]-b[2]
+                measured = degrees(atan2(dx*ez - dz*ex, dx*ex + dz*ez))
+                if (abs(angle) != 45 or angle != measured
+                        or transition != ("enter" if ex and ez else "exit")):
+                    raise ValueError(f"{name}: expected a 45-degree diagonal turn")
         cursor = stop
 
 
 _TURN = re.compile(
-    r"\b(?:turn |take (?:a |the next )|make a (?=(?:left|right) turn\b)|"
+    r"\b(?:bear |turn (?:slightly )?|take (?:a |the next )|make a (?=(?:left|right) turn\b)|"
     r"follow the bend to the |follow the road as it bends |"
     r"follow the road around the (?=(?:left|right) bend\b))(left|right)\b", re.I,
 )
@@ -174,6 +185,10 @@ def check_sentence_windows(route, variant, events, ends, returning):
                 if direction != "straight" and (sentence["slots"].get("direction") != direction
                                                  or not commands or commands[-1] != direction):
                     raise ValueError(f"{name}: expected a {direction} turn")
+                transition = event["slots"].get("diagonal_transition")
+                if transition and (sentence["slots"].get("diagonal_transition") != transition
+                                   or not re.search(rf"\b(?:bear|turn slightly) {direction}\b", text, re.I)):
+                    raise ValueError(f"{name}: missing 45-degree maneuver")
         cursor = last
     if cursor != len(events) or variant["text"] != " ".join(s["text"] for s in sentences):
         raise ValueError("incomplete event coverage or inconsistent full text")

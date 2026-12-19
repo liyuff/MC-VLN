@@ -104,7 +104,8 @@ def _image(jpeg):
 
 
 def _body(job, memory=None):
-    if (not isinstance(job, dict) or set(job) != _FIELDS
+    if (not isinstance(job, dict) or set(job) - {"turn_degrees"} != _FIELDS
+            or ("turn_degrees" in job and job["turn_degrees"] != 15)
             or not isinstance(job["id"], str) or not re.fullmatch(r"[0-9a-fA-F]{32}", job["id"])
             or type(job["step"]) is not int or job["step"] < 1
             or not isinstance(job["model"], str)
@@ -129,6 +130,10 @@ def _body(job, memory=None):
     if memory and memory.semantic:
         prompt = _SEMANTIC_PROMPT
         fields["memory"] = memory.note
+    if job.get("turn_degrees") == 15:
+        prompt = prompt.replace("10 degrees per tick (1 to 9 ticks).",
+                                "15 degrees per tick (1 to 9 ticks). Use 3 ticks for a slight "
+                                "45-degree turn and 6 ticks for a 90-degree turn.")
     content = [{"type": "text", "text": json.dumps(fields, separators=(",", ":"))}]
     if memory:
         prompt += " Images are chronological. Act from the last (current) image."

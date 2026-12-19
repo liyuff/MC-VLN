@@ -4,10 +4,12 @@ from math import isfinite
 
 
 def _axis(delta):
-    """Unit direction for a nonzero, axis-aligned vector, otherwise unknown."""
+    """Signed grid step for a cardinal or exactly 45-degree heading."""
     dx, dz = delta
     if not (isfinite(dx) and isfinite(dz)):
         return None
+    if dx and abs(dx) == abs(dz):
+        return (1 if dx > 0 else -1, 1 if dz > 0 else -1)
     if dx and not dz:
         return (1 if dx > 0 else -1, 0)
     if dz and not dx:
@@ -63,6 +65,9 @@ def junction_slots(exits, incoming, outgoing=None):
     target = _axis(outgoing) if outgoing is not None else None
     if outgoing is not None and (target not in exits or target == (-heading[0], -heading[1])):
         return {}
+    if len(exits) >= 3 and any(dx and dz for dx, dz in exits):
+        # A diagonal branch is not a T-junction or an orthogonal crossroads.
+        return {"junction_kind": "junction"}
     if len(exits) == 4:
         return {"junction_kind": "crossroads"}
     if len(exits) == 3:
@@ -88,14 +93,14 @@ def landmark_side(before, point, after, center, footprint):
         return None
     # A genuine pass projects onto this local stretch. A nearby landmark
     # whose center is beyond a turn cannot be assigned to the incoming street.
-    axis = 0 if heading[0] else 1
-    if not min(before[axis], after[axis]) <= center[axis] <= max(before[axis], after[axis]):
+    if any(dx*heading[0] + dz*heading[1] < 0
+           for dx, dz in (_delta(before, center), _delta(center, after))):
         return None
     if footprint is None:
         corners = [center]
     else:
         x0, z0, x1, z1 = footprint
-        corners = [(x0, z0), (x1, z1)]  # Both lateral extrema for cardinal travel.
+        corners = [(x, z) for x in (x0, x1) for z in (z0, z1)]
     sides = [_cross(heading, _delta(point, corner)) for corner in corners]
     if min(sides) > 1e-8:
         return "right"

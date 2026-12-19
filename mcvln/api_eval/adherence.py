@@ -74,7 +74,10 @@ def _clip(a, b, low, high):
 
 
 def _fraction(a, b, road, width):
-    if width == "auto" and road.get("bbox_xz"):
+    if width == "auto" and road.get("axis") == "diag" and road.get("cells_xz"):
+        # Use the actual paved blocks. Intervals may overlap on shared edges.
+        return _covered(_clip(a, b, (x, z), (x+1, z+1)) for x, z in road["cells_xz"])
+    if width == "auto" and road.get("bbox_xz") and road.get("axis") != "diag":
         box = road["bbox_xz"]
         # bbox_xz indexes the first and last paved blocks. Block i spans [i, i+1].
         lo, hi = _clip(a, b, box["min"], [x+1 for x in box["max"]])
@@ -102,6 +105,10 @@ def _fraction(a, b, road, width):
         if h >= 0:
             half = math.sqrt(h/norm)
             spans.append((max(0., center-half), min(1., center+half)))
+    return _covered(spans)
+
+
+def _covered(spans):
     end = total = 0.
     for lo, hi in sorted(spans):
         total += max(0., hi-max(end, lo))

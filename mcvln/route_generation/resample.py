@@ -28,7 +28,12 @@ def _restore(map_dir, manifest, data, report):
     if legacy:
         options = {k: report[k] for k in keys if k in report}
         options["num_routes"] = report["requested_routes"]
-    elif (not isinstance(options, dict) or options.keys() != keys
+    # Older signed straight-road reports lack both diagonal settings. Check the
+    # original digest before allowing RouteConfig to fill their defaults.
+    elif (not isinstance(options, dict)
+          or (options.keys() != keys and (
+              manifest["road_network"].get("geometry") == "diagonal"
+              or options.keys() != keys - {"min_diagonal_segments", "max_diagonal_segments"}))
           or sampling_digest(manifest, options, data) != report.get("sampling_digest")):
         raise ValueError("Sampling settings, manifest or routes changed. Regenerate the route batch.")
     config = RouteConfig.from_map_dir(map_dir, **options)
@@ -120,6 +125,8 @@ class BatchResampler:
             source=config.routes_path.parent.name, instruction_seed=config.seed,
             landmark_mode=result.config["landmark_mode"], changes=self.changes))
         report["sampling_digest"] = sampling_digest(self.manifest, report["sampling_config"], self.data)
+        if "diagonal_counts" in report:
+            report["diagonal_counts"] = [r["diagonal_segments"] for r in self.data["routes"]]
         if "obstacle_counts" in report:
             report["obstacle_counts"] = [len(r.get("obstacles", [])) for r in self.data["routes"]]
         export = config.output_dir not in (config.routes_path.parent / "instructions",

@@ -133,6 +133,7 @@ def validate_obstacles(route, index):
         for event, label in zip(events, labels):
             if (not isinstance(label, dict) or type(label.get("path_index")) is not int
                     or any(label.get(k) != v for k, v in event.items())
+                    or any(k in label and k not in event for k in ("template_id", "block_states"))
                     or any(type(v) is not int for v in label["direction"] + label["center"])
                     or any(type(v) is not int for point in label["blocks"] for v in point)):
                 raise ValueError("Route obstacle label disagrees with the world or path")

@@ -56,12 +56,37 @@ def world_geometry(manifest):
     return geometry, ObstacleIndex(manifest, geometry)
 
 
+def _diagonal_steps(geometry, route):
+    """Authorize unit diagonals only on the declared edge and in order."""
+    if not geometry.diagonals:
+        return set()
+    from ..route_generation.road_graph import diagonal_path
+    ids, distances = route["road_segment_ids"], route["edge_distances"]
+    require(len(ids) == len(distances) and sum(distances) == route["num_steps"],
+            "Invalid edge distances")
+    indices, cursor, count = set(), 0, 0
+    for sid, n in zip(ids, distances):
+        require(type(n) is int and n > 0, "Invalid segment length")
+        if sid in geometry.diagonals:
+            expected = diagonal_path(geometry.diagonals[sid], geometry.origin, geometry)
+            actual = tuple(map(tuple, route["path_grid"][cursor:cursor+n+1]))
+            require(expected and actual in (expected, expected[::-1]), "Invalid diagonal crossing")
+            indices.update(range(cursor+1, cursor+n+1))
+            count += 1
+        cursor += n
+    distance = cursor + len(indices)*(math.sqrt(2)-1)
+    require(route.get("diagonal_segments") == count
+            and math.isclose(route.get("length_blocks", -1), distance), "Invalid diagonal statistics")
+    return indices
+
+
 def check_path(scene, route):
     geometry, obstacles = scene
     validate_obstacles(route, obstacles)
     centers = {o["path_index"] for o in route.get("obstacles", [])}
     ox, y, oz = geometry.origin
     require(len(route["path_grid"]) == len(route["path_world"]) == route["num_steps"]+1, "Route length")
+    diagonal = _diagonal_steps(geometry, route)
     for i, (x, z) in enumerate(route["path_grid"]):
         require(type(x) is int and type(z) is int
                 and route["path_world"][i] == [x+ox, y, z+oz]
@@ -69,7 +94,7 @@ def check_path(scene, route):
                 f"Invalid route point {i}")
         if i:
             u,v = route["path_grid"][i-1]
-            require(abs(x-u)+abs(z-v) == 1, f"Discontinuous route at {i}")
+            require(i in diagonal or abs(x-u)+abs(z-v) == 1, f"Discontinuous route at {i}")
     if route.get("task") == "return_to_start":
         _check_return_path(route)
 

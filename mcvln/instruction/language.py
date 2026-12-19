@@ -258,11 +258,6 @@ def _spatial_match(window, target, landmark, groups, patterns):
         else:
             slots.update(landmark_ref=ref, landmark_event_id=landmark["event_id"])
     if target["type"] == "ARRIVE":
-        if "distance_goal" in target["metadata"]:
-            distance = target["metadata"]["distance_goal"]
-            slots["distance_ref"] = f"{distance} block" + ("s" if distance != 1 else "")
-            choice = {"template_id": "distance_stop", "text": "Continue straight for {distance_ref} and stop."}
-            return [_GroupMatch("DISTANCE_STOP", len(window), (choice,), slots)]
         goal = facts.get("building_ref") or facts.get("goal_ref")
         if not goal:
             return None
@@ -274,7 +269,11 @@ def _spatial_match(window, target, landmark, groups, patterns):
         group = "ARRIVE_AT"
     else:
         direction = slots["direction"] = facts["direction"]
-        if facts.get("junction_kind") == "bend":
+        if "diagonal_transition" in facts:
+            transition = slots["diagonal_transition"] = facts["diagonal_transition"]
+            group = "DIAGONAL_ENTER" if transition == "enter" else "DIAGONAL_EXIT"
+            slots["nearby"] = " by " + slots["landmark_ref"] if "landmark_ref" in slots else ""
+        elif facts.get("junction_kind") == "bend":
             group = "BEND"
             slots["nearby"] = " by " + slots["landmark_ref"] if "landmark_ref" in slots else ""
         elif "landmark_ref" in slots:

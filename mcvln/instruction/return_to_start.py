@@ -26,10 +26,6 @@ def _task_fields(route):
 
 def _approach(arrival, last):
     """Name the waypoint without rendering any of the one-way STOP templates."""
-    if last["group_id"] == "DISTANCE_STOP":
-        slots = dict(last["slots"])
-        text = "Continue straight for " + slots["distance_ref"] + "."
-        return text, slots
     if last["group_id"] == "ARRIVE_AT":
         slots = dict(last["slots"])
         text = "Continue to " + slots["goal_ref"] + "."
@@ -90,6 +86,9 @@ def return_route(route, record):
     if any(record.get(k) != v for k, v in fields.items()):
         raise ValueError("The return instruction does not match the outbound route.")
     result = dict(route, **fields)
+    for key in ("length_blocks", "diagonal_segments"):
+        if key in route:
+            result[key] = 2 * route[key]
     for key in ("path_grid", "path_world", "anchor_ids", "anchors"):
         if key in route:
             seq = route[key]

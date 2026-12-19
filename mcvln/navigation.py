@@ -40,8 +40,11 @@ class NavigationGeometry:
         roads = manifest["road_network"]
         if roads.get("surface_y", y-1) != y-1:
             raise ValueError("Road and world elevation disagree")
+        self.diagonals = {}
         segments = roads.get("segments", [])
         for segment in segments.values() if isinstance(segments, dict) else segments:
+            if segment.get("axis") == "diag":
+                self.diagonals[segment["segment_id"]] = segment
             if "bbox_xz" not in segment:  # Older segments use centerline and width.
                 continue
             box = segment["bbox_xz"]

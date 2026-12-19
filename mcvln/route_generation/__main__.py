@@ -14,8 +14,10 @@ def main():
     parser.add_argument("--route-mode", choices=("normal", "detour"), help="普通导航（默认）或主动绕行")
     parser.add_argument("--min-turn-gap", type=int, help="普通导航相邻转弯的最短间隔，默认 8 格")
     parser.add_argument("--max-local-detour", type=float, help="普通导航局部绕行比上限，默认 1.3")
-    parser.add_argument("--min-steps", type=int, help=f"单程最少步数，默认 {RouteConfig.min_steps} 格")
-    parser.add_argument("--max-steps", type=int, help=f"单程最多步数，默认 {RouteConfig.max_steps} 格")
+    parser.add_argument("--min-steps", type=int, help=f"单程最少步数，默认 {RouteConfig.min_steps} 步")
+    parser.add_argument("--max-steps", type=int, help=f"单程步数和实际格数上限，默认 {RouteConfig.max_steps}")
+    parser.add_argument("--min-diagonal-segments", type=int, help="单程最少斜路段数，斜路地图默认 1，普通地图默认 0")
+    parser.add_argument("--max-diagonal-segments", type=int, help="单程最多斜路段数，默认 2，可设 0、1、2")
     for field in ("num_routes", "seed", "min_anchors", "max_anchors"):
         parser.add_argument("--" + field.replace("_", "-"), type=int)
     parser.add_argument("--min-obstacles", type=int, help="每条去程至少经过多少个障碍，默认 0")

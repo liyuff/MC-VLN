@@ -19,7 +19,8 @@ from ..capture import CaptureConfig, Observation, Pose, RouteFollower, create_ba
 from ..capture.obstacles import check_crossings
 from ..dataset import load_sample
 
-STOP_RADIUS = 0.75
+STOP_RADIUS = 2.5
+TURNAROUND_RADIUS = 0.75
 TOKEN_KEYS = ("prompt_tokens", "completion_tokens")
 
 
@@ -165,6 +166,7 @@ def rollout(args, decide):
     turnaround_frame = None
     history = []
     tokens = dict.fromkeys(TOKEN_KEYS, 0)
+    turn_degrees = 15 if route.get("diagonal_segments") else 10
     ending = "budget"
     with ExitStack() as stack:
         trace = stack.enter_context((args.out / "trajectory.jsonl").open("x", encoding="utf-8", buffering=1))
@@ -179,6 +181,8 @@ def rollout(args, decide):
             request = dict(id=secrets.token_hex(16), step=step, model=args.model,
                            instruction=sample["instruction"]["text"], history=history[-12:],
                            jpeg=base64.b64encode(frame.read_bytes()).decode("ascii"))
+            if turn_degrees == 15:
+                request["turn_degrees"] = turn_degrees
             decision = decide(request)
             decisions.write(line(dict(id=request["id"], step=step, sim_step=obs.sim_step,
                                       frame=frame.name, **decision)))
@@ -188,7 +192,7 @@ def rollout(args, decide):
             if args.replay or action == "stop":
                 ending = "replay" if args.replay else "stop"
                 break
-            dyaw = {"left": -10.0, "right": 10.0}.get(action, 0.0)
+            dyaw = {"left": -turn_degrees, "right": turn_degrees}.get(action, 0.0)
             forward = int(action in ("forward", "jump_forward"))
             for tick in range(ticks):
                 controls = {"forward": forward, "camera": [0.0, dyaw]}
@@ -200,7 +204,7 @@ def rollout(args, decide):
                 jump = record(trace, obs, step)
                 positions.append(obs.pose.position)
                 jumps.append(jump)
-                if is_return and turnaround_frame is None and math.dist(obs.pose.position, turnaround) <= STOP_RADIUS:
+                if is_return and turnaround_frame is None and math.dist(obs.pose.position, turnaround) <= TURNAROUND_RADIUS:
                     turnaround_frame = len(positions) - 1
             history.append(dict(action=action, ticks=ticks))
         save_image(obs, args.out / "final.jpg")
@@ -213,6 +217,8 @@ def rollout(args, decide):
                    max_calls=args.max_calls, calls=step, sim_steps=obs.sim_step, usage=tokens,
                    stop_radius=STOP_RADIUS, final_distance=distance, turnaround_reached=reached,
                    ending=ending, scored=scored, out=str(args.out))
+    if turn_degrees == 15:
+        summary["turn_degrees"] = turn_degrees
     if hasattr(args, "memory"):
         summary["memory_mode"] = args.memory
     # Scoring runs only after the rollout. Never include map data in model requests.

@@ -140,13 +140,15 @@ class InstructionGenerationError(RuntimeError):
 
 
 class _LandmarkShortfall(InstructionGenerationError):
-    """Only a valid candidate missing its landmark quota can be resampled."""
+    """A route failed destination or landmark requirements and can be resampled."""
 
-    def __init__(self, world_id, route_id, reason, variant_id, counts):
+    def __init__(self, world_id, route_id, reason, variant_id, counts=None):
         self.reason = reason
         self.variant_id = variant_id
-        detail = (f"{reason} in variant {variant_id}: {counts['landmark_decisions']} decisions, "
-                  f"{counts['landmark_dependent_junctions']} dependent junctions")
+        detail = f"{reason} in variant {variant_id}"
+        if counts is not None:
+            detail += (f": {counts['landmark_decisions']} decisions, "
+                       f"{counts['landmark_dependent_junctions']} dependent junctions")
         super().__init__(world_id, route_id, ValueError(detail))
 
 
@@ -238,6 +240,10 @@ def _generate(manifest, routes, config, anchors, templates, legacy, *, repair=No
             events = extract_events(route, scene, anchors=anchor_records, legacy=legacy, planned=planned)
             if planned:
                 planner.plan(route, events)
+                # The destination is shared by every variant, even with zero turn quotas.
+                goal = events[-1].metadata.get("landmark")
+                if goal and goal["role"] == "destination" and goal["status"] != "selected":
+                    raise _LandmarkShortfall(world_id, route_id, "destination_" + goal["status"], 0)
             variants = render_variants(
                 events, library,
                 world_id=world_id,
@@ -246,6 +252,8 @@ def _generate(manifest, routes, config, anchors, templates, legacy, *, repair=No
                 num_variants=settings["num_variants"],
                 combine_probability=settings["combine_probability"],
             )
+        except _LandmarkShortfall:
+            raise
         except Exception as error:
             raise InstructionGenerationError(world_id, route_id, error) from error
 

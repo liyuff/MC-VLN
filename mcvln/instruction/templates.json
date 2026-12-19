@@ -4,6 +4,14 @@
   "language": "en",
   "description": "按路形和地标选择分段指令，保留原有事件模板以复验历史指令。",
   "edge_templates": {
+    "DIAGONAL_ENTER": [
+      "Bear {direction}{nearby} onto the diagonal road.",
+      "Turn slightly {direction}{nearby} onto the diagonal road."
+    ],
+    "DIAGONAL_EXIT": [
+      "At the end of the diagonal road, bear {direction}{nearby}.",
+      "As the diagonal road ends, turn slightly {direction}{nearby}."
+    ],
     "BEND": [
       "Follow the bend to the {direction}{nearby}.",
       "Follow the road as it bends {direction}{nearby}.",

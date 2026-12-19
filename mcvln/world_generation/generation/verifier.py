@@ -9,9 +9,10 @@ from pathlib import Path
 import numpy as np
 
 from utils.nbt import read_root
-from obstacles import CLEARANCE, verify_obstacles
+from obstacles import CLEARANCE, obstacle_blocks, verify_obstacles
 from .anvil_exporter import DATA_VERSION, decode_region_blocks
 from .canvas import GRASS
+from .diagonal import bounds as diagonal_bounds, diagonal_cells
 from .geometry import approach, layout_chunk_bounds, overlaps, road_box
 from .layout import DISTRICT_SETBACK, INSTANCE_FIELDS, district_order, district_span
 from .sampler import district
@@ -119,10 +120,26 @@ def _roads(manifest, by_id, grid, road):
             "invalid spawn node or road widths")
     obstacles = verify_obstacles(roads)
     expected = {tuple(p) for ob in obstacles for p in ob["blocks"]}
+    diagonal = roads.get("geometry", "orthogonal") == "diagonal"
+    require(diagonal == any(s["axis"] == "diag" for s in segments.values()), "inconsistent road geometry")
     for sid, segment in segments.items():
         a, b = segment["centerline"]
         require(a == nodes[segment["from_node"]] and b == nodes[segment["to_node"]] and a[1] == b[1] == y+1,
                 f"{sid}: invalid road nodes")
+        if segment["axis"] == "diag":
+            require(segment["kind"] == "main" and segment["width"] == 3 and not segment["target_building_id"]
+                    and all(type(i) is int for i in a+b)
+                    and all(lo[0] <= x <= hi[0] and lo[2] <= z <= hi[2] for x, _, z in (a, b)),
+                    f"{sid}: invalid diagonal endpoints")
+            cells = diagonal_cells(a[::2], b[::2])
+            require(segment.get("cells_xz") == cells and segment["bbox_xz"] == diagonal_bounds(cells),
+                    f"{sid}: invalid diagonal strip")
+            for x, z in cells:
+                require(lo[0] <= x <= hi[0] and lo[2] <= z <= hi[2]
+                        and grid[x-lo[0], y, z-lo[2]] == road
+                        and not grid[x-lo[0], y+1:y+3, z-lo[2]].any(),
+                        f"{sid}: invalid diagonal paving or obstacle")
+            continue
         require(segment["axis"] in ("x", "z") and segment["width"] in (1, 2, 3), f"{sid}: invalid road geometry")
         owner = segment["target_building_id"]
         if segment["kind"] == "main":
@@ -151,8 +168,8 @@ def _obstacle_voxels(manifest, grid, ids):
         require(region.shape == (2 * dx + 1, 5, 2 * dz + 1)
                 and np.count_nonzero(region) == len(ob["blocks"]),
                 f"{ob['obstacle_id']}: obstacle clearance mismatch")
-        for x, y, z in ob["blocks"]:
-            require(grid[x-ox, y, z-oz] == ids.get(ob["material"]),
+        for (x, y, z), state in obstacle_blocks(ob):
+            require(grid[x-ox, y, z-oz] == ids.get(state),
                     f"{ob['obstacle_id']}: obstacle voxel mismatch")
 
 
@@ -173,7 +190,11 @@ def _buildings(manifest, by_id, segments):
                 and all(a <= c <= d <= e for a, c, d, e in zip(lo, low, high, hi))
                 and box == dict(min=[low[0], low[2]], max=[high[0], high[2]])
                 and low[1] == y+1-b["placement_ground_y"], f"{bid}: invalid building bounds")
-        require(not any(overlaps(box, s["bbox_xz"]) for s in segments.values()), f"{bid}: road crosses footprint")
+        for s in segments.values():
+            if overlaps(box, s["bbox_xz"]):
+                require(s["axis"] == "diag" and not any(
+                    low[0] <= x <= high[0] and low[2] <= z <= high[2] for x, z in s["cells_xz"]
+                ), f"{bid}: road crosses footprint")
         entries = [e for e in b["entrances"] if e["is_primary"]]
         require(len(entries) == 1 and entries[0]["entrance_id"] == b["primary_entrance_id"], f"{bid}: primary ID")
         e = entries[0]
@@ -236,7 +257,9 @@ def _outdoor_space(manifest, grid, ids):
         box = building["footprint_xz"]
         (x, z), (xx, zz) = box["min"], box["max"]
         unexplained -= exceptions(grid[x-ox:xx-ox+1, :, z-oz:zz-oz+1])
-    unexplained -= sum(len(o["blocks"]) for o in manifest["road_network"].get("obstacles", []))
+    # exceptions() counts only the feet and head layers, not taller decorations.
+    unexplained -= sum(y < by <= y + 2 for o in manifest["road_network"].get("obstacles", [])
+                       for _, by, _ in o["blocks"])
     require(unexplained == 0, "unexpected outdoor ground or unlisted obstacle outside roads")
 
 

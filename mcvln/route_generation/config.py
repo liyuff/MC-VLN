@@ -54,6 +54,8 @@ class RouteConfig:
     bypass_side: str = "either"
     min_landmark_decisions: int = 2
     min_landmark_dependent_junctions: int = 1
+    min_diagonal_segments: int | None = None
+    max_diagonal_segments: int = 2
 
     @classmethod
     def from_map_dir(cls, map_dir: str | Path, **options):
@@ -143,3 +145,9 @@ class RouteConfig:
                 raise ValueError(f"{name} must be a non-negative integer")
         if self.bypass_side not in BYPASS_SIDES:
             raise ValueError("invalid bypass_side")
+        if type(self.max_diagonal_segments) is not int or not 0 <= self.max_diagonal_segments <= 2:
+            raise ValueError("max_diagonal_segments must be an integer between 0 and 2")
+        if self.min_diagonal_segments is not None and (
+                type(self.min_diagonal_segments) is not int
+                or not 0 <= self.min_diagonal_segments <= self.max_diagonal_segments):
+            raise ValueError("min_diagonal_segments must be between 0 and max_diagonal_segments")

@@ -31,7 +31,7 @@ class WorldSpec:
     building_count: int = 60
     quota: dict = field(default_factory=dict)
     surface_y: int = 4
-    road_block: str = "minecraft:grass_path"
+    road_block: str = "minecraft:smooth_stone"
     border_margin: int = MIN_BORDER_MARGIN
     safe_lava: bool = False
     overwrite: bool = False
@@ -40,7 +40,8 @@ class WorldSpec:
     obstacle_density: float = 1.0
     obstacle_min_spacing: int = DEFAULT_SPACING
     obstacle_min_anchor_distance: int = DEFAULT_NODE_GAP
-    building_gap: int = 5
+    building_gap: int = 4
+    road_geometry: str = "orthogonal"
 
     def __post_init__(self):
         validate_settings(self.obstacle_mode, self.obstacle_density,
@@ -58,6 +59,10 @@ class WorldSpec:
                              ("theme", (*THEMES, "auto")), ("district_layout", (*DISTRICT_LAYOUTS, "auto"))):
             if getattr(self, key) not in options:
                 raise ValueError(f"invalid {key}: {getattr(self, key)!r}")
+        if self.road_geometry not in ("orthogonal", "diagonal"):
+            raise ValueError("invalid road_geometry")
+        if self.road_geometry == "diagonal" and self.topology != "plaza_grid":
+            raise ValueError("diagonal roads require plaza_grid")
         if self.district_layout == "auto":
             # Keep district selection independent of template sampling and placement retries.
             self.district_layout = random.Random(f"district:{self.seed}").choice(DISTRICT_LAYOUTS)
@@ -93,12 +98,14 @@ def add_generate_args(parser):
                       help="默认 single_style，每张地图只用一种建筑风格")
     opts.add_argument("--style", choices=STYLES, default=argparse.SUPPRESS,
                       help="指定建筑风格，省略时根据世界种子和模板配额随机选择")
+    opts.add_argument("--road-geometry", choices=("orthogonal", "diagonal"), default=argparse.SUPPRESS,
+                      help="道路布局，默认 orthogonal，diagonal 在 plaza_grid 中加入 45 度连接道路")
     opts.add_argument("--border-margin", type=int, default=argparse.SUPPRESS,
                       help=f"建筑与道路外侧的最小留白，默认及下限为 {MIN_BORDER_MARGIN} 格，向外对齐到 16 格区块")
     opts.add_argument("--building-gap", type=int, default=argparse.SUPPRESS,
-                      help="主体建筑占地边界之间的最小间距，默认 5 格，旧版 4 格")
+                      help="主体建筑占地边界之间的最小间距，默认及下限为 4 格")
     opts.add_argument("--obstacle-mode", choices=MODES, default=argparse.SUPPRESS,
-                      help="固定木板障碍，默认 none。bypass 侧绕，jump 跳跃，mixed 两者混合")
+                      help="固定道路障碍，按世界种子选择样式。默认 none，bypass 侧绕，jump 跳跃，mixed 两者混合")
     opts.add_argument("--obstacle-density", type=float, default=argparse.SUPPRESS,
                       help="适格候选道路的放置比例，取值 (0, 1]，默认 1")
     opts.add_argument("--obstacle-min-spacing", type=int, default=argparse.SUPPRESS,

@@ -2,6 +2,8 @@
 
 import numpy as np
 
+from obstacles import obstacle_blocks
+
 from .geometry import layout_chunk_bounds
 from .rotator import read_template, rotated_blocks, world_entity
 
@@ -29,6 +31,10 @@ class VoxelCanvas:
         self.grid[:, y, :] = self.index(GRASS)
         road = self.index(spec.road_block)
         for segment in roads["segments"]:
+            if segment["axis"] == "diag":
+                for x, z in segment["cells_xz"]:
+                    self.grid[x-ox, y, z-oz] = road
+                continue
             box = segment["bbox_xz"]
             x, z = box["min"]
             xx, zz = box["max"]
@@ -66,9 +72,8 @@ def build_canvas(spec, buildings, roads, records):
         canvas.paste(b, root, spec.safe_lava)
     ox, _, oz = canvas.origin
     for ob in roads.get("obstacles", []):
-        material = canvas.index(ob["material"])
-        for x, y, z in ob["blocks"]:
+        for (x, y, z), state in obstacle_blocks(ob):
             if canvas.grid[x - ox, y, z - oz]:
                 raise ValueError(f"{ob['obstacle_id']}: cannot overwrite an existing block")
-            canvas.grid[x - ox, y, z - oz] = material
+            canvas.grid[x - ox, y, z - oz] = canvas.index(state)
     return canvas
