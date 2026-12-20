@@ -16,11 +16,13 @@ from .road_graph import RoadEdge, RoadGraph, build_road_graph
 
 if __package__ == "route_generation":
     from instruction.decisions import LandmarkDecisions, unmet_requirement
+    from instruction.events import build_scene_context
     from navigation import NavigationGeometry
     from obstacle_labels import ObstacleIndex
     from route_batches import reserve_output
 else:
     from ..instruction.decisions import LandmarkDecisions, unmet_requirement
+    from ..instruction.events import build_scene_context
     from ..navigation import NavigationGeometry
     from ..obstacle_labels import ObstacleIndex
     from ..route_batches import reserve_output
@@ -104,6 +106,7 @@ def _edge_path(
 
 # A junction may span several short road segments. Inspect actual moves,
 # including bends *inside* edges, rather than counting anchors as turns.
+_MIN_START_T_DISTANCE = 6
 _JUNCTION_SPAN = 16
 _LOCAL_STEPS = 64
 Turn = tuple[int, Point]
@@ -112,6 +115,19 @@ Turn = tuple[int, Point]
 def _turns(points, offset: int = 0) -> list[Turn]:
     return [(i, b) for i, (a, b, c) in enumerate(zip(points, points[1:], points[2:]), offset + 1)
             if (b[0] - a[0], b[1] - a[1]) != (c[0] - b[0], c[1] - b[1])]
+
+
+def _short_start_t(path: list[Point], exits: dict[Point, frozenset]) -> bool:
+    """Check only the first turn on the initial straight, excluding the goal."""
+    turns = _turns(path[:_MIN_START_T_DISTANCE + 1])
+    if not turns:
+        return False
+    i, (x, z) = turns[0]
+    dx, dz = x - path[i-1][0], z - path[i-1][1]
+    # A head-on T has exactly the approach and two perpendicular exits.
+    if abs(dx) + abs(dz) != 1 or exits.get((x, z)) != {(-dx, -dz), (-dz, dx), (dz, -dx)}:
+        return False
+    return (path[i+1][0] - x, path[i+1][1] - z) in {(-dz, dx), (dz, -dx)}
 
 
 def _sharp_turn(a: Point, b: Point, c: Point) -> bool:
@@ -140,7 +156,10 @@ class _RoadIndex:
     """缓存符合路网和障碍约束的有向路径。局部绕行始终与未屏蔽已走路段的原图比较。"""
 
     def __init__(self, graph: RoadGraph, geometry: NavigationGeometry,
-                 obstacles: ObstacleIndex | None = None, config: RouteConfig | None = None):
+                 obstacles: ObstacleIndex | None = None, config: RouteConfig | None = None,
+                 scene=None):
+        self.exits = {a.grid_pos: scene.exits[a.source_id] for a in graph.anchors.values()
+                      if a.source_kind == "road_node" and a.source_id in scene.exits} if scene else {}
         self.obstacles = obstacles
         self.crossings = {}
         self.crossing_lengths = {}
@@ -439,6 +458,8 @@ def _validate_route(
 
     # 检查锚点是否按序出现在完整轨迹中。
     index = index or _RoadIndex(graph, geometry)
+    if _short_start_t(path_grid, index.exits):
+        return "start_t_junction_too_close"
     visits = []
     cursor = 0
     previous_index = 0
@@ -680,10 +701,11 @@ def _sampling_context(config, geometry, manifest):
         max_connector_distance=getattr(config, "max_connector_distance", 3),
     )
 
-    index = _RoadIndex(graph, geometry, obstacles, config)
     requirements = dict(min_landmark_decisions=config.min_landmark_decisions,
                         min_landmark_dependent_junctions=config.min_landmark_dependent_junctions)
     landmarks = LandmarkDecisions.from_manifest(manifest) if any(requirements.values()) else None
+    scene = landmarks.scene if landmarks else build_scene_context(manifest)
+    index = _RoadIndex(graph, geometry, obstacles, config, scene)
     return anchor_result, graph, obstacles, index, requirements, landmarks
 
 

@@ -4,7 +4,24 @@ import random
 from collections import defaultdict
 from dataclasses import dataclass
 
-from .spec import STYLES, THEMES, LEGACY_TOPOLOGIES
+from .spec import STYLES, THEMES, LEGACY_TOPOLOGIES, canonical_style
+
+
+def templates_for_generation(records):
+    """Group source templates before quotas, theme selection and prop sampling.
+
+    Template IDs and structure paths stay unchanged for lookups and old maps.
+    Never mutate the source index, which is shared by successive requests.
+    """
+    for record in records:
+        style = canonical_style(record["style"])
+        if style == record["style"]:
+            yield record
+            continue
+        merged = dict(record, style=style, keywords=sorted({canonical_style(k) for k in record["keywords"]}))
+        if "suitable_environments" in record:
+            merged["suitable_environments"] = sorted({canonical_style(s) for s in record["suitable_environments"]})
+        yield merged
 
 
 def district(record):
@@ -40,7 +57,7 @@ def _single_style(spec, records, quotas):
 
 
 def sample(spec, records, rng):
-    records = sorted(records, key=lambda r: r["template_id"])
+    records = sorted(templates_for_generation(records), key=lambda r: r["template_id"])
     # In the expanded library, keep legacy special structures available on
     # request without changing ordinary quotas or the automatic landmark pool.
     regular = records

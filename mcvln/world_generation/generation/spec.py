@@ -13,11 +13,16 @@ from .block_registry import blocks_motion
 from .rotator import FORBIDDEN, format_block_state, parse_block_state
 
 MIN_BORDER_MARGIN = 4
-STYLES = ("desert", "plains", "savanna", "snowy", "taiga")
+STYLES = ("desert", "plains", "snowy", "taiga")
 THEMES = ("single_style", "mixed_style", "frontier_abandoned", "landmark_expedition")
 LEGACY_TOPOLOGIES = ("plaza_hub", "crossroads", "multi_cluster")
 TOPOLOGIES = (*LEGACY_TOPOLOGIES, "plaza_grid")
 DISTRICT_LAYOUTS = ("rural_west", "rural_east", "rural_north", "rural_south", "rural_center", "urban_center")
+
+
+def canonical_style(name):
+    """Keep the legacy input spelling out of the set of sampled world styles."""
+    return "plains" if name == "savanna" else name
 
 
 @dataclass
@@ -44,6 +49,7 @@ class WorldSpec:
     road_geometry: str = "orthogonal"
 
     def __post_init__(self):
+        self.style = canonical_style(self.style)
         validate_settings(self.obstacle_mode, self.obstacle_density,
                           self.obstacle_min_spacing, self.obstacle_min_anchor_distance)
         self.library = Path(self.library).resolve()
@@ -71,6 +77,9 @@ class WorldSpec:
         ):
             raise ValueError("quota must map keywords to nonnegative integers")
         self.quota = dict(sorted(self.quota.items()))
+        if "savanna" in self.quota:
+            self.quota["plains"] = self.quota.get("plains", 0) + self.quota.pop("savanna")
+            self.quota = dict(sorted(self.quota.items()))
         self.building_count = max(self.building_count, sum(self.quota.values()))
         if self.building_count > 60:
             raise ValueError("quota exceeds the 60-building limit")
@@ -96,8 +105,8 @@ def add_generate_args(parser):
                       help="世界种子，省略时每次随机生成，实际值写入 manifest.json")
     opts.add_argument("--theme", choices=(*THEMES, "auto"), default=argparse.SUPPRESS,
                       help="默认 single_style，每张地图只用一种建筑风格")
-    opts.add_argument("--style", choices=STYLES, default=argparse.SUPPRESS,
-                      help="指定建筑风格，省略时根据世界种子和模板配额随机选择")
+    opts.add_argument("--style", type=canonical_style, choices=STYLES, default=argparse.SUPPRESS,
+                      help="平原（plains）、沙漠、雪地或针叶林。平原合并原平原和热带草原模板，省略时按种子和配额选择")
     opts.add_argument("--road-geometry", choices=("orthogonal", "diagonal"), default=argparse.SUPPRESS,
                       help="道路布局，默认 orthogonal，diagonal 在 plaza_grid 中加入 45 度连接道路")
     opts.add_argument("--border-margin", type=int, default=argparse.SUPPRESS,

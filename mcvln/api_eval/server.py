@@ -17,6 +17,7 @@ from . import validate_action
 from .adherence import RAR_VERSION, route_adherence
 from ..capture import CaptureConfig, Observation, Pose, RouteFollower, create_backend
 from ..capture.obstacles import check_crossings
+from .mn import DEFAULT_EVAL_MODE, EVAL_MODES, MnStop
 from ..dataset import load_sample
 
 STOP_RADIUS = 2.5
@@ -46,6 +47,8 @@ def parse_args(argv=None, *, direct=False):
     parser.add_argument("--out", type=Path, required=True, help="New directory outside the dataset")
     parser.add_argument("--model", required=not direct,
                         help="Model name (optional for offline mock)" if direct else "Model name")
+    parser.add_argument("--eval-mode", choices=EVAL_MODES, default=DEFAULT_EVAL_MODE,
+                        help="Daily enables distance early stopping (default). Benchmark disables it.")
     parser.add_argument("--max-calls", type=int, default=1, help="Decision limit, default 1 (unscored)")
     parser.add_argument("--route-width-blocks", type=_route_width, default="auto",
                         help="RAR corridor: auto for road bounds or a positive total width")
@@ -164,6 +167,8 @@ def rollout(args, decide):
     is_return = route.get("task") == "return_to_start"
     turnaround = path[route["turnaround_index"]] if is_return else None
     turnaround_frame = None
+    eval_mode = getattr(args, "eval_mode", DEFAULT_EVAL_MODE)
+    mn = MnStop(turnaround if is_return else path[-1], eval_mode)
     history = []
     tokens = dict.fromkeys(TOKEN_KEYS, 0)
     turn_degrees = 15 if route.get("diagonal_segments") else 10
@@ -174,6 +179,7 @@ def rollout(args, decide):
         backend, obs = initial_observation(sample, args.replay, stack)
         record(trace, obs, 0)
         positions = [obs.pose.position]
+        mn.observe(obs.pose.position)
         jumps = []
         for step in range(1, args.max_calls + 1):
             frame = args.out / f"step_{step:06d}.jpg"
@@ -206,7 +212,13 @@ def rollout(args, decide):
                 jumps.append(jump)
                 if is_return and turnaround_frame is None and math.dist(obs.pose.position, turnaround) <= TURNAROUND_RADIUS:
                     turnaround_frame = len(positions) - 1
+                    # The return leg has its own goal, minimum and decision window.
+                    mn = MnStop(path[-1], eval_mode)
+                mn.observe(obs.pose.position)
             history.append(dict(action=action, ticks=ticks))
+            if step < args.max_calls and mn.check():
+                ending = "mn_early_stop"
+                break
         save_image(obs, args.out / "final.jpg")
 
     distance = math.dist(obs.pose.position, path[-1])
@@ -216,7 +228,8 @@ def rollout(args, decide):
     summary = dict(episode=args.episode, model=args.model, mock=args.mock, replay=args.replay,
                    max_calls=args.max_calls, calls=step, sim_steps=obs.sim_step, usage=tokens,
                    stop_radius=STOP_RADIUS, final_distance=distance, turnaround_reached=reached,
-                   ending=ending, scored=scored, out=str(args.out))
+                   ending=ending, scored=scored, out=str(args.out),
+                   eval_mode=eval_mode, mn_stop=mn.details())
     if turn_degrees == 15:
         summary["turn_degrees"] = turn_degrees
     if hasattr(args, "memory"):
@@ -247,6 +260,7 @@ def _evaluate(args, decide):
                        ending="error", error=type(exc).__name__, scored=False, success=None)
         if hasattr(args, "memory"):
             failure["memory_mode"] = args.memory
+        failure["eval_mode"] = getattr(args, "eval_mode", DEFAULT_EVAL_MODE)
         (args.out / "summary.json").write_text(line(failure), encoding="utf-8")
         raise
     (args.out / "summary.json").write_text(line(summary), encoding="utf-8")
