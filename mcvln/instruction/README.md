@@ -232,7 +232,11 @@ result.save()
 点事件按路线下标排序；同下标依次为 JUNCTION、按建筑 ID 排列的 PASS、ARRIVE。
 FOLLOW 填充点事件之间的区间。建筑“经过”使用前后关系和邻近范围，不仅依据距离。
 
-路网信息充分时，合并重合出口后判断路形。两条垂直道路组成自然弯道，直行经过三岔口时可用 `slots.side_road` 描述支路所在侧。建筑左右用行进方向和占地计算。若仅有推算的入口、占地横跨两侧或恰在转角，省略左右。地标提供方位参照，未做遮挡检测或图像可辨性判定。
+路网信息充分时，合并重合出口后判断路形。两条垂直道路组成自然弯道，直行经过三岔口时可用 `slots.side_road` 描述支路所在侧。
+
+模板库 v3 用转弯前的行进方向判断地标位置。把地标占地的四角投影到来路方向，转弯点在占地前时用 “just before you reach”，在占地后时用 “just after you pass”，与占地并排时用 “when you are alongside”。地标在更早的路径点就已通过时，沿用 “Go past …, then …”。仅凭入口或中心点不判定前后。整块占地都在来路同一侧时才能补充该侧，例如 “Turn right just before you reach the striped sun umbrella on your left.”
+
+这些关系保存在相关 `PASS_BUILDING` 事件的 `slots.turn_relation` 和 `slots.turn_side`。转弯句保留原有地标名称和事件编号，`TURN_BY` 通过 `{turn_locator}` 引用完整位置短语。`anchor` 和 `decision` 共用此规则。复验按文件中的模板版本还原原句。
 
 模板库 v2 在 `edge_templates` 中增加弯道、支路、地标直行、地标转向及到达表述。原有 13 组事件模板保留如下。
 
@@ -254,7 +258,7 @@ FOLLOW 填充点事件之间的区间。建筑“经过”使用前后关系和�
 
 按 `edge_distances` 的累积步数切分区间。默认 anchor 为每段生成一句，decision 在规划时检查可合并的连续区间。缺少步数时，anchor 可根据有序 `anchor_ids` 及锚点的 `route_index` 或位置定位区间。相邻区间共享边界坐标，边界上的路口和建筑事件只归入到达该点的区间。
 
-每个区间保留全部原始事件并标记从 0 开始的 `metadata.edge_index`。每个区间最多选取一个有具体称呼的沿途地标，优先使用靠近区间终点的地标，例如 “Turn left by the farm.”。地标和障碍按路径下标排序。合并后的 `STRAIGHT_RUN` 可以覆盖多个地标，`event_ids`、`event_span` 和 `path_span` 覆盖全部原始区间，`char_span` 以最终文本为准。
+每个区间保留全部原始事件并标记从 0 开始的 `metadata.edge_index`。每个区间最多选取一个有具体称呼的沿途地标，优先使用靠近区间终点的地标，例如 “Turn left just before you reach the farm on your right.”。地标和障碍按路径下标排序。合并后的 `STRAIGHT_RUN` 可以覆盖多个地标，`event_ids`、`event_span` 和 `path_span` 覆盖全部原始区间，`char_span` 以最终文本为准。
 
 基础种子、`world_id`、`route_id`、`variant_id` 共同派生局部随机状态，`variant_id` 从 `0` 开始。
 在相同输入、模板与实现下，可重放同一版本；其他路线的生成顺序和全局 random 状态不影响该路线结果。

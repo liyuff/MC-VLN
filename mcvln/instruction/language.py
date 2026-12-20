@@ -127,15 +127,21 @@ class TemplateMatchError(ValueError):
         super().__init__(details + " A matching group and its required bindings are needed.")
 
 
-def load_templates(path: Optional[PathInput] = None) -> Dict[str, Any]:
+def load_templates(path: Optional[PathInput] = None, *, version=None) -> Dict[str, Any]:
     """读取模板 JSON；默认使用本文件同目录的 templates.json。
 
     自定义相对路径按当前工作目录解析。使用 InstructionConfig 时传入
     config.templates_path，该路径已由配置模块统一解析为绝对路径。
+    version="v2" 仅为内置模板恢复旧转弯句式，自定义模板按原文件读取。
     """
-    template_path = Path(__file__).with_name("templates.json") if path is None else Path(path)
-    with template_path.expanduser().open("r", encoding="utf-8") as stream:
-        return json.load(stream)
+    bundled = Path(__file__).with_name("templates.json").resolve()
+    template_path = bundled if path is None else Path(path).expanduser().resolve()
+    with template_path.open("r", encoding="utf-8") as stream:
+        library = json.load(stream)
+    if version == "v2" and template_path == bundled:
+        library["template_version"] = "v2"
+        library["edge_templates"]["TURN_BY"] = library.pop("v2_turn_by")
+    return library
 
 
 def _event_records(events: Iterable[Any]) -> List[Record]:
@@ -245,18 +251,32 @@ def _road_feature(slots: Record, fallback: str) -> str:
             "t_junction": "the next T-junction"}.get(slots.get("junction_kind"), fallback)
 
 
+def turn_locator(ref, facts):
+    """Use only the physical relation and side established before turning."""
+    link = {"before": "just before you reach", "after": "just after you pass",
+            "alongside": "when you are alongside"}.get(facts.get("turn_relation"), "by")
+    side = facts.get("turn_side")
+    return f"{link} {ref}" + (f" on your {side}" if side else "")
+
+
 def _spatial_match(window, target, landmark, groups, patterns):
-    """A landmark at a decision locates it. An earlier one stays on the approach."""
+    """A landmark can extend alongside a turn even if its center is passed earlier."""
     facts = target["slots"]
     slots = {}
+    locator = ""
     if landmark and landmark["slots"]["building_ref"] not in ("the roadside decoration", "the meeting point"):
         ref = landmark["slots"]["building_ref"]
-        if "side" in landmark["slots"]:
-            ref += " on your " + landmark["slots"]["side"]
-        if landmark["route_index"] < target["route_index"]:
+        location = landmark["slots"]
+        relation = location.get("turn_relation")
+        approach = (landmark["route_index"] < target["route_index"]
+                    and relation not in ("before", "alongside"))
+        if "side" in location and (approach or not relation):
+            ref += " on your " + location["side"]
+        if approach:
             slots.update(approach_ref=ref, approach_event_id=landmark["event_id"])
         else:
             slots.update(landmark_ref=ref, landmark_event_id=landmark["event_id"])
+            locator = turn_locator(ref, location)
     if target["type"] == "ARRIVE":
         goal = facts.get("building_ref") or facts.get("goal_ref")
         if not goal:
@@ -272,12 +292,14 @@ def _spatial_match(window, target, landmark, groups, patterns):
         if "diagonal_transition" in facts:
             transition = slots["diagonal_transition"] = facts["diagonal_transition"]
             group = "DIAGONAL_ENTER" if transition == "enter" else "DIAGONAL_EXIT"
-            slots["nearby"] = " by " + slots["landmark_ref"] if "landmark_ref" in slots else ""
+            slots["nearby"] = " " + locator if locator else ""
         elif facts.get("junction_kind") == "bend":
             group = "BEND"
-            slots["nearby"] = " by " + slots["landmark_ref"] if "landmark_ref" in slots else ""
+            slots["nearby"] = " " + locator if locator else ""
         elif "landmark_ref" in slots:
             group = "PAST_LANDMARK" if direction == "straight" else "TURN_BY"
+            if group == "TURN_BY" and any("{turn_locator}" in t for t in patterns[group]):
+                slots["turn_locator"] = locator
         elif facts.get("junction_kind") == "straight" and direction == "straight":
             # Two opposite exits can still carry a legacy intersection ID.
             group = "STRAIGHT_ROAD"

@@ -55,10 +55,10 @@ def verify_instructions(config: InstructionConfig, *, anchors=None) -> dict:
                      granularity=settings.get("granularity", "anchor"),
                      obstacle_hint=settings.get("obstacle_hint", "off"),
                      hint_probability=settings.get("hint_probability", 0.5))
-    # The bundled v2 library keeps the v1 groups. Replay pre-granularity
+    # The bundled library keeps the v1 groups. Replay pre-granularity
     # batches with those groups and the original event extraction rules.
     legacy = "granularity" not in settings and saved.get("template_version") == "v1"
-    templates = load_templates(replay.templates_path)
+    templates = load_templates(replay.templates_path, version=saved.get("template_version"))
     if legacy and replay.templates_path == Path(__file__).with_name("templates.json").resolve():
         templates.pop("edge_templates", None)
         templates["template_version"] = "v1"

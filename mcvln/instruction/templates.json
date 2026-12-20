@@ -1,8 +1,13 @@
 {
   "schema_version": 1,
-  "template_version": "v2",
+  "template_version": "v3",
   "language": "en",
   "description": "按路形和地标选择分段指令，保留原有事件模板以复验历史指令。",
+  "v2_turn_by": [
+    "Turn {direction} by {landmark_ref}.",
+    "Make a {direction} turn by {landmark_ref}.",
+    "Take a {direction} by {landmark_ref}."
+  ],
   "edge_templates": {
     "DIAGONAL_ENTER": [
       "Bear {direction}{nearby} onto the diagonal road.",
@@ -24,9 +29,9 @@
       "Walk straight past {landmark_ref}."
     ],
     "TURN_BY": [
-      "Turn {direction} by {landmark_ref}.",
-      "Make a {direction} turn by {landmark_ref}.",
-      "Take a {direction} by {landmark_ref}."
+      "Turn {direction} {turn_locator}.",
+      "Make a {direction} turn {turn_locator}.",
+      "Take a {direction} {turn_locator}."
     ],
     "STRAIGHT_ROAD": [
       "Continue straight ahead.",

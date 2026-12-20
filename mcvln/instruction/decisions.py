@@ -5,6 +5,7 @@ from collections import defaultdict
 from .config import VISIBILITY_DEFAULTS
 from .events import PASS_DISTANCE, _position, _road_heading, _xz, build_scene_context, extract_events
 from .landmarks import LandmarkPlanner, _distance, _key
+from .language import turn_locator
 from .obstacles import _action
 from .relations import _axis, _cross, _delta
 
@@ -37,7 +38,7 @@ def _straight_links(scene):
     return links
 
 
-def _direction_only(cue, direction, route):
+def _direction_only(cue, direction, route, landmark):
     """Reject extra locators such as 'at the second intersection' even in TURN_BY."""
     # Planned obstacle hints precede the maneuver and end with ', then '.
     text = cue["text"].casefold()
@@ -47,10 +48,13 @@ def _direction_only(cue, direction, route):
     if actions:
         text = text.removeprefix(", ".join(actions) + ", then ")
     ref = cue["slots"]["landmark_ref"].casefold()
-    return text in {f"{command} {link} {ref}."
+    # Rebuild the allowed locator from the source event. Never accept
+    # arbitrary extra hints from the rendered sentence's template slots.
+    locators = {f"by {ref}", f"at {ref}", turn_locator(ref, landmark.slots)}
+    return text in {f"{command} {locator}."
                     for command in (f"turn {direction}", f"make a {direction} turn",
                                     f"take a {direction}")
-                    for link in ("by", "at")}
+                    for locator in locators}
 
 
 class LandmarkDecisions:
@@ -168,7 +172,7 @@ class LandmarkDecisions:
             visited.add(_xz(path[at]))
             building = event.source_ids["building_id"]
             alternative = None
-            if cues is None or _direction_only(cue, direction, route):
+            if cues is None or _direction_only(cue, direction, route, event):
                 alternative = self._alternative(junction, building, path, at)
             decisions.append(dict(route_index=at, node_id=node, building_id=building,
                                   direction=direction, alternative_node_id=alternative))

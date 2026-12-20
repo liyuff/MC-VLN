@@ -42,7 +42,7 @@ from itertools import accumulate
 from math import atan2, degrees
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple, Union
 
-from .relations import junction_slots, landmark_side, road_exits
+from .relations import junction_slots, landmark_side, road_exits, turn_landmark_relation
 
 
 __all__ = [
@@ -451,7 +451,7 @@ def _junction_events(
     path: Sequence[Point3], scene: SceneContext, visits: Mapping[str, Sequence[int]],
     spans: Sequence[Tuple[int, int, str]], heading_window: int, straight_angle: float,
     legacy: bool,
-) -> List[NavigationEvent]:
+) -> Tuple[List[NavigationEvent], Dict[int, Point2]]:
     by_index: Dict[int, List[str]] = defaultdict(list)
     for node_id, indices in visits.items():
         node = scene.nodes[node_id]
@@ -465,6 +465,7 @@ def _junction_events(
                     by_index[index].append(node_id)
     boundaries = [0] + sorted(by_index) + [len(path) - 1]
     events = []
+    turn_headings = {}
     for order, index in enumerate(boundaries[1:-1], 1):
         node_ids = sorted(by_index[index], key=lambda node_id: (-len(scene.adjacency.get(node_id, ())), node_id))
         node_id = node_ids[0]
@@ -481,6 +482,8 @@ def _junction_events(
         b = _road_heading(scene, outgoing_id, node_id, False, _xz(path[index])) or _sub(_xz(path[after]), _xz(path[index]))
         angle = degrees(atan2(a[0] * b[1] - a[1] * b[0], _dot(a, b)))
         direction = "straight" if abs(angle) <= straight_angle else "right" if angle > 0 else "left"
+        if direction != "straight":
+            turn_headings[index] = a
         source_ids: Dict[str, Any] = {"node_id": node_id, "node_ids": node_ids}
         if incoming_id is not None:
             source_ids["incoming_segment_id"] = incoming_id
@@ -498,7 +501,7 @@ def _junction_events(
             "", "JUNCTION", index, (index, index), path[index],
             slots, source_ids, {"turn_angle_degrees": angle},
         ))
-    return events
+    return events, turn_headings
 
 
 def _box(value: Any) -> Box2:
@@ -660,6 +663,7 @@ def extract_events(
     straight_angle: float = 30.0,
     legacy: bool = False,
     planned: bool = False,
+    turn_relations: bool = True,
 ) -> List[NavigationEvent]:
     """提取单条完整路线的事件，输入数据保持不变。
 
@@ -668,6 +672,7 @@ def extract_events(
     优先用对应道路在路口的切向量。straight_angle 单位为度。
     这些参数控制事件生成规则，不执行输入正确性或可见性核验。
     legacy=True 仅用于原版指令的复验，按 v1 的分类和字段复现事件。
+    turn_relations=False 用于复验没有转弯地标位置关系的旧版指令。
 
     planned=True 时加入去程 BYPASS 和 JUMP，是否提示由语言层决定。
     点事件按路径下标排序；同一下标先列路口或障碍，再按建筑 ID 排列
@@ -683,7 +688,7 @@ def extract_events(
     start = _resolve_target(route.get("start_anchor_id"), _xz(path[0]), scene, lookup, route.get("start_building_id"))
     goal = _resolve_target(route.get("goal_anchor_id"), _xz(path[-1]), scene, lookup, route.get("goal_building_id"))
 
-    marks = _junction_events(path, scene, visits, spans, heading_window, straight_angle, legacy)
+    marks, turn_headings = _junction_events(path, scene, visits, spans, heading_window, straight_angle, legacy)
     if include_pass_buildings:
         excluded = {target["building_id"] for target in (start, goal) if target.get("building_id") is not None}
         marks.extend(_pass_events(path, scene, excluded, pass_distance, heading_window, legacy))
@@ -717,6 +722,12 @@ def extract_events(
         if edge_ends:
             for event in events[first:]:
                 event.metadata["edge_index"] = edge_index
+                if (turn_relations and not legacy and end in turn_headings
+                        and event.type == "PASS_BUILDING"):
+                    # A pass can peak before the turn while a long building
+                    # still extends across it. Preserve its actual event index.
+                    _, box = _building_geometry(event.source_ids["building_id"], scene)
+                    event.slots.update(turn_landmark_relation(_xz(path[end]), turn_headings[end], box))
     for index, event in enumerate(events, 1):
         event.event_id = "event_{:04d}".format(index)
     return events

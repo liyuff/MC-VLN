@@ -9,6 +9,7 @@ from unittest.mock import patch
 from PIL import Image
 
 from ..capture import CaptureConfig, Observation, Pose, RouteFollower, capture_from_data
+from .validation import world_geometry
 from . import build_dataset, load_sample, verify_dataset
 
 
@@ -51,7 +52,7 @@ class DatasetTests(unittest.TestCase):
         self.output = self.root / "dataset"
         self.map_dir = self.make_world("map_a", 42)
         decoder = patch("mcvln.dataset.validation.verify_world",
-                        side_effect=lambda path, wid: read(Path(path) / "walkable_map.json"))
+                        side_effect=lambda path, wid: world_geometry(read(path / "manifest.json")))
         decoder.start()
         self.addCleanup(decoder.stop)
 
@@ -62,12 +63,9 @@ class DatasetTests(unittest.TestCase):
         (folder / "world/region/r.0.0.mca").write_bytes(b"region")
         (folder / "voxels.npz").write_bytes(b"fixture")
         write(folder / "manifest.json", {
-            "seed": seed, "topology": "plaza_grid", "world": {"feet_y": 5},
+            "seed": seed, "topology": "plaza_grid", "world": {"feet_y": 5,
+                "bounds": {"min": [0, 0, 0], "size": [3, 16, 2]}}, "road_network": {},
             "files": {"world_dir": "world", "voxels_path": "voxels.npz"},
-        })
-        write(folder / "walkable_map.json", {
-            "world_id": name, "origin": [0, 5, 0], "width": 3, "length": 2,
-            "grid": [[1, 1, 1], [1, 1, 1]],
         })
         return folder
 
@@ -292,6 +290,18 @@ class DatasetTests(unittest.TestCase):
         self.assertEqual((self.output / "index.jsonl").read_bytes(), index)
         self.assertEqual((world / "world/level.dat").read_bytes(), b"42")
         self.assertEqual(verify_dataset(self.output)["episodes"], 1)
+
+    def test_turn_template_versions_share_a_path_without_overwriting_labels(self):
+        route, prompts = self.example(self.map_dir)
+        for i, version in enumerate(("v2", "v3", "v3")):
+            prompts["instructions"][0]["template_version"] = version
+            config = CaptureConfig(self.map_dir, output_dir=self.output, render_width=8,
+                                   render_height=6, append=bool(i))
+            capture_from_data([route], {"routes": [prompts]}, config, backend=TinyBackend())
+        a, b, c = rows(self.output / "index.jsonl")
+        self.assertNotEqual(a["route_id"], b["route_id"])
+        self.assertEqual(b["route_id"], c["route_id"])
+        verify_dataset(self.output)
 
     def test_live_append_preserves_unseen_world_and_reuses_training_route(self):
         self.live_batch("dataset", self.map_dir, unseen=True)

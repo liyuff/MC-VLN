@@ -81,6 +81,33 @@ def junction_slots(exits, incoming, outgoing=None):
     return {}
 
 
+def turn_landmark_relation(point, incoming, footprint):
+    """Locate the turn relative to the full footprint in the approach frame."""
+    heading = _axis(incoming)
+    if not heading or not footprint or not all(map(isfinite, (*point, *footprint))):
+        return {}
+    x0, z0, x1, z1 = footprint
+    if x0 > x1 or z0 > z1:
+        return {}
+    offsets = [_delta(point, (x, z)) for x in (x0, x1) for z in (z0, z1)]
+    forward = [dx * heading[0] + dz * heading[1] for dx, dz in offsets]
+    lateral = [_cross(heading, offset) for offset in offsets]
+    facts = {}
+    if min(lateral) > 1e-8:
+        facts["turn_side"] = "right"
+    elif max(lateral) < -1e-8:
+        facts["turn_side"] = "left"
+    if min(forward) > 1e-8:
+        facts["turn_relation"] = "before"
+    elif max(forward) < -1e-8:
+        facts["turn_relation"] = "after"
+    elif "turn_side" in facts:
+        # Its near and far edges straddle the turn. Do not use its center
+        # to tell the player to pass the entire building before turning.
+        facts["turn_relation"] = "alongside"
+    return facts
+
+
 def landmark_side(before, point, after, center, footprint):
     """Use a local straight heading and require the entire footprint on one side.
 

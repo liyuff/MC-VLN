@@ -217,7 +217,8 @@ def _generate(manifest, routes, config, anchors, templates, legacy, *, repair=No
     route_records, batch_world_id, batch_anchors = _unpack_routes(routes)
     default_world_id = batch_world_id if batch_world_id is not None else Path(config.map_dir).name
     anchor_records = _shared_anchors(anchors if anchors is not None else batch_anchors)
-    library = load_templates(config.templates_path) if templates is None else templates
+    version = "v2" if settings["landmark_mode"] == "legacy" else None
+    library = load_templates(config.templates_path, version=version) if templates is None else templates
     scene = build_scene_context(manifest)
     planner = build_planner(scene, manifest, settings, legacy)
     decisions = None
@@ -237,7 +238,8 @@ def _generate(manifest, routes, config, anchors, templates, legacy, *, repair=No
             validate_obstacles(route, obstacle_index)
             planned = planner is not None and bool(
                 route.get("edge_distances") or len(route.get("anchor_ids") or []) >= 2)
-            events = extract_events(route, scene, anchors=anchor_records, legacy=legacy, planned=planned)
+            events = extract_events(route, scene, anchors=anchor_records, legacy=legacy, planned=planned,
+                                    turn_relations=library["template_version"] == "v3")
             if planned:
                 planner.plan(route, events)
                 # The destination is shared by every variant, even with zero turn quotas.

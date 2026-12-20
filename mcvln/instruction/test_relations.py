@@ -2,6 +2,7 @@
 import unittest
 
 from .events import build_scene_context, extract_events
+from .relations import turn_landmark_relation
 
 
 def point(x, z):
@@ -30,6 +31,29 @@ def at_node(manifest, entry=(-1, 0), exit=(1, 0), **options):
 
 
 class RoadGeometryTests(unittest.TestCase):
+    def test_turn_location_depends_on_approach_and_both_edges(self):
+        box = (2, 1, 6, 4)
+        for origin, heading, relation, side in [
+            ((0, 0), (1, 0), "before", "right"),
+            ((0, 0), (-1, 0), "after", "left"),
+            ((0, 0), (0, 1), "before", "left"),
+            ((0, 0), (0, -1), "after", "right"),
+            ((2, 0), (1, 0), "alongside", "right"),
+            ((5, 0), (1, 0), "alongside", "right"),
+            ((0, 0), (1, -1), "alongside", "right"),
+        ]:
+            with self.subTest(origin=origin, heading=heading):
+                self.assertEqual(turn_landmark_relation(origin, heading, box),
+                                 dict(turn_relation=relation, turn_side=side))
+
+    def test_turn_location_requires_reliable_geometry(self):
+        relation = turn_landmark_relation
+        self.assertEqual(relation((0, 0), (1, 0), None), {})
+        for heading in ((0, 0), (2, 1)):
+            self.assertEqual(relation((0, 0), heading, (2, 2, 3, 3)), {})
+        self.assertEqual(relation((0, 0), (1, 1), (2, 2, 4, 4)), {"turn_relation": "before"})
+        self.assertEqual(relation((0, 0), (1, 0), (-1, -1, 1, 1)), {})
+
     def test_reverse_centerlines_and_duplicate_directions_at_same_node(self):
         manifest = junction((-5, 0), (0, -5), (0, -3))
         event = at_node(manifest, exit=(0, -1))
