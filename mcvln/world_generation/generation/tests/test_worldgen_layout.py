@@ -162,7 +162,7 @@ class LayoutTests(unittest.TestCase):
             self.assertEqual(len(matched), count)
             if key == "house":
                 self.assertTrue(all(b["subcategory"] == "house" for b in matched))
-        buildings, _, _ = self.draw(seed=34, building_count=3, quota={"igloo": 3}, topology="crossroads")
+        buildings, _, _ = self.draw(seed=34, building_count=3, quota={"igloo": 3}, topology="plaza_grid")
         self.assertEqual(len({b["rotation"] for b in buildings if "igloo" in b["keywords"]}), 3)
         with self.assertRaisesRegex(ValueError, "missing-keyword"):
             self.draw(seed=1, quota={"missing-keyword": 1})
@@ -287,6 +287,28 @@ class LayoutTests(unittest.TestCase):
         for a, b in combinations(main, 2):
             self.assertFalse(overlaps(a, b, 5))
 
+    def test_only_supported_topologies_can_be_generated(self):
+        self.assertEqual(set(TOPOLOGIES), {"plaza_grid", "multi_cluster"})
+        for name in ("plaza_hub", "crossroads", "unknown"):
+            with self.subTest(topology=name):
+                with self.assertRaisesRegex(ValueError, "topology"):
+                    WorldSpec(topology=name)
+                with self.assertRaisesRegex(ValueError, "topology"):
+                    layout(WorldSpec(seed=42), name, [], random.Random(42))
+
+    def test_auto_topology_and_explicit_replay(self):
+        for count in (1, 5, 6, 20):
+            chosen = set()
+            for seed in range(8):
+                with self.subTest(count=count, seed=seed):
+                    opts = dict(seed=seed, building_count=count)
+                    spec = WorldSpec(topology="auto", **opts)
+                    topology, _, _ = sample(spec, self.records, random.Random(seed))
+                    chosen.add(topology)
+                    self.assertEqual(self.draw(topology="auto", **opts),
+                                     self.draw(topology=topology, **opts))
+            self.assertEqual(chosen, {"plaza_grid"} if count < 6 else set(TOPOLOGIES))
+
     def test_topologies(self):
         for seed in (17, 20261210):
             for topology in TOPOLOGIES:
@@ -304,7 +326,7 @@ class LayoutTests(unittest.TestCase):
                                 self.assertIsNone(b["primary_entrance_id"])
                                 self.assertFalse(any(s["target_building_id"] == b["instance_id"]
                                                      for s in segments.values()))
-                                if topology in ("crossroads", "multi_cluster"):
+                                if topology == "multi_cluster":
                                     # A three-wide main road ends one cell from its centerline.
                                     self.assertTrue(any(s["kind"] == "main"
                                                         and overlaps(b["footprint_xz"], s["bbox_xz"], 2)
@@ -314,7 +336,7 @@ class LayoutTests(unittest.TestCase):
                             junction, end = segments[e["connected_road_segment_id"]]["centerline"]
                             self.assertEqual(e["approach_world_pos"], end)
                             dx, dz = junction[0]-end[0], junction[2]-end[2]
-                            if topology in ("crossroads", "multi_cluster"):
+                            if topology == "multi_cluster":
                                 # No plaza extensions here. The approach ends one block before the footprint.
                                 setback = abs(dx) + abs(dz) + 1
                                 self.assertEqual(setback, 5)
@@ -324,30 +346,29 @@ class LayoutTests(unittest.TestCase):
     def test_empty_plaza_is_a_four_way_crossing(self):
         # Cover a single district without a landmark, odd and even mixed grids,
         # and both orientations of the district split.
-        for topology in ("plaza_hub", "plaza_grid"):
-            for count, mode in ((3, "rural_west"), (26, "rural_north"), (60, "auto")):
-                with self.subTest(topology=topology, count=count):
-                    quota = {"windmill": 3} if count == 3 else {"town_center": 1, "windmill": 1}
-                    _, roads, spawn = self.draw(seed=42, topology=topology, building_count=count,
-                                                district_layout=mode, quota=quota,
-                                                all_templates="town_center" in quota)
-                    self.assertEqual(spawn, [0, 5, 0])
-                    directions, main_nodes = [], set()
-                    for s in roads["segments"]:
-                        if s["kind"] != "main":
-                            continue
-                        main_nodes.update((s["from_node"], s["to_node"]))
-                        a, b = s["centerline"]
-                        if any(max(abs(p[0]), abs(p[2])) <= 4 for p in (a, b)):
-                            self.assertTrue(a[0] == b[0] == 0 or a[2] == b[2] == 0)
-                        if spawn in (a, b):
-                            x, _, z = b if a == spawn else a
-                            dist = abs(x) + abs(z)
-                            directions.append((x // dist, z // dist))
-                    self.assertCountEqual(directions, [(1, 0), (-1, 0), (0, 1), (0, -1)])
-                    for s in roads["segments"]:
-                        if s["kind"] == "spur":
-                            self.assertIn(s["from_node"], main_nodes)
+        for count, mode in ((3, "rural_west"), (26, "rural_north"), (60, "auto")):
+            with self.subTest(count=count, mode=mode):
+                quota = {"windmill": 3} if count == 3 else {"town_center": 1, "windmill": 1}
+                _, roads, spawn = self.draw(seed=42, building_count=count,
+                                            district_layout=mode, quota=quota,
+                                            all_templates="town_center" in quota)
+                self.assertEqual(spawn, [0, 5, 0])
+                directions, main_nodes = [], set()
+                for s in roads["segments"]:
+                    if s["kind"] != "main":
+                        continue
+                    main_nodes.update((s["from_node"], s["to_node"]))
+                    a, b = s["centerline"]
+                    if any(max(abs(p[0]), abs(p[2])) <= 4 for p in (a, b)):
+                        self.assertTrue(a[0] == b[0] == 0 or a[2] == b[2] == 0)
+                    if spawn in (a, b):
+                        x, _, z = b if a == spawn else a
+                        dist = abs(x) + abs(z)
+                        directions.append((x // dist, z // dist))
+                self.assertCountEqual(directions, [(1, 0), (-1, 0), (0, 1), (0, -1)])
+                for s in roads["segments"]:
+                    if s["kind"] == "spur":
+                        self.assertIn(s["from_node"], main_nodes)
 
     def test_crossing_driveways_do_not_form_a_smaller_ring(self):
         # These four houses can put two driveways in the same quadrant.
@@ -358,19 +379,17 @@ class LayoutTests(unittest.TestCase):
                 self.assertFalse(overlaps(a["bbox_xz"], b["bbox_xz"]))
 
     def test_occupied_plaza_keeps_its_ring(self):
-        for topology in ("plaza_hub", "plaza_grid"):
-            with self.subTest(topology=topology):
-                buildings, roads, spawn = self.draw(seed=42, topology=topology, building_count=1,
-                                                    quota={"town_center": 1}, all_templates=True)
-                box = buildings[0]["footprint_xz"]
-                xmin, zmin = box["min"]
-                xmax, zmax = box["max"]
-                self.assertEqual(spawn, [0, 5, zmax + 3])
-                corners = set(product((xmin - 3, xmax + 3), (zmin - 3, zmax + 3)))
-                points = {(x, z) for s in roads["segments"] if s["kind"] == "main"
-                          for x, _, z in s["centerline"]}
-                self.assertTrue(corners <= points)
-                self.assertNotIn((0, 0), points)
+        buildings, roads, spawn = self.draw(seed=42, building_count=1,
+                                            quota={"town_center": 1}, all_templates=True)
+        box = buildings[0]["footprint_xz"]
+        xmin, zmin = box["min"]
+        xmax, zmax = box["max"]
+        self.assertEqual(spawn, [0, 5, zmax + 3])
+        corners = set(product((xmin - 3, xmax + 3), (zmin - 3, zmax + 3)))
+        points = {(x, z) for s in roads["segments"] if s["kind"] == "main"
+                  for x, _, z in s["centerline"]}
+        self.assertTrue(corners <= points)
+        self.assertNotIn((0, 0), points)
 
     def test_single_style_plaza_keeps_town_center(self):
         for count in (1, 10, 11, 25, 26, 45, 46, 60):

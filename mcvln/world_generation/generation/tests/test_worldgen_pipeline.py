@@ -118,10 +118,31 @@ class PipelineTests(unittest.TestCase):
         self.cli(*args, second, "--seed", receipt["seed"], "--style", style)
         self.assertEqual((first / "manifest.json").read_bytes(), (second / "manifest.json").read_bytes())
 
+    def test_retired_topologies_are_read_only(self):
+        folder = self.root / "old"
+        generate_world(WorldSpec(folder, seed=42, building_count=4))
+        path = folder / "manifest.json"
+        manifest = json.loads(path.read_bytes())
+        for name in ("plaza_hub", "crossroads"):
+            with self.subTest(topology=name):
+                # These names remain valid metadata on previously generated maps.
+                path.write_text(json.dumps(dict(manifest, topology=name)), encoding="utf-8")
+                self.assertEqual(verify_generated_map(folder)["topology"], name)
+                spec = self.root / "request.json"
+                spec.write_text(json.dumps(dict(topology=name)), encoding="utf-8")
+                target = self.root / name
+                for args in (("--topology", name), ("--spec", spec)):
+                    error = self.cli("generate", *args, "--output-dir", target, ok=False)
+                    self.assertIn(name, error)
+                    self.assertFalse(target.exists())
+        path.write_text(json.dumps(dict(manifest, topology="unknown")), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "topology"):
+            verify_generated_map(folder)
+
     def test_cli_replay_and_verify(self):
         spec = self.root / "request.json"
         first, second = self.root / "one", self.root / "two"
-        spec.write_text(json.dumps(dict(seed=90, output_dir=str(first), topology="plaza_hub",
+        spec.write_text(json.dumps(dict(seed=90, output_dir=str(first), topology="plaza_grid",
                                         building_count=3, quota={"house": 1, "windmill": 1})), encoding="utf-8")
         args = ["generate", "--spec", spec, "--json-stdout", "--seed", "42"]
         receipt = self.cli(*args)
@@ -160,7 +181,7 @@ class PipelineTests(unittest.TestCase):
 
     def test_adaptive_border_preserves_world_coordinates(self):
         small, old = self.root / "small", self.root / "old"
-        args = ["generate", "--seed", "90", "--topology", "plaza_hub", "--building-count", "4",
+        args = ["generate", "--seed", "90", "--topology", "multi_cluster", "--building-count", "4",
                 "--json-stdout", "--output-dir"]
         self.cli(*args, small)
         self.cli(*args, old, "--border-margin", "16")

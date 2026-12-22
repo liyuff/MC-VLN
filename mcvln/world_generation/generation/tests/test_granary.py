@@ -15,12 +15,12 @@ from utils.config import DEFAULT_OUTPUT
 class GranaryTests(unittest.TestCase):
     def test_paving_hay_and_entrance_in_all_directions(self):
         rotations = set()
-        # Seed 7 covers the 270-degree entrance with the reviewed template set.
-        for seed in (0, 2, 4, 7, 9):
+        # Cover all four entrance rotations in the grid, including the grass path.
+        for seed in (1, 2, 4, 5):
             with self.subTest(seed=seed), tempfile.TemporaryDirectory() as tmp:
                 folder = Path(tmp)
                 spec = WorldSpec(folder, seed=seed, building_count=2, style="plains",
-                                 topology="crossroads", quota={"granary": 2},
+                                 topology="plaza_grid", quota={"granary": 2},
                                  road_block="minecraft:grass_path" if seed == 2 else "minecraft:smooth_stone")
                 generate_world(spec)
                 path = folder / "manifest.json"

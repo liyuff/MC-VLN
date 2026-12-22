@@ -17,8 +17,7 @@ DEFAULT_SELECTION = PROJECT_ROOT / "recognizable.json"
 STYLES = ("desert", "plains", "snowy", "taiga")
 THEMES = ("single_style", "frontier_abandoned", "landmark_expedition")
 MAX_DIAGONAL_ROADS = 12
-LEGACY_TOPOLOGIES = ("plaza_hub", "crossroads", "multi_cluster")
-TOPOLOGIES = (*LEGACY_TOPOLOGIES, "plaza_grid")
+TOPOLOGIES = ("plaza_grid", "multi_cluster")
 DISTRICT_LAYOUTS = ("rural_west", "rural_east", "rural_north", "rural_south", "rural_center", "urban_center")
 
 
@@ -124,6 +123,8 @@ def add_generate_args(parser):
     opts = parser.add_argument_group("世界生成参数")
     opts.add_argument("--seed", type=int, default=argparse.SUPPRESS,
                       help="世界种子，省略时每次随机生成，实际值写入 manifest.json")
+    opts.add_argument("--topology", choices=(*TOPOLOGIES, "auto"), default=argparse.SUPPRESS,
+                      help="默认 plaza_grid（网格），可选 multi_cluster（多聚落）或 auto（按种子选择）")
     opts.add_argument("--theme", choices=(*THEMES, "auto"), default=argparse.SUPPRESS,
                       help="选择普通、废弃建筑或地标模式，所有模式均使用单一建筑风格")
     opts.add_argument("--style", type=canonical_style, choices=STYLES, default=argparse.SUPPRESS,
@@ -153,7 +154,7 @@ def add_generate_args(parser):
                       help="障碍中心与任一道路节点的最小格数，默认 11，至少 9")
     opts.add_argument("--district-layout", choices=("auto", *DISTRICT_LAYOUTS), default=argparse.SUPPRESS,
                       help="城乡相对位置，默认按种子随机选择")
-    for name in ("library", "output-dir", "spec", "topology", "building-count", "quota", "surface-y", "road-block"):
+    for name in ("library", "output-dir", "spec", "building-count", "quota", "surface-y", "road-block"):
         kind = int if name in {"building-count", "surface-y"} else str
         opts.add_argument("--" + name, type=kind, default=argparse.SUPPRESS)
     for name in ("safe-lava", "overwrite", "json-stdout"):

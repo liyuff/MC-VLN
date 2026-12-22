@@ -203,20 +203,17 @@ def _grid_streets(ring, blocks, spacing, rng):
     return streets
 
 
-def _streets(spec, topology, remaining, grid, rng, mixed):
+def _streets(spec, remaining, grid, rng, mixed):
     feet = spec.surface_y + 1
     buildings, spurs = [], []
     spawn = (0, 0)
     ring_count = 0
     groups = 1
-    # On mixed maps the village center belongs on a rural lot, not at the
-    # shared junction. A hub without a landmark can grow directly from a cross.
-    center = None
-    if not mixed and topology in ("plaza_hub", "plaza_grid"):
-        center = next((p for p in remaining if p.record["subcategory"] == "town_center"), None)
-    if topology == "crossroads" or (topology == "plaza_hub" and center is None):
-        streets = [Street(axis, 0, -4, 4, True, True) for axis in ("x", "z")]
-    elif topology in ("plaza_hub", "plaza_grid"):
+    if grid:
+        # On mixed maps the village center belongs on a rural lot, not at the shared junction.
+        center = None
+        if not mixed:
+            center = next((p for p in remaining if p.record["subcategory"] == "town_center"), None)
         x0, x1, z0, z1 = -4, 4, -4, 4
         if center:
             remaining.remove(center)
@@ -233,17 +230,12 @@ def _streets(spec, topology, remaining, grid, rng, mixed):
             spawn = (0, z1)
         streets = [Street("x", z0, x0, x1), Street("x", z1, x0, x1),
                    Street("z", x0, z0, z1), Street("z", x1, z0, z1)]
-        if grid:
-            streets = _grid_streets(streets, *grid, rng)
-        else:
-            streets.extend((Street("x", z0, x0, x0, grow_lo=True, pivot=x0),
-                            Street("x", z1, x1, x1, grow_hi=True, pivot=x1)))
+        streets = _grid_streets(streets, *grid, rng)
         ring_count = 4
         remaining.sort(key=lambda p: (p.prop, p.record["subcategory"] in ("farm", "animal_pen")
                                       or p.record["worldgen_tier"] == "special_landmark"))
-        if grid:
-            # Reserve the most restrictive lots first. Props fill small gaps last.
-            remaining.sort(key=lambda p: (p.prop, -p.record["size"][0] * p.record["size"][2]))
+        # Reserve the most restrictive lots first. Props fill small gaps last.
+        remaining.sort(key=lambda p: (p.prop, -p.record["size"][0] * p.record["size"][2]))
         if mixed:
             remaining.sort(key=lambda p: p.record["subcategory"] != "town_center")
     else:
@@ -402,11 +394,11 @@ def _frontages(remaining, streets, groups, grid, mode, buildings):
             yield pick, clusters[i * len(clusters) // len(side)], limits
 
 
-def _place(spec, topology, picks, rng, grid=None):
+def _place(spec, picks, rng, grid=None):
     feet = spec.surface_y + 1
     remaining = list(picks)
     mixed = len({district(p.record) for p in remaining}) > 1
-    streets, ring_count, groups, buildings, spurs, spawn = _streets(spec, topology, remaining, grid, rng, mixed)
+    streets, ring_count, groups, buildings, spurs, spawn = _streets(spec, remaining, grid, rng, mixed)
     # Keep the four virtual frontages during placement so the same seed gives
     # the same lots and lane order. Only an occupied plaza needs a paved ring.
     open_plaza = bool(ring_count) and not buildings
@@ -462,8 +454,10 @@ def _place(spec, topology, picks, rng, grid=None):
 
 
 def layout(spec, topology, picks, rng):
+    if topology == "multi_cluster":
+        return _place(spec, picks, rng)
     if topology != "plaza_grid":
-        return _place(spec, topology, picks, rng)
+        raise ValueError(f"invalid topology: {topology!r}")
     count = spec.building_count
     blocks = 1 if count <= 10 else 2 if count <= 25 else 3 if count <= 45 else 4
     # Estimate occupied area including access and spacing. Increase both axes
@@ -478,7 +472,7 @@ def layout(spec, topology, picks, rng):
         # A one-block grid needs two full depths of lots between plaza and perimeter.
         growth *= 2
     for extra in range(0, growth + 1, 4):
-        result = _place(spec, topology, picks, rng, (blocks, spacing + extra))
+        result = _place(spec, picks, rng, (blocks, spacing + extra))
         if result is not None:
             if spec.road_geometry == "diagonal" and not add_diagonals(
                 result[1], result[0], spec.seed, spec.max_diagonal_roads

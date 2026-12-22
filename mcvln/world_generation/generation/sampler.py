@@ -6,7 +6,7 @@ import re
 from collections import defaultdict
 from dataclasses import dataclass
 
-from .spec import STYLES, THEMES, LEGACY_TOPOLOGIES, canonical_style
+from .spec import STYLES, THEMES, TOPOLOGIES, canonical_style
 
 
 # Each of these structures shows two separate homes. Keep the source NBTs
@@ -135,8 +135,10 @@ def sample(spec, records, rng):
         single_pool = cores + [r for r in landmarks if r["style"] is not None]
     topology = spec.topology
     if topology == "auto":
-        # Keep existing auto requests reproducible, including their random draw order.
-        topology = rng.choice(LEGACY_TOPOLOGIES[:2] if spec.building_count < 6 else LEGACY_TOPOLOGIES)
+        # Tiny maps still exclude multi_cluster. Keep the template/layout RNG
+        # untouched so the resolved topology also reproduces the same world.
+        topology = ("plaza_grid" if spec.building_count < 6
+                    else random.Random(f"topology:{spec.seed}").choice(TOPOLOGIES))
     quotas = []
     for key, count in sorted(spec.quota.items()):
         if count:
@@ -204,7 +206,7 @@ def sample(spec, records, rng):
     slots = spec.building_count - sum(not p.prop for p in picks)
     main_pool = single_pool if theme == "single_style" else cores
     core = [r for r in main_pool if r["style"] == style]
-    if slots and theme == "single_style" and topology in ("plaza_hub", "plaza_grid") and not any(
+    if slots and theme == "single_style" and topology == "plaza_grid" and not any(
         p.record["subcategory"] == "town_center" for p in picks
     ):
         centers = [r for r in core if r["subcategory"] == "town_center"]
