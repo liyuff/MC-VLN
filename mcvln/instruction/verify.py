@@ -3,7 +3,7 @@
 from dataclasses import replace
 from pathlib import Path
 
-from .config import InstructionConfig
+from .config import InstructionConfig, ROAD_DEFAULTS
 from .generator import InstructionGenerationError, _read_json, generate_from_data
 from .language import load_templates
 
@@ -54,7 +54,8 @@ def verify_instructions(config: InstructionConfig, *, anchors=None) -> dict:
                      visibility=settings.get("visibility"),
                      granularity=settings.get("granularity", "anchor"),
                      obstacle_hint=settings.get("obstacle_hint", "off"),
-                     hint_probability=settings.get("hint_probability", 0.5))
+                     hint_probability=settings.get("hint_probability", 0.5),
+                     **{key: settings.get(key, default) for key, default in ROAD_DEFAULTS.items()})
     # The bundled library keeps the v1 groups. Replay pre-granularity
     # batches with those groups and the original event extraction rules.
     legacy = "granularity" not in settings and saved.get("template_version") == "v1"

@@ -9,6 +9,11 @@
     "Take a {direction} by {landmark_ref}."
   ],
   "edge_templates": {
+    "NEAREST_ROAD": [
+      "Take the road closest to {landmark_ref}.",
+      "Choose the road nearest to {landmark_ref}.",
+      "Follow the road that passes closest to {landmark_ref}."
+    ],
     "DIAGONAL_ENTER": [
       "Bear {direction}{nearby} onto the diagonal road.",
       "Turn slightly {direction}{nearby} onto the diagonal road."

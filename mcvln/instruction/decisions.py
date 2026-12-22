@@ -142,13 +142,14 @@ class LandmarkDecisions:
         cues = None
         if sentences is not None:
             cues = {s["slots"]["landmark_event_id"]: s for s in sentences
-                    if s["group_id"] == "TURN_BY" and "landmark_event_id" in s["slots"]}
+                    if s["group_id"] in ("TURN_BY", "NEAREST_ROAD") and "landmark_event_id" in s["slots"]}
 
         decisions = []
         visited = set()
         for event in events:
             info = event.metadata.get("landmark", {})
-            if (event.type != "PASS_BUILDING" or info.get("role") != "decision"
+            relation = event.metadata.get("road_relation")
+            if ((event.type != "PASS_BUILDING" and not relation) or info.get("role") != "decision"
                     or info.get("status") != "selected" or not info.get("unique")):
                 continue
             at = event.route_index
@@ -168,16 +169,17 @@ class LandmarkDecisions:
                     and approach[at] <= VISIBILITY_DEFAULTS["min_visible_distance"]):
                 continue
             cue = cues.get(event.event_id) if cues is not None else None
+            ref = relation["building_ref"] if relation else event.slots["building_ref"]
             if cues is not None:
                 if (not cue or event.event_id not in cue["event_ids"] or cue["path_span"][1] != at
                         or cue["slots"].get("direction") != direction
-                        or cue["slots"].get("landmark_ref") != event.slots["building_ref"]
-                        or event.slots["building_ref"].casefold() not in cue["text"].casefold()):
+                        or cue["slots"].get("landmark_ref") != ref
+                        or ref.casefold() not in cue["text"].casefold()):
                     continue
             visited.add(_xz(path[at]))
             building = event.source_ids["building_id"]
             alternative = None
-            if cues is None or _direction_only(cue, direction, route, event):
+            if cues is None or relation or _direction_only(cue, direction, route, event):
                 alternative = self._alternative(junction, building, path, at,
                                                 numbered=bool(event.metadata.get("house_ordinal")))
             decisions.append(dict(route_index=at, node_id=node, building_id=building,

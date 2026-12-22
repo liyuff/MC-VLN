@@ -124,6 +124,9 @@ class DatasetWriter:
             identity["template_version"] = inst["template_version"]
         if "landmark_planning" in inst:
             identity["landmark_planning"] = inst["landmark_planning"]
+        if "instruction_difficulty" in inst:
+            # Distinct wording/alignments for the same path still share one split.
+            identity["instruction_difficulty"] = inst["instruction_difficulty"]
         # A different sentence partition needs its own instruction and timing.
         # outbound_key still puts both versions in the same data split.
         if inst.get("granularity", "anchor") == "decision":

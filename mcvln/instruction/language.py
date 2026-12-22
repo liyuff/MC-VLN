@@ -269,6 +269,15 @@ def _spatial_match(window, target, landmark, groups, patterns):
     """A landmark can extend alongside a turn even if its center is passed earlier."""
     facts = target["slots"]
     slots = {}
+    relation = target["metadata"].get("road_relation")
+    if relation:
+        slots.update(landmark_ref=relation["building_ref"], landmark_event_id=target["event_id"],
+                     direction=facts["direction"])
+        if "diagonal_transition" in facts:
+            slots["diagonal_transition"] = facts["diagonal_transition"]
+        choices = tuple({"template_id": f"nearest_road_{i:03d}", "text": pattern}
+                        for i, pattern in enumerate(patterns["NEAREST_ROAD"], 1))
+        return [_GroupMatch("NEAREST_ROAD", len(window), choices, slots)]
     locator = ""
     if landmark and landmark["slots"]["building_ref"] not in ("the roadside decoration", "the meeting point"):
         ref = landmark["slots"]["building_ref"]

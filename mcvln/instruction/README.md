@@ -4,6 +4,27 @@
 
 每条路线生成完整英文导航指令 `text`，`sentences` 记录每句话覆盖的路线与事件区间。
 
+## 在路口选离指定建筑最近的路
+
+在项目根目录运行。使用已有的地图和路线批次，地图目录需要有 `voxels.npz`。
+
+```bash
+python -m mcvln.instruction --map-dir dataset/.staging/maps/map_42 --instruction-difficulty medium --seed 42 --num-variants 2
+python -m mcvln.instruction --map-dir dataset/.staging/maps/map_42 --verify-only
+```
+
+省略难度参数时沿用原有指令。`--instruction-difficulty`（简写 `--difficulty`）只调节本模块的选路措辞和最低次数。例句 “Choose the road nearest to the bakery.” 要求比较各候选路与面包店的距离。句子中不直接给出转向，参考出口保留在事件里。
+
+| 档位 | 每个合格路口的抽取概率 | 每条去程至少出现 |
+| --- | --- | --- |
+| easy | 0% | 0 次 |
+| medium | 30% | 1 次 |
+| hard | 70% | 2 次 |
+
+先抽取再补足最低次数。用 `--road-relation-probability` 和 `--min-road-relation-decisions` 覆盖预设。同一条路线的多种英文表述共用选路位置。验收不足时，支持补采的批次会另存新的配套路线和指令。做同路对照前应核对实际使用的路线。
+
+选路时去掉来路和路口公共区域，仅比较到下一个决策点为止的路面。目标建筑要在到达路口前连续可见、名称可区分。需要序号的普通住宅保留原有计数提示。参考路面到建筑轮廓的最小距离默认不超过 12 格，且至少比次近道路近 3 格。相同距离始终排除。可用 `--road-max-landmark-distance` 和 `--road-min-distance-gap` 调节。每个选路事件中的 `metadata.road_relation` 记录目标建筑、各出口距离和距离差。
+
 ## 指令粒度和地标
 
 默认 `--granularity anchor` 保留每两个相邻特征点一句。可选 `--granularity decision` 在去程将 2～3 个连续直行区间合为一句，要求有完整的 `edge_distances`、实际路线保持直行，并且各区间都有明确的直行节点。自然弯道、转向、障碍所在区间（即使关闭提示）、到达终点或折返点的最后一段均独立保留。无法安全合并时维持原分段。

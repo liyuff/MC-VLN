@@ -10,6 +10,7 @@ from .intervals import can_merge
 from .landmarks import sentence_mentions
 from .obstacles import check_obstacle_hints, route_hint
 from .return_to_start import RETURN_CUE, TASK
+from .road_choices import winning_gap
 
 
 def check_route(route, anchors, scene):
@@ -151,6 +152,28 @@ def _decision_ends(route, variant, events, ends):
     return stops
 
 
+def _check_nearest(sentence, event, variant):
+    data = event["metadata"].get("road_relation")
+    ids, slots = event["source_ids"], sentence["slots"]
+    if not data or sentence["group_id"] != "NEAREST_ROAD":
+        raise ValueError("missing nearest-road evidence or instruction")
+    target = ids.get("outgoing_segment_id")
+    ref = data["building_ref"]
+    info = event["metadata"].get("landmark", {})
+    gap = winning_gap(data["distances"], target, data["min_gap"], data["max_distance"])
+    if (gap is None or gap != data["gap"] or data["min_gap"] < 0
+            or ids.get("incoming_segment_id") in data["distances"]
+            or target != data["outgoing_segment_id"] or ids.get("building_id") != data["building_id"]
+            or variant.get("landmark_planning", {}).get("mode") != "voxel"
+            or info.get("status") != "selected" or info.get("role") != "decision"
+            or slots.get("landmark_event_id") != event["event_id"] or slots.get("landmark_ref") != ref
+            or slots.get("direction") != event["slots"]["direction"]
+            or slots.get("diagonal_transition") != event["slots"].get("diagonal_transition")
+            or not re.search(r"\b(?:closest|nearest) to " + re.escape(ref) + r"\.$", sentence["text"], re.I)
+            or _TURN.search(sentence["text"])):
+        raise ValueError("invalid nearest-road decision")
+
+
 def check_sentence_windows(route, variant, events, ends, returning):
     """Validate text and event coverage and return the accepted sentence endpoints."""
     sentences = variant["sentences"]
@@ -201,8 +224,14 @@ def check_sentence_windows(route, variant, events, ends, returning):
                 or (granularity == "decision" and window[0]["type"] not in ("FOLLOW", "RETURN_TO_START"))
                 or (ends and span != [ends[index-1] if index else 0, ends[index]])):
             raise ValueError(f"{name}: path_span does not match events or anchors")
+        if sentence["group_id"] == "NEAREST_ROAD" and not any(
+                e["type"] == "JUNCTION" and e["route_index"] == span[1] for e in window):
+            raise ValueError("nearest-road instruction without a junction")
         for event in window:
             if event["type"] == "JUNCTION" and event["route_index"] == span[1]:
+                if event["metadata"].get("road_relation") or sentence["group_id"] == "NEAREST_ROAD":
+                    _check_nearest(sentence, event, variant)
+                    continue
                 direction = event["slots"]["direction"]
                 # A building on your left or a bypass on the left is not a left turn.
                 commands = _TURN.findall(text.lower())
@@ -248,6 +277,12 @@ def check_record(route, record, config):
             if variant.get("granularity", "anchor") != granularity:
                 raise ValueError("inconsistent granularity across variants")
             check_sentence_windows(route, variant, events, ends, returning)
+            if config.instruction_difficulty:
+                count = sum(s["group_id"] == "NEAREST_ROAD" for s in variant["sentences"])
+                if (count != variant["road_relation_counts"]["selected"]
+                        or count < config.min_road_relation_decisions
+                        or variant.get("instruction_difficulty") != config.instruction_difficulty):
+                    raise ValueError("inconsistent road decision count or difficulty")
             if variant.get("obstacle_hint") is not record.get("obstacle_hint"):
                 raise ValueError("Inconsistent obstacle_hint across variants")
             check_obstacle_hints(route, variant, events=events)

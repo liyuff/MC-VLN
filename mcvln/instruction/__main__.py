@@ -18,7 +18,7 @@ import json
 import sys
 from typing import Optional, Sequence
 
-from .config import InstructionConfig, VISIBILITY_DEFAULTS
+from .config import InstructionConfig, ROAD_DEFAULTS, ROAD_PRESETS, VISIBILITY_DEFAULTS
 from .generator import generate_instructions
 from .verify import verify_instructions
 
@@ -87,6 +87,18 @@ def _build_parser() -> argparse.ArgumentParser:
         "--granularity", choices=("anchor", "decision"), default="anchor",
         help="Use one sentence per anchor interval or combine consecutive straight intervals.",
     )
+    roads = parser.add_argument_group("Road comparisons")
+    roads.add_argument("--instruction-difficulty", "--difficulty", choices=tuple(ROAD_PRESETS),
+                       help="Road cue probability and minimum count per route: easy 0/0, "
+                            "medium 0.3/1, hard 0.7/2. Omit to keep the original instructions.")
+    roads.add_argument("--road-relation-probability", type=_probability,
+                       help="Override sampling probability at eligible decisions, subject to the minimum.")
+    roads.add_argument("--min-road-relation-decisions", type=int,
+                       help="Override required road comparisons per route. Use 0 to allow any count.")
+    roads.add_argument("--road-min-distance-gap", type=float, default=ROAD_DEFAULTS["road_min_distance_gap"],
+                       help="Minimum distance advantage over the second closest road in blocks.")
+    roads.add_argument("--road-max-landmark-distance", type=float, default=ROAD_DEFAULTS["road_max_landmark_distance"],
+                       help="Maximum gap between the nearest road and the building footprint in blocks.")
     parser.add_argument("--landmark-mode", choices=("auto", "voxel", "semantic"), default="auto",
                         help="Use voxels.npz when present, require it, or check semantics alone.")
     for key, default in VISIBILITY_DEFAULTS.items():
@@ -136,6 +148,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             granularity=args.granularity,
             landmark_mode=args.landmark_mode,
             visibility={key: getattr(args, key) for key in VISIBILITY_DEFAULTS},
+            **{key: getattr(args, key) for key in ROAD_DEFAULTS},
         )
         if args.verify_only:
             receipt = verify_instructions(config)

@@ -48,6 +48,7 @@ from .obstacles import ObstacleIndex, add_obstacle_hints, validate_obstacles
 from .return_to_start import add_return_cue
 from .planner import build_planner, merge_straights
 from .landmarks import sentence_mentions
+from .road_choices import plan_road_choices
 from .validation import check_record, check_route
 
 
@@ -221,6 +222,12 @@ def _generate(manifest, routes, config, anchors, templates, legacy, *, repair=No
     library = load_templates(config.templates_path, version=version) if templates is None else templates
     scene = build_scene_context(manifest)
     planner = build_planner(scene, manifest, settings, legacy)
+    difficulty = config.instruction_difficulty
+    if config.min_road_relation_decisions and (not planner or planner.visibility is None):
+        raise ValueError("Nearest-road decisions require a map with voxels.npz and voxel visibility")
+    if (config.road_relation_probability or config.min_road_relation_decisions) and not (
+            library.get("edge_templates", {}).get("NEAREST_ROAD")):
+        raise ValueError("Missing NEAREST_ROAD edge templates")
     decisions = None
     generated_routes: List[Dict[str, Any]] = []
     seen = set()
@@ -246,6 +253,11 @@ def _generate(manifest, routes, config, anchors, templates, legacy, *, repair=No
                 goal = events[-1].metadata.get("landmark")
                 if goal and goal["role"] == "destination" and goal["status"] != "selected":
                     raise _LandmarkShortfall(world_id, route_id, "destination_" + goal["status"], 0)
+            if difficulty:
+                choice_counts = plan_road_choices(
+                    scene, planner, route, events, config, world_id, route_id)
+                if choice_counts["selected"] < config.min_road_relation_decisions:
+                    raise _LandmarkShortfall(world_id, route_id, "too_few_road_relation_decisions", 0)
             variants = render_variants(
                 events, library,
                 world_id=world_id,
@@ -274,6 +286,10 @@ def _generate(manifest, routes, config, anchors, templates, legacy, *, repair=No
             for variant in variants
         ]
         try:
+            if difficulty:
+                for variant in record["instructions"]:
+                    variant["instruction_difficulty"] = difficulty
+                    variant["road_relation_counts"] = dict(choice_counts)
             if config.return_to_start:
                 add_return_cue(route, record)
             add_obstacle_hints(route, record, config, planned=planned)

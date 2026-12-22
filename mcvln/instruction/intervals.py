@@ -22,6 +22,8 @@ def can_merge(route, events, start, end):
         if not start < event["route_index"] <= end:
             continue
         if event["type"] == "JUNCTION":
+            if event.get("metadata", {}).get("road_relation"):
+                return False
             slots = event["slots"]
             if slots["direction"] != "straight" or slots.get("junction_kind") == "bend":
                 return False

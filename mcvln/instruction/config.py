@@ -40,6 +40,12 @@ VISIBILITY_DEFAULTS = dict(landmark_max_distance=24, visibility_lookahead=16,
                            min_visible_distance=3, width=640, height=360, pitch=0.0,
                            vertical_fov=DEFAULT_VERTICAL_FOV)
 
+# Probability at eligible decisions and minimum road comparisons per route.
+ROAD_PRESETS = {"easy": (0.0, 0), "medium": (0.3, 1), "hard": (0.7, 2)}
+ROAD_DEFAULTS = dict(instruction_difficulty=None, road_relation_probability=None,
+                     min_road_relation_decisions=None, road_min_distance_gap=3.0,
+                     road_max_landmark_distance=12.0)
+
 
 def _resolve_path(
     value: Optional[PathInput], base_dir: Path, default: PathInput
@@ -64,6 +70,7 @@ class InstructionConfig:
     num_variants 是每条路线生成的英文版本数，默认 1，版本从 0 编号。
     granularity 默认为 anchor，每个锚点区间一句。decision 可合并连续直行区间。
     combine_probability 仅控制缺少区间信息的旧数据中相邻事件的组合概率。
+    instruction_difficulty 省略时沿用原有措辞。指定难度时可分别覆盖空间关系概率与最低次数。
     """
 
     map_dir: PathInput
@@ -80,6 +87,11 @@ class InstructionConfig:
     granularity: str = "anchor"
     landmark_mode: str = "auto"
     visibility: Optional[Dict[str, Any]] = None
+    instruction_difficulty: Optional[str] = None
+    road_relation_probability: Optional[float] = None
+    min_road_relation_decisions: Optional[int] = None
+    road_min_distance_gap: float = ROAD_DEFAULTS["road_min_distance_gap"]
+    road_max_landmark_distance: float = ROAD_DEFAULTS["road_max_landmark_distance"]
 
     def __post_init__(self) -> None:
         map_dir = Path(self.map_dir).expanduser().resolve()
@@ -105,6 +117,7 @@ class InstructionConfig:
             raise ValueError("granularity must be anchor or decision")
         if self.landmark_mode not in ("auto", "voxel", "semantic", "legacy"):
             raise ValueError("invalid landmark_mode")
+        self._resolve_road_options()
         if self.visibility is not None and not isinstance(self.visibility, dict):
             raise ValueError("visibility must be a dictionary")
         v = self.visibility = {**VISIBILITY_DEFAULTS, **(self.visibility or {})}
@@ -115,6 +128,29 @@ class InstructionConfig:
                 or not 0 < v["min_visible_ratio"] <= 1 or not -90 <= v["pitch"] <= 90
                 or not 0 < v["vertical_fov"] < 180):
             raise ValueError("invalid visibility settings")
+
+    def _resolve_road_options(self) -> None:
+        if self.instruction_difficulty is None and (
+                self.road_relation_probability is not None or self.min_road_relation_decisions is not None):
+            self.instruction_difficulty = "easy"
+        if self.instruction_difficulty is not None:
+            if not isinstance(self.instruction_difficulty, str) or self.instruction_difficulty not in ROAD_PRESETS:
+                raise ValueError("instruction_difficulty must be easy, medium or hard")
+            probability, minimum = ROAD_PRESETS[self.instruction_difficulty]
+            if self.road_relation_probability is None:
+                self.road_relation_probability = probability
+            if self.min_road_relation_decisions is None:
+                self.min_road_relation_decisions = minimum
+            p, n = self.road_relation_probability, self.min_road_relation_decisions
+            if type(p) not in (int, float) or not 0 <= p <= 1:
+                raise ValueError("road_relation_probability must be between 0 and 1")
+            if type(n) is not int or n < 0:
+                raise ValueError("min_road_relation_decisions must be a nonnegative integer")
+        gap, distance = self.road_min_distance_gap, self.road_max_landmark_distance
+        if type(gap) not in (int, float) or not isfinite(gap) or gap < 0:
+            raise ValueError("road_min_distance_gap must be finite and nonnegative")
+        if type(distance) not in (int, float) or not isfinite(distance) or distance <= 0:
+            raise ValueError("road_max_landmark_distance must be finite and positive")
 
     @classmethod
     def from_map_dir(
@@ -160,6 +196,8 @@ class InstructionConfig:
             "granularity": self.granularity,
             "landmark_mode": self.landmark_mode,
             "visibility": dict(self.visibility),
+            **{key: getattr(self, key) for key, default in ROAD_DEFAULTS.items()
+               if self.instruction_difficulty is not None or getattr(self, key) != default},
             **({"return_to_start": True} if self.return_to_start else {}),
             **({"obstacle_hint": self.obstacle_hint, "hint_probability": self.hint_probability}
                if self.obstacle_hint != "off" or self.hint_probability != 0.5 else {}),
