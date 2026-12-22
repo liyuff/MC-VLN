@@ -6,6 +6,11 @@ from copy import deepcopy
 
 from .obstacles import mirror_obstacles
 
+if __package__ == "instruction":
+    from interactions import mirror_interactions
+else:
+    from ..interactions import mirror_interactions
+
 
 TASK = "return_to_start"
 RETURN_CUE = "Turn around and retrace your steps to the starting point, then stop."
@@ -89,7 +94,9 @@ def return_route(route, record):
     for key in ("length_blocks", "diagonal_segments"):
         if key in route:
             result[key] = 2 * route[key]
-    for key in ("path_grid", "path_world", "anchor_ids", "anchors"):
+    # The execution reference can include detours to remote switches. Reflect
+    # it independently without moving the anchors or repeating the turnaround.
+    for key in ("path_grid", "path_world", "reference_path_world", "anchor_ids", "anchors"):
         if key in route:
             seq = route[key]
             if key == "anchors" and isinstance(seq, dict):
@@ -100,4 +107,6 @@ def return_route(route, record):
             result[key] = list(route[key]) + list(reversed(route[key]))
     if route.get("obstacles"):
         result["obstacles"] = mirror_obstacles(route["obstacles"], fields["turnaround_index"])
+    if route.get("interactions"):
+        result["interactions"] = mirror_interactions(route["interactions"], fields["turnaround_index"])
     return result

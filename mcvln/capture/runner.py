@@ -13,6 +13,7 @@ from ..dataset.writer import stage_dataset, align
 from ..instruction.return_to_start import TASK as RETURN_TASK, return_route
 from .config import CaptureConfig
 from .follower import RouteFollower
+from .gates import check_gate_passages
 from .recorder import EpisodeRecorder
 
 
@@ -140,7 +141,8 @@ def _record_batch(tasks, config, backend, writer, settings, output_dir):
                     config.variant_id,
                 )
                 events = instruction_record.get("events", [])
-                follower = RouteFollower(route["path_world"], config, route.get("obstacles", ()))
+                follower = RouteFollower(route["path_world"], config, route.get("obstacles", ()),
+                                         route.get("interactions", ()))
                 observation = backend.reset_route(
                     route, initial_yaw=follower.initial_yaw, initial_pitch=config.initial_pitch,
                 )
@@ -152,6 +154,8 @@ def _record_batch(tasks, config, backend, writer, settings, output_dir):
                 recorder = EpisodeRecorder(directory, metadata)
                 decision = follower.update(observation.pose, 0)
                 recorder.start(observation, decision.to_dict())
+                positions, uses = [observation.pose.position], []
+                views = [(observation.pose.yaw, observation.pose.pitch)]
                 if observation.terminated or observation.truncated:
                     raise RuntimeError("Environment was already ended at the initial observation.")
                 best_target = decision.target_index
@@ -168,6 +172,10 @@ def _record_batch(tasks, config, backend, writer, settings, output_dir):
                     observation = backend.step(decision.action)
                     if observation.executed_action is None:
                         raise RuntimeError("Backend must report the action actually executed by step().")
+                    if route.get("interactions"):
+                        positions.append(observation.pose.position)
+                        views.append((observation.pose.yaw, observation.pose.pitch))
+                        uses.append(int(observation.executed_action.get("use", 0)))
                     next_frame = recorder.num_frames
                     decision = follower.update(observation.pose, next_frame)
                     recorder.append(observation.executed_action, observation, decision.to_dict(), repeat=1)
@@ -178,6 +186,13 @@ def _record_batch(tasks, config, backend, writer, settings, output_dir):
                         progress_step = recorder.num_actions
 
                 timing = follower.alignment(events, recorder.num_frames)
+                if route.get("interactions"):
+                    turn = route.get("turnaround_index")
+                    turnaround = timing["route_points"][turn]["arrival_frame"] if turn is not None else None
+                    passages = check_gate_passages(route, positions, uses, turnaround=turnaround, views=views)
+                    if not all(p["passed"] for p in passages):
+                        raise RuntimeError(f"Recorded route missed a gate: {passages}")
+                    timing["interaction_passages"] = passages
                 recorder.finish(status="completed", reason="route_finished",
                                 alignment=align(timing, events, instruction))
                 recorder.close()

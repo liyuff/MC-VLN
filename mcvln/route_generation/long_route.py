@@ -15,17 +15,21 @@ from .config import RouteConfig
 from .road_graph import RoadEdge, RoadGraph, build_road_graph
 
 if __package__ == "route_generation":
+    from interactions import annotate, limits
     from instruction.decisions import LandmarkDecisions, unmet_requirement
     from instruction.events import build_scene_context
     from navigation import NavigationGeometry
     from obstacle_labels import ObstacleIndex
     from route_batches import reserve_output
+    from world_generation.trigger_limits import DEFAULT_MAX_TRIGGER_DISTANCE
 else:
+    from ..interactions import annotate, limits
     from ..instruction.decisions import LandmarkDecisions, unmet_requirement
     from ..instruction.events import build_scene_context
     from ..navigation import NavigationGeometry
     from ..obstacle_labels import ObstacleIndex
     from ..route_batches import reserve_output
+    from ..world_generation.trigger_limits import DEFAULT_MAX_TRIGGER_DISTANCE
 
 
 Point = tuple[int, int]
@@ -559,6 +563,15 @@ def _make_route_record(
             index.obstacles.annotate(route, config.bypass_side)
         except ValueError:
             return None, "invalid_obstacle_crossing"
+    problem = annotate(route, config, getattr(geometry, "interactions", ()),
+                       max_trigger_distance=getattr(geometry, "max_trigger_distance", DEFAULT_MAX_TRIGGER_DISTANCE))
+    if problem:
+        return None, problem
+    if "reference_path_world" in route:
+        # Main-road indices stay stable, but the budget includes the round trip to the trigger.
+        extra = len(route["reference_path_world"]) - len(path_world)
+        if route.get("length_blocks", route["num_steps"]) + extra > config.max_steps:
+            return None, "control_detour_exceeds_length_budget"
     return route, None
 
 
@@ -600,6 +613,11 @@ def _generate_one_route(
         failures["diagonal_length_budget_too_small"] += 1
         return None, failures
 
+    gates = getattr(geometry, "interactions", ())
+    if (limits(config, gates)[0] > len(gates) or
+            not set(config.required_interactions).issubset({g["kind"] for g in gates})):
+        failures["interaction_constraints_unavailable"] += 1
+        return None, failures
     minimum = max(config.min_obstacles, len(config.required_obstacles))
     lengths = sorted(index.crossing_lengths.values())
     if (not set(config.required_obstacles).issubset(index.crossings.values())
@@ -794,6 +812,11 @@ def _plan_routes(config, geometry, manifest, *, accept=None):
         report.update(min_obstacles=config.min_obstacles, max_obstacles=config.max_obstacles,
                       required_obstacles=list(config.required_obstacles), bypass_side=config.bypass_side,
                       obstacle_counts=[len(route.get("obstacles", [])) for route in routes])
+    if geometry.interactions:
+        lo,hi = limits(config,geometry.interactions)
+        report.update(min_interactions=lo, max_interactions=hi,
+                      required_interactions=list(config.required_interactions),
+                      interaction_counts=[len(r.get("interactions",())) for r in routes])
     if graph.diagonal_map or config.min_diagonal_segments:
         report.update(min_diagonal_segments=_minimum_diagonals(graph, config),
                       max_diagonal_segments=config.max_diagonal_segments,

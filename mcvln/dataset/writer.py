@@ -122,7 +122,9 @@ class DatasetWriter:
         identity = {k: route[k] for k in ("path_world", "anchor_ids", "edge_distances")}
         if "difficulty" in route:
             identity["difficulty"] = route["difficulty"]
-        if "difficulty" in route or "instruction_difficulty" in inst:
+        if route.get("interactions"):
+            identity.update(interactions=route["interactions"], interaction_hint=inst["interaction_hint"])
+        if "difficulty" in route or "instruction_difficulty" in inst or route.get("interactions"):
             # The standalone instruction CLI also produces multiple variants
             # of one path. Ignore only the IDs renumbered on export.
             identity["instruction"] = {

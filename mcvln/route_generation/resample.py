@@ -24,6 +24,9 @@ def _restore(map_dir, manifest, data, report):
     defaults = RouteConfig.from_map_dir(map_dir)
     keys = sampling_options(defaults).keys()
     options = report.get("sampling_config")
+    extra = {"min_interactions", "max_interactions", "required_interactions"}
+    if isinstance(options, dict) and not manifest.get("interactions") and extra.isdisjoint(options):
+        keys = keys - extra
     legacy = "sampling_config" not in report and "sampling_digest" not in report
     if legacy:
         options = {k: report[k] for k in keys if k in report}
@@ -134,6 +137,8 @@ class BatchResampler:
             report["diagonal_counts"] = [r["diagonal_segments"] for r in self.data["routes"]]
         if "obstacle_counts" in report:
             report["obstacle_counts"] = [len(r.get("obstacles", [])) for r in self.data["routes"]]
+        if "interaction_counts" in report:
+            report["interaction_counts"] = [len(r.get("interactions", [])) for r in self.data["routes"]]
         export = config.output_dir not in (config.routes_path.parent / "instructions",
                                            config.map_dir / "instructions")
         if export and (config.output_dir.parent / "routes.json").is_file():

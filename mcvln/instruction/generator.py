@@ -44,12 +44,17 @@ from .config import InstructionConfig
 from .decisions import LandmarkDecisions, unmet_requirement
 from .events import build_scene_context, extract_events
 from .language import load_templates, render_variants
-from .obstacles import ObstacleIndex, add_obstacle_hints, validate_obstacles
+from .obstacles import ObstacleIndex, _spoken, add_obstacle_hints, validate_obstacles
 from .return_to_start import add_return_cue
 from .planner import build_planner, merge_straights
 from .landmarks import sentence_mentions
 from .road_choices import plan_road_choices
 from .validation import check_record, check_route
+
+if __package__ == "instruction":
+    from interactions import validate_interactions
+else:
+    from ..interactions import validate_interactions
 
 
 __all__ = [
@@ -243,6 +248,9 @@ def _generate(manifest, routes, config, anchors, templates, legacy, *, repair=No
             if obstacle_index is None:
                 obstacle_index = ObstacleIndex(manifest)
             validate_obstacles(route, obstacle_index)
+            if route.get("interactions") or manifest.get("interactions"):
+                validate_interactions(route, manifest)
+                settings["interaction_hint"] = config.interaction_hint
             planned = planner is not None and bool(
                 route.get("edge_distances") or len(route.get("anchor_ids") or []) >= 2)
             events = extract_events(route, scene, anchors=anchor_records, legacy=legacy, planned=planned,
@@ -309,7 +317,8 @@ def _generate(manifest, routes, config, anchors, templates, legacy, *, repair=No
                 if decisions is None:
                     decisions = LandmarkDecisions(scene, planner)
                 for variant in record["instructions"]:
-                    counts = decisions.measure(route, events, variant["sentences"])
+                    crossings = _spoken(route, variant.get("obstacle_hint"), variant.get("interaction_hint", "off"))
+                    counts = decisions.measure(route, events, variant["sentences"], crossings=crossings)
                     reason = unmet_requirement(counts, route["landmark_requirements"])
                     if reason:
                         raise _LandmarkShortfall(world_id, route_id, reason, variant["variant_id"], counts)

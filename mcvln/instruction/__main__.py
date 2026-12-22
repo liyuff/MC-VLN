@@ -107,6 +107,10 @@ def _build_parser() -> argparse.ArgumentParser:
                             type=_positive_int if key in ("width", "height", "visibility_sample_step") else float,
                             help="Camera or landmark filter parameter in blocks, pixels or degrees.")
     parser.add_argument(
+        "--interaction-hint", choices=("explicit", "partial", "off", "mixed"), default="explicit",
+        help="Describe door controls, mention only doors, omit both, or choose a seeded level per route.",
+    )
+    parser.add_argument(
         "--obstacle-hint", choices=("off", "on", "mixed"), default="off",
         help="Mention jumps and bypasses on no routes, all routes, or a seeded sample of routes.",
     )
@@ -144,6 +148,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             combine_probability=args.combine_probability,
             return_to_start=args.return_to_start,
             obstacle_hint=args.obstacle_hint,
+            interaction_hint=args.interaction_hint,
             hint_probability=args.hint_probability,
             granularity=args.granularity,
             landmark_mode=args.landmark_mode,

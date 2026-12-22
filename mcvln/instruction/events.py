@@ -712,7 +712,7 @@ def extract_events(
     legacy=True 仅用于原版指令的复验，按 v1 的分类和字段复现事件。
     turn_relations=False 用于复验没有转弯地标位置关系的旧版指令。
 
-    planned=True 时加入去程 BYPASS 和 JUMP，是否提示由语言层决定。
+    planned=True 时加入去程 BYPASS、JUMP 和 INTERACT，是否提示由语言层决定。
     点事件按路径下标排序；同一下标先列路口或障碍，再按建筑 ID 排列
     PASS_BUILDING，最后 ARRIVE。FOLLOW 填充点事件之间的行走区间。
     普通建筑全程至多一次 PASS。房屋按每段直路和左右侧计数，拐入终点房屋的入口时可用序数定位。
@@ -743,8 +743,18 @@ def extract_events(
                     "", item["kind"].upper(), index, (index, index), path[index], slots,
                     {"obstacle_id": item["obstacle_id"], "road_segment_id": item["road_segment_id"]},
                 ))
+        for item in route.get("interactions", ()):
+            index = item["path_index"]
+            if index < route.get("turnaround_index", len(path) - 1):
+                slots = {"kind": item["kind"]}
+                if item["kind"] == "button":
+                    slots["side"] = item["side"]
+                marks.append(NavigationEvent(
+                    "", "INTERACT", index, (index, index), path[index], slots,
+                    {"interaction_id": item["interaction_id"]},
+                ))
     marks.append(_arrival(route, path, goal, scene, legacy))
-    priority = {"JUNCTION": 0, "BYPASS": 0, "JUMP": 0, "PASS_BUILDING": 1, "ARRIVE": 2}
+    priority = {"JUNCTION": 0, "BYPASS": 0, "JUMP": 0, "INTERACT": 0, "PASS_BUILDING": 1, "ARRIVE": 2}
     marks.sort(key=lambda event: (event.route_index, priority[event.type], str(event.source_ids.get("building_id", ""))))
 
     events = []

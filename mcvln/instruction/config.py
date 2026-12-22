@@ -92,6 +92,7 @@ class InstructionConfig:
     min_road_relation_decisions: Optional[int] = None
     road_min_distance_gap: float = ROAD_DEFAULTS["road_min_distance_gap"]
     road_max_landmark_distance: float = ROAD_DEFAULTS["road_max_landmark_distance"]
+    interaction_hint: str = "explicit"
 
     def __post_init__(self) -> None:
         map_dir = Path(self.map_dir).expanduser().resolve()
@@ -111,6 +112,8 @@ class InstructionConfig:
             self.seed = randbits(32)
         if self.obstacle_hint not in ("off", "on", "mixed"):
             raise ValueError("obstacle_hint must be off, on or mixed")
+        if self.interaction_hint not in ("explicit", "partial", "off", "mixed"):
+            raise ValueError("interaction_hint must be explicit, partial, off or mixed")
         if type(self.hint_probability) not in (int, float) or not 0 <= self.hint_probability <= 1:
             raise ValueError("hint_probability must be between 0 and 1")
         if self.granularity not in ("anchor", "decision"):
@@ -201,4 +204,5 @@ class InstructionConfig:
             **({"return_to_start": True} if self.return_to_start else {}),
             **({"obstacle_hint": self.obstacle_hint, "hint_probability": self.hint_probability}
                if self.obstacle_hint != "off" or self.hint_probability != 0.5 else {}),
+            **({"interaction_hint": self.interaction_hint} if self.interaction_hint != "explicit" else {}),
         }

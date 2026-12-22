@@ -12,6 +12,7 @@ import sys
 
 from ..navigation import NavigationGeometry
 from ..obstacle_labels import ObstacleIndex, validate_obstacles
+from ..interactions import validate_interactions
 
 SPLITS = ("train", "val_seen", "val_unseen", "test")
 IDS = ("episode_id", "world_id", "route_id", "instruction_id", "capture_id")
@@ -84,6 +85,8 @@ def check_path(scene, route):
     geometry, obstacles = scene
     validate_obstacles(route, obstacles)
     centers = {o["path_index"] for o in route.get("obstacles", [])}
+    validate_interactions(route, {"interactions": geometry.interactions,
+                                  "spec": {"max_trigger_distance": geometry.max_trigger_distance}})
     ox, y, oz = geometry.origin
     require(len(route["path_grid"]) == len(route["path_world"]) == route["num_steps"]+1, "Route length")
     diagonal = _diagonal_steps(geometry, route)
@@ -221,6 +224,7 @@ def verify_capture(root, row):
     from PIL import Image
     from ..capture import CaptureConfig, Pose, RouteFollower
     from ..capture.obstacles import check_crossings
+    from ..capture.gates import check_gate_passages
     from ..instruction.obstacles import check_obstacle_hints
     from .landmarks import measure_recording, quality
     sample = _load(root, row)
@@ -234,8 +238,9 @@ def verify_capture(root, row):
     config = CaptureConfig(map_dir=sample["world_dir"], world_dir="save", **meta["config"])
     check_obstacle_hints(route, inst, events=timing["events"])
     obstacles = route.get("obstacles", ())
-    follower = RouteFollower(route["path_world"], config, obstacles)
-    positions, jumps = [], []
+    gates = route.get("interactions", ())
+    follower = RouteFollower(route["path_world"], config, obstacles, gates)
+    positions, jumps, uses, views = [], [], [], []
     require(sum(1 for _ in (cap / "frames").iterdir()) == n, "Unexpected frame count")
     digest = hashlib.sha256()
     with (cap / "states.jsonl").open(encoding="utf-8") as stream:
@@ -248,10 +253,12 @@ def verify_capture(root, row):
             require(all(math.isfinite(v) for v in state["pose"].values()), f"Invalid pose {i}")
             pose = Pose(**state["pose"])
             action = follower.update(pose, i)
-            if obstacles:
+            if obstacles or gates:
                 positions.append(pose.position)
+                views.append((pose.yaw, pose.pitch))
                 if not action.done:
                     jumps.append(action.action.get("jump", 0))
+                    uses.append(action.action.get("use", 0))
             require(action.route_index == state["progress"]["route_index"]
                     and action.done == state["progress"]["done"] == (i == n-1), f"Bad route progress {i}")
             with (cap / name).open("rb") as image_file:
@@ -272,6 +279,9 @@ def verify_capture(root, row):
             if obstacles:
                 require(i < len(jumps) and a["action"].get("jump", 0) == jumps[i],
                         f"Unexpected or missing jump at {i}")
+            if gates:
+                require(i < len(uses) and a["action"].get("use", 0) == uses[i],
+                        f"Unexpected or missing interaction at {i}")
             count += 1
         require(count == n-1, "Action count mismatch")
     expected = follower.alignment(timing["events"], n)
@@ -294,6 +304,13 @@ def verify_capture(root, row):
         for passage in passages:
             require(passage["passed"], f"Invalid expert obstacle passage: {passage}")
         report["obstacle_passages"] = passages
+    if gates:
+        passages = check_gate_passages(route, positions, uses, turnaround=timing.get("turnaround_frame"),
+                                       views=views)
+        for passage in passages:
+            require(passage["passed"], f"Invalid expert gate passage: {passage}")
+        require(timing.get("interaction_passages") == passages, "Interaction timing mismatch")
+        report["interaction_passages"] = passages
     return report
 
 

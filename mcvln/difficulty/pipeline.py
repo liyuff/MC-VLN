@@ -72,6 +72,8 @@ def generate(map_dir, plan, *, reuse_world=False):
     _world(root, plan["world"], reuse_world)
     cfg = RouteConfig.from_map_dir(root, **plan["route"])
     geometry, manifest = _load_inputs(cfg)
+    if bool(plan["world"].get("interaction_types")) != bool(manifest.get("interactions")):
+        raise ValueError("World interaction mode does not match the requested plan.")
     scene = build_scene_context(manifest)
     levels = plan["levels"]
     folder, _ = reserve_output(root, cfg.output_dir)
@@ -106,6 +108,10 @@ def generate(map_dir, plan, *, reuse_world=False):
         trajectories.add(key)
         accepted.append(dict(route_id=candidate["route_id"], path=path, environment=surroundings,
                              obstacle=obstacle_stats(candidate, record), instruction=labels))
+        if manifest.get("interactions"):
+            accepted[-1]["interactions"] = dict(
+                kinds=[g["kind"] for g in candidate.get("interactions", ())],
+                hint=record.get("interaction_hint"))
         results.append(output)
         return None
 

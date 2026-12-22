@@ -73,15 +73,15 @@ def _clip(a, b, low, high):
     return left, max(left, right)
 
 
-def _fraction(a, b, road, width):
+def _spans(a, b, road, width):
     if width == "auto" and road.get("axis") == "diag" and road.get("cells_xz"):
         # Use the actual paved blocks. Intervals may overlap on shared edges.
-        return _covered(_clip(a, b, (x, z), (x+1, z+1)) for x, z in road["cells_xz"])
+        return [_clip(a, b, (x, z), (x+1, z+1)) for x, z in road["cells_xz"]]
     if width == "auto" and road.get("bbox_xz") and road.get("axis") != "diag":
         box = road["bbox_xz"]
         # bbox_xz indexes the first and last paved blocks. Block i spans [i, i+1].
         lo, hi = _clip(a, b, box["min"], [x+1 for x in box["max"]])
-        return hi-lo
+        return [(lo, hi)]
     # The strip of a finite polyline is a union of rectangles and vertex disks.
     radius = (road["width"] if width == "auto" else width) / 2
     line = [_xz(p) for p in road["centerline"]]
@@ -105,6 +105,13 @@ def _fraction(a, b, road, width):
         if h >= 0:
             half = math.sqrt(h/norm)
             spans.append((max(0., center-half), min(1., center+half)))
+    return spans
+
+
+def _fraction(a, b, road, width):
+    spans = _spans(a, b, road, width)
+    for branch in road.get("control_paths", ()):
+        spans.extend(_spans(a, b, branch, width))
     return _covered(spans)
 
 
@@ -152,6 +159,18 @@ def route_adherence(route, manifest, positions, *, width="auto", turnaround_fram
         raise ValueError("expected ordered road segments, mirrored on return")
     lookup = {s["segment_id"]: s for s in manifest["road_network"]["segments"]}
     roads = [lookup[s] for s in ids]
+    # Only extend the active road, never an unrelated parallel road or another visit.
+    for gate in route.get("interactions", ()):
+        if "branch_index" not in gate:
+            continue
+        i = gate["branch_index"]
+        start, end = route["path_world"][i], gate["visit"]
+        edge = next(k for k, last in enumerate(accumulate(route["edge_distances"])) if i < last)
+        road = roads[edge]
+        branch = dict(centerline=[start, end], width=1,
+                      bbox_xz={"min": list(map(min, _xz(start), _xz(end))),
+                               "max": list(map(max, _xz(start), _xz(end)))})
+        roads[edge] = dict(road, control_paths=[*road.get("control_paths", ()), branch])
     anchors = route.get("anchors")
     if isinstance(anchors, dict):
         anchors = [anchors[key] for key in route["anchor_ids"]]

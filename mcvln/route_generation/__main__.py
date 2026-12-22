@@ -4,7 +4,7 @@ import argparse
 from pathlib import Path
 
 from . import RouteConfig, generate_routes
-from .config import BYPASS_SIDES, OBSTACLE_KINDS
+from .config import BYPASS_SIDES, OBSTACLE_KINDS, KINDS
 
 
 def main():
@@ -25,6 +25,9 @@ def main():
     parser.add_argument("--required-obstacles", nargs="+", choices=OBSTACLE_KINDS,
                         help="每条去程必须经过的障碍类型，每种至少一个")
     parser.add_argument("--bypass-side", choices=BYPASS_SIDES, help="绕行方向，默认 either")
+    parser.add_argument("--min-interactions", type=int, help="交互世界每条去程默认至少 1 处")
+    parser.add_argument("--max-interactions", type=int, help="交互世界每条去程默认至多 2 处")
+    parser.add_argument("--required-interactions", nargs="+", choices=KINDS)
     parser.add_argument("--min-landmark-decisions", type=int,
                         help="每条去程至少有几处地标转向决策，默认 2")
     parser.add_argument("--min-landmark-dependent-junctions", type=int,

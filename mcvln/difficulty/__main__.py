@@ -5,6 +5,8 @@ from pathlib import Path
 
 from .profiles import AXES, LEVELS, make_plan
 from .pipeline import generate
+from ..world_generation.trigger_limits import DEFAULT_MAX_TRIGGER_DISTANCE, MIN_TRIGGER_DISTANCE
+from ..interactions import KINDS
 
 
 def main(argv=None):
@@ -26,6 +28,21 @@ def main(argv=None):
     parser.add_argument("--style", choices=("plains", "desert", "snowy", "taiga"))
     parser.add_argument("--bypass-side", choices=("left", "right", "either", "random"))
     parser.add_argument("--obstacle-hint", choices=("on", "off", "mixed"))
+    parser.add_argument("--interaction-mode", choices=("on", "off"),
+                        help="Enable all door types by default, or ignore all interaction settings with off. "
+                             "If omitted, only --interaction-types enables doors.")
+    parser.add_argument("--interaction-types",
+                        help="Comma-separated " + ",".join(KINDS) + ". Select pressure_plate,lever "
+                             "to mix remote controls without revealing their positions.")
+    parser.add_argument("--max-trigger-distance", type=int, default=argparse.SUPPRESS,
+                        help="Upper limit along the road from a remote control to its door, in blocks "
+                             f"(minimum {MIN_TRIGGER_DISTANCE}, default {DEFAULT_MAX_TRIGGER_DISTANCE}). "
+                             "Applies only to pressure plates and levers.")
+    parser.add_argument("--button-side", choices=("left", "right", "random"), default="random")
+    parser.add_argument("--min-interactions", type=int)
+    parser.add_argument("--max-interactions", type=int)
+    parser.add_argument("--required-interactions", nargs="+", choices=KINDS)
+    parser.add_argument("--interaction-hint", choices=("explicit", "partial", "off", "mixed"), default="explicit")
     parser.add_argument("--granularity", choices=("anchor", "decision"))
     parser.add_argument("--road-relation-probability", type=float)
     parser.add_argument("--min-road-relation-decisions", type=int)

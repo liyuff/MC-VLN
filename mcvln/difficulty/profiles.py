@@ -3,6 +3,8 @@
 from secrets import randbits
 
 from ..instruction.config import ROAD_PRESETS
+from ..interactions import KINDS, REMOTE
+from ..world_generation.trigger_limits import DEFAULT_MAX_TRIGGER_DISTANCE, MIN_TRIGGER_DISTANCE
 from .environment import environment_limits, environment_options
 from .obstacles import obstacle_options
 from .path_levels import memory_options, path_limits, route_options
@@ -24,7 +26,10 @@ def make_plan(difficulty="medium", *, overrides=None, seed=None, route_seed=None
               instruction_seed=None, num_routes=1, num_variants=1, max_sampling_attempts=3000,
               bypass_side=None, obstacle_hint=None, granularity=None, style=None,
               road_relation_probability=None, min_road_relation_decisions=None,
-              min_road_relation_turns=None):
+              min_road_relation_turns=None, interaction_mode=None, interaction_types=None,
+              button_side="random", min_interactions=None, max_interactions=None,
+              required_interactions=(), interaction_hint="explicit",
+              max_trigger_distance=DEFAULT_MAX_TRIGGER_DISTANCE):
     """Return a serializable plan, including effective defaults and actual seeds."""
     if difficulty not in LEVELS or set(overrides or {}) - set(AXES):
         raise ValueError("Invalid difficulty or unknown axis")
@@ -74,6 +79,37 @@ def make_plan(difficulty="medium", *, overrides=None, seed=None, route_seed=None
                 instruction_difficulty=language, granularity=granularity or default_granularity,
                 landmark_mode="voxel", road_relation_probability=probability,
                 min_road_relation_decisions=minimum, **prompt_obs, **memory_options(memory))
+    if interaction_mode not in (None, "on", "off"):
+        raise ValueError("interaction_mode must be on or off")
+    # Save only effective settings. An explicit off must match old worlds exactly,
+    # including when the caller still passes gate counts, sides or prompt options.
+    if interaction_mode == "on" or (interaction_mode is None and interaction_types):
+        kinds = interaction_types or KINDS
+        if isinstance(kinds, str):
+            kinds = [v.strip() for v in kinds.split(",")]
+        if (not isinstance(kinds, (list, tuple)) or any(k not in KINDS for k in kinds)
+                or len(set(kinds)) != len(kinds) or button_side not in ("random", "left", "right")):
+            raise ValueError("Unknown gate type or button side")
+        if button_side != "random" and "button" not in kinds:
+            raise ValueError("--button-side requires a button world")
+        if interaction_hint not in ("explicit", "partial", "off", "mixed"):
+            raise ValueError("Unknown interaction hint")
+        if isinstance(required_interactions, str):
+            required_interactions = [v.strip() for v in required_interactions.split(",")]
+        required = tuple(dict.fromkeys(required_interactions or ()))
+        lo = (0 if max_interactions == 0 else 1) if min_interactions is None else min_interactions
+        if type(lo) is not int or lo < 0:
+            raise ValueError("min_interactions must be a nonnegative integer")
+        hi = max(2, lo, len(required)) if max_interactions is None else max_interactions
+        if not set(required).issubset(kinds) or type(hi) is not int or hi < max(lo, len(required)):
+            raise ValueError("Inconsistent interaction constraints")
+        world.update(interaction_types=",".join(kinds), button_side=button_side)
+        if any(kind in REMOTE for kind in kinds):
+            if type(max_trigger_distance) is not int or max_trigger_distance < MIN_TRIGGER_DISTANCE:
+                raise ValueError(f"max_trigger_distance must be an integer of at least {MIN_TRIGGER_DISTANCE} blocks")
+            world["max_trigger_distance"] = max_trigger_distance
+        paths.update(min_interactions=lo, max_interactions=hi, required_interactions=required)
+        text.update(interaction_hint=interaction_hint)
     return dict(levels=levels, world=world, route=paths, instruction=text,
                 instruction_limits=dict(min_road_relation_turns=required_turns),
                 path_limits=path_limits(route, memory), environment_limits=environment_limits(environment))

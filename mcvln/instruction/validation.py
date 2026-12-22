@@ -8,7 +8,7 @@ from .events import _anchor_lookup
 from .house_ordinals import ordinal
 from .intervals import can_merge
 from .landmarks import sentence_mentions
-from .obstacles import check_obstacle_hints, route_hint
+from .obstacles import check_obstacle_hints, interaction_hint, route_hint
 from .return_to_start import RETURN_CUE, TASK
 from .road_choices import winning_gap
 
@@ -269,6 +269,8 @@ def check_record(route, record, config):
         raise ValueError("incorrect number of language variants")
     if route.get("obstacles") and record.get("obstacle_hint") is not route_hint(record, config):
         raise ValueError("Wrong obstacle_hint flag for this route and seed")
+    if route.get("interactions") and record.get("interaction_hint") != interaction_hint(record, config):
+        raise ValueError("Wrong interaction_hint for this route and seed")
     for i, variant in enumerate(record["instructions"]):
         if (variant["world_id"] != record["world_id"] or variant["route_id"] != record["route_id"]
                 or variant["variant_id"] != i or variant["seed"] != config.seed):
@@ -285,6 +287,8 @@ def check_record(route, record, config):
                     raise ValueError("inconsistent road decision count or difficulty")
             if variant.get("obstacle_hint") is not record.get("obstacle_hint"):
                 raise ValueError("Inconsistent obstacle_hint across variants")
+            if variant.get("interaction_hint") != record.get("interaction_hint"):
+                raise ValueError("Inconsistent interaction_hint across variants")
             check_obstacle_hints(route, variant, events=events)
         except ValueError as exc:
             raise ValueError(f"variant {i}: {exc}") from exc

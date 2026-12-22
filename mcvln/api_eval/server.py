@@ -17,6 +17,7 @@ from . import validate_action
 from .adherence import RAR_VERSION, route_adherence
 from ..capture import CaptureConfig, Observation, Pose, RouteFollower, create_backend
 from ..capture.obstacles import check_crossings
+from ..capture.gates import check_gate_passages
 from .mn import DEFAULT_EVAL_MODE, EVAL_MODES, MnStop
 from ..dataset import load_sample
 
@@ -100,6 +101,8 @@ def validate_reply(reply, request, mock):
         raise RuntimeError(f"Worker reported an error at step {request['step']}")
     action, ticks = reply.get("action"), reply.get("ticks")
     validate_action(action, ticks)
+    if action == "interact" and request.get("interaction_mode") != "on":
+        raise ValueError("Interaction mode is disabled")
     usage = reply.get("usage")
     if usage is None:
         usage = {}
@@ -147,12 +150,14 @@ def initial_observation(sample, replay, stack):
     return backend, backend.reset_route(route, initial_yaw=yaw, initial_pitch=config.initial_pitch)
 
 
-def record(stream, obs, decision):
+def record(stream, obs, decision, *, interactive=False):
     action = obs.executed_action
     jump = int(action.get("jump", 0)) if action is not None else None
     stream.write(line(dict(step=decision, sim_step=obs.sim_step, pose=obs.pose.to_dict(),
                            forward=int(action["forward"]) if action is not None else None,
                            jump=jump,
+                           **({"use": int(action.get("use", 0)) if action is not None else None}
+                              if interactive else {}),
                            camera=list(map(float, action["camera"])) if action is not None else None,
                            terminated=obs.terminated, truncated=obs.truncated)))
     if obs.terminated or obs.truncated:
@@ -172,15 +177,18 @@ def rollout(args, decide):
     history = []
     tokens = dict.fromkeys(TOKEN_KEYS, 0)
     turn_degrees = 15 if route.get("diagonal_segments") else 10
+    interactive = bool(route.get("interactions"))
     ending = "budget"
     with ExitStack() as stack:
         trace = stack.enter_context((args.out / "trajectory.jsonl").open("x", encoding="utf-8", buffering=1))
         decisions = stack.enter_context((args.out / "decisions.jsonl").open("x", encoding="utf-8", buffering=1))
         backend, obs = initial_observation(sample, args.replay, stack)
-        record(trace, obs, 0)
+        record(trace, obs, 0, interactive=interactive)
         positions = [obs.pose.position]
+        views = [(obs.pose.yaw, obs.pose.pitch)]
         mn.observe(obs.pose.position)
         jumps = []
+        uses = []
         for step in range(1, args.max_calls + 1):
             frame = args.out / f"step_{step:06d}.jpg"
             save_image(obs, frame)
@@ -189,6 +197,8 @@ def rollout(args, decide):
                            jpeg=base64.b64encode(frame.read_bytes()).decode("ascii"))
             if turn_degrees == 15:
                 request["turn_degrees"] = turn_degrees
+            if interactive:
+                request["interaction_mode"] = "on"
             decision = decide(request)
             decisions.write(line(dict(id=request["id"], step=step, sim_step=obs.sim_step,
                                       frame=frame.name, **decision)))
@@ -204,12 +214,17 @@ def rollout(args, decide):
                 controls = {"forward": forward, "camera": [0.0, dyaw]}
                 if action == "jump_forward":
                     controls["jump"] = int(tick == 0)
+                elif action == "interact":
+                    controls["use"] = 1
                 obs = backend.step(controls)
                 if obs.executed_action is None:
                     raise RuntimeError("Missing executed action")
-                jump = record(trace, obs, step)
+                jump = record(trace, obs, step, interactive=interactive)
                 positions.append(obs.pose.position)
                 jumps.append(jump)
+                if interactive:
+                    views.append((obs.pose.yaw, obs.pose.pitch))
+                    uses.append(int(obs.executed_action.get("use", 0)))
                 if is_return and turnaround_frame is None and math.dist(obs.pose.position, turnaround) <= TURNAROUND_RADIUS:
                     turnaround_frame = len(positions) - 1
                     # The return leg has its own goal, minimum and decision window.
@@ -246,6 +261,10 @@ def rollout(args, decide):
         passages = check_crossings(route, positions, jumps, hinted=sample["instruction"]["obstacle_hint"],
                                    turnaround=turnaround_frame)
         summary["obstacle_passages"] = passages
+        success = success and all(p["passed"] for p in passages)
+    if interactive:
+        passages = check_gate_passages(route, positions, uses, turnaround=turnaround_frame, views=views)
+        summary["interaction_passages"] = passages
         success = success and all(p["passed"] for p in passages)
     summary["success"] = success if scored else None
     return summary

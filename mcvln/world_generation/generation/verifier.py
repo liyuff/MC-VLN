@@ -11,10 +11,12 @@ import numpy as np
 from utils.nbt import read_root
 from frontage import checked_frontage
 from obstacles import CLEARANCE, obstacle_blocks, verify_obstacles
+from trigger_limits import DEFAULT_MAX_TRIGGER_DISTANCE, MIN_TRIGGER_DISTANCE
 from .anvil_exporter import DATA_VERSION, decode_region_blocks
 from .ground import GRASS, SOIL, plan
 from .diagonal import bounds as diagonal_bounds, diagonal_cells
 from .geometry import approach, layout_chunk_bounds, overlaps, road_box
+from .interactions import REMOTE, parse_types, plan_interactions
 from .layout import DISTRICT_SETBACK, INSTANCE_FIELDS, district_order, district_span
 from .sampler import district
 from .rotator import FORBIDDEN
@@ -30,6 +32,8 @@ def _manifest(path):
     manifest = json.loads((path / "manifest.json").read_text(encoding="utf-8"))
     keys = {"schema_version", "minecraft_version", "data_version", "seed", "library_jar_sha256",
             "topology", "theme", "spec", "world", "files", "buildings", "road_network"}
+    if "interactions" in manifest:
+        keys.add("interactions")
     require(manifest.keys() == keys and manifest["schema_version"] == 1 and
             manifest["minecraft_version"] == "1.16.5" and manifest["data_version"] == DATA_VERSION,
             "invalid manifest schema/version")
@@ -41,9 +45,30 @@ def _manifest(path):
             and manifest["theme"] in (*THEMES, "mixed_style"),
             "invalid theme/topology")
     spec, world = manifest["spec"], manifest["world"]
-    require(spec.keys() - {"building_gap", "template_reuse"} == {"building_count", "quota", "style", "surface_y",
-                                              "road_block", "border_margin", "safe_lava"},
-            "missing or unexpected spec fields")
+    if "interactions" in manifest:
+        require(spec.get("interaction_mode", "on") == "on", "unexpected interaction gates")
+        kinds = parse_types(spec["interaction_types"])
+        require(kinds and list(kinds) == spec["interaction_types"], "invalid interaction types")
+        require("button" in kinds or spec["button_side"] == "random", "unexpected button_side")
+        # Older manifests sampled from five and must replay the same seeded plan.
+        minimum = spec.get("min_trigger_distance", 5)
+        maximum = spec.get("max_trigger_distance", DEFAULT_MAX_TRIGGER_DISTANCE)
+        if "min_trigger_distance" in spec:
+            require("max_trigger_distance" in spec and type(minimum) is int and minimum == MIN_TRIGGER_DISTANCE,
+                    "invalid min_trigger_distance")
+        require(("max_trigger_distance" in spec) == (not set(REMOTE).isdisjoint(kinds))
+                and type(maximum) is int and maximum >= minimum, "invalid max_trigger_distance")
+        expected = plan_interactions(manifest["seed"], kinds, spec["button_side"],
+                                     manifest["buildings"], manifest["road_network"],
+                                     max_trigger_distance=maximum, minimum=minimum)
+        require(manifest["interactions"] == expected, "invalid interaction gate plan")
+    else:
+        require(not {"interaction_types", "button_side", "interaction_mode", "min_trigger_distance", "max_trigger_distance"}.intersection(spec),
+                "missing interaction gates")
+    optional = {"building_gap", "template_reuse", "interaction_mode", "interaction_types", "button_side",
+                "min_trigger_distance", "max_trigger_distance"}
+    require(spec.keys() - optional == {"building_count", "quota", "style", "surface_y", "road_block",
+                                       "border_margin", "safe_lava"}, "missing or unexpected spec fields")
     if "template_reuse" in spec:
         target = spec["template_reuse"]
         require(manifest["theme"] == "single_style" and type(target) in (int, float)
@@ -131,6 +156,7 @@ def _roads(manifest, by_id, grid, road):
             "invalid spawn node or road widths")
     obstacles = verify_obstacles(roads)
     expected = {tuple(p) for ob in obstacles for p in ob["blocks"]}
+    expected.update(tuple(p) for gate in manifest.get("interactions", ()) for p in gate["blocks"])
     diagonal = roads.get("geometry", "orthogonal") == "diagonal"
     require(diagonal == any(s["axis"] == "diag" for s in segments.values()), "inconsistent road geometry")
     for sid, segment in segments.items():
@@ -171,6 +197,29 @@ def _roads(manifest, by_id, grid, road):
 
 def _obstacle_voxels(manifest, grid, ids):
     ox, _, oz = manifest["world"]["bounds"]["min"]
+    for gate in manifest.get("interactions", ()):
+        for (x, y, z), state in zip(gate["blocks"], gate["block_states"], strict=True):
+            require(grid[x-ox, y, z-oz] == ids.get(state),
+                    f"{gate['interaction_id']}: gate voxel mismatch")
+            if y == manifest["world"]["surface_y"] - 1:
+                require(grid[x-ox, y-1, z-oz] == ids["minecraft:dirt"],
+                        f"{gate['interaction_id']}: missing support under remote circuit")
+        if "trigger" in gate:
+            tx, _, tz = gate["trigger"]
+            cx, feet, cz = gate["center"]
+            dx, dz = gate["trigger_direction"]
+            offset = (tx-cx)*dz - (tz-cz)*dx
+            gap = (cx-tx)*dx + (cz-tz)*dz
+            require(abs(offset) == 2 and manifest["spec"].get("min_trigger_distance", 5) <= gap
+                    <= manifest["spec"]["max_trigger_distance"],
+                    f"{gate['interaction_id']}: invalid roadside trigger position")
+            side = 1 if offset > 0 else -1
+            require(grid[tx-ox, feet-1, tz-oz] == ids[_surface(manifest["world"])],
+                    f"{gate['interaction_id']}: missing trigger support")
+            for i in range(1, abs(offset)+1):
+                x, z = tx-i*side*dz, tz+i*side*dx
+                require(not grid[x-ox, feet:feet+2, z-oz].any(),
+                        f"{gate['interaction_id']}: blocked trigger approach")
     for ob in manifest["road_network"].get("obstacles", []):
         x, y, z = ob["center"]
         x, z = x - ox, z - oz
@@ -298,6 +347,8 @@ def _outdoor_space(manifest, grid, ids):
     # exceptions() counts only the feet and head layers, not taller decorations.
     unexplained -= sum(y < by <= y + 2 for o in manifest["road_network"].get("obstacles", [])
                        for _, by, _ in o["blocks"])
+    unexplained -= sum(y < by <= y + 2 for gate in manifest.get("interactions", [])
+                       for _, by, _ in gate["blocks"])
     require(unexplained == 0, "unexpected outdoor ground or unlisted obstacle outside roads")
 
 
@@ -343,6 +394,8 @@ def verify_generated_map(map_dir):
     if manifest["road_network"].get("obstacles"):
         result.update(obstacle_mode=manifest["road_network"]["obstacle_mode"],
                       obstacle_count=len(manifest["road_network"]["obstacles"]))
+    if "interactions" in manifest:
+        result["interaction_counts"] = dict(Counter(g["kind"] for g in manifest["interactions"]))
     if "natural_decor" in world:
         result["natural_decor"] = world["natural_decor"]
     return result

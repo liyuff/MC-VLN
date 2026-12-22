@@ -54,6 +54,7 @@ def verify_instructions(config: InstructionConfig, *, anchors=None) -> dict:
                      visibility=settings.get("visibility"),
                      granularity=settings.get("granularity", "anchor"),
                      obstacle_hint=settings.get("obstacle_hint", "off"),
+                     interaction_hint=settings.get("interaction_hint", "explicit"),
                      hint_probability=settings.get("hint_probability", 0.5),
                      **{key: settings.get(key, default) for key, default in ROAD_DEFAULTS.items()})
     # The bundled library keeps the v1 groups. Replay pre-granularity

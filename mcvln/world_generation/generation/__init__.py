@@ -11,6 +11,7 @@ from utils.config import DEFAULT_OUTPUT
 from obstacles import plan_obstacles
 from .anvil_exporter import write_world
 from .canvas import build_canvas
+from .interactions import place_interactions, plan_interactions
 from .layout import layout
 from .manifest_exporter import write_manifest
 from .sampler import sample
@@ -49,7 +50,10 @@ def generate_world(spec: WorldSpec) -> dict:
     topology, theme, picks = sample(spec, records, rng)
     buildings, roads, spawn = layout(spec, topology, picks, rng)
     plan_obstacles(spec, roads)
+    gates = plan_interactions(spec.seed, spec.interaction_types, spec.button_side, buildings, roads,
+                              max_trigger_distance=spec.max_trigger_distance)
     canvas = build_canvas(spec, buildings, roads, records)
+    place_interactions(canvas, gates)
 
     target.parent.mkdir(parents=True, exist_ok=True)
     work = target.parent / f".mc-map-build-{target.name}-{uuid4().hex}"
@@ -60,7 +64,7 @@ def generate_world(spec: WorldSpec) -> dict:
         write_world(stage / "world", canvas, spec, spawn)
         write_voxels(stage / "voxels.npz", canvas)
         write_manifest(stage / "manifest.json", spec, metadata["jar_sha256"], topology, theme,
-                       buildings, roads, spawn, canvas)
+                       buildings, roads, spawn, canvas, gates)
         del canvas
         receipt = verify_generated_map(stage)
         # Windows cannot replace a populated directory directly. Serialize the two renames

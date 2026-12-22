@@ -1,9 +1,11 @@
 """Geometry of the verified superflat world, queried in local (x, z) coordinates."""
 
 if __package__:
+    from .world_generation.trigger_limits import DEFAULT_MAX_TRIGGER_DISTANCE
     from .world_generation.frontage import checked_frontage
     from .world_generation.obstacles import verify_obstacles
 else:
+    from world_generation.trigger_limits import DEFAULT_MAX_TRIGGER_DISTANCE
     from world_generation.frontage import checked_frontage
     from world_generation.obstacles import verify_obstacles
 
@@ -12,6 +14,8 @@ class NavigationGeometry:
     """Keep only rectangles and recorded obstacle positions, independent of world area."""
 
     def __init__(self, manifest):
+        self.interactions = manifest.get("interactions", [])
+        self.max_trigger_distance = manifest.get("spec", {}).get("max_trigger_distance", DEFAULT_MAX_TRIGGER_DISTANCE)
         world = manifest["world"]
         bounds = world["bounds"]
         low, size = bounds["min"], bounds["size"]

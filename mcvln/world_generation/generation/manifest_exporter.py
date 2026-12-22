@@ -1,7 +1,9 @@
 import json
 
+from trigger_limits import MIN_TRIGGER_DISTANCE
 
-def write_manifest(path, spec, digest, topology, theme, buildings, roads, spawn, canvas):
+
+def write_manifest(path, spec, digest, topology, theme, buildings, roads, spawn, canvas, interactions=()):
     lo = canvas.origin
     size = list(canvas.grid.shape)
     hi = [a + b - 1 for a, b in zip(lo, size)]
@@ -28,5 +30,12 @@ def write_manifest(path, spec, digest, topology, theme, buildings, roads, spawn,
     manifest["spec"]["style"] = next(iter(styles), spec.style)
     if spec.template_reuse is not None:
         manifest["spec"]["template_reuse"] = spec.template_reuse
+    if interactions:
+        manifest["spec"].update(interaction_mode="on", interaction_types=list(spec.interaction_types),
+                                button_side=spec.button_side)
+        if any("trigger" in gate for gate in interactions):
+            manifest["spec"]["min_trigger_distance"] = MIN_TRIGGER_DISTANCE
+            manifest["spec"]["max_trigger_distance"] = spec.max_trigger_distance
+        manifest["interactions"] = interactions
     path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
     return manifest

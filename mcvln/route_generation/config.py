@@ -5,6 +5,11 @@ import json
 import math
 from pathlib import Path
 
+if __package__ == "route_generation":
+    from interactions import KINDS
+else:
+    from ..interactions import KINDS
+
 
 OBSTACLE_KINDS = ("bypass", "jump")
 BYPASS_SIDES = ("left", "right", "either", "random")
@@ -56,6 +61,9 @@ class RouteConfig:
     min_landmark_dependent_junctions: int = 1
     min_diagonal_segments: int | None = None
     max_diagonal_segments: int = 2
+    min_interactions: int | None = None
+    max_interactions: int | None = None
+    required_interactions: tuple[str, ...] = ()
 
     @classmethod
     def from_map_dir(cls, map_dir: str | Path, **options):
@@ -136,6 +144,16 @@ class RouteConfig:
                 or any(kind not in OBSTACLE_KINDS for kind in self.required_obstacles)):
             raise ValueError("required_obstacles must contain only bypass and jump")
         self.required_obstacles = tuple(dict.fromkeys(self.required_obstacles))
+        if (not isinstance(self.required_interactions, (tuple, list)) or
+                any(k not in KINDS for k in self.required_interactions)):
+            raise ValueError("Unknown required_interactions")
+        self.required_interactions = tuple(dict.fromkeys(self.required_interactions))
+        for val in (self.min_interactions, self.max_interactions):
+            if val is not None and (type(val) is not int or val < 0):
+                raise ValueError("Interaction counts must be non-negative integers")
+        if (self.max_interactions is not None and
+                self.max_interactions < max(self.min_interactions or 0, len(self.required_interactions))):
+            raise ValueError("Interaction count constraints conflict")
         if self.max_obstacles is not None and (
                 type(self.max_obstacles) is not int
                 or self.max_obstacles < max(self.min_obstacles, len(self.required_obstacles))):

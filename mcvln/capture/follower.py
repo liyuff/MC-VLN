@@ -20,6 +20,7 @@ from math import atan2, degrees, hypot, sqrt
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
 from .config import CaptureConfig
+from .gates import aim, gate_targets, requires_use
 from .models import Pose
 from .obstacles import motion_targets, relative
 
@@ -76,7 +77,8 @@ class RouteFollower:
     """
 
     def __init__(self, path_world: Iterable[Sequence[float]], config: CaptureConfig,
-                 obstacles: Iterable[Mapping[str, Any]] = ()) -> None:
+                 obstacles: Iterable[Mapping[str, Any]] = (),
+                 interactions: Iterable[Mapping[str, Any]] = ()) -> None:
         self.path_world: Tuple[Point3, ...] = tuple(
             tuple(float(value) for value in point) for point in path_world
         )
@@ -86,6 +88,12 @@ class RouteFollower:
             raise ValueError("Each path_world point must contain [x, y, z].")
         self.reference_path = self.path_world
         self.path_world, self._jump_at = motion_targets(self.reference_path, obstacles)
+        interactions = tuple(interactions)
+        self.path_world, self._gate_at = gate_targets(self.path_world, interactions)
+        self._branches = {g["branch_index"]: g for g in interactions if "branch_index" in g}
+        self._at_control = False
+        self._braking = {}
+        self._used = set()
         self._jumped = set()
         self.config = config
         self._route_index = -1
@@ -143,6 +151,51 @@ class RouteFollower:
                 self._departures[index] = frame_id
             index -= 1
 
+    def _click(self, gate, pose, frame_id, target_index, distance):
+        # Allow motion to settle before the single click on a small control.
+        index = gate["path_index"]
+        since = self._braking.setdefault(index, frame_id)
+        yaw, pitch = aim(gate, pose)
+        yaw_error = _wrap_yaw(yaw - pose.yaw)
+        pitch_error = pitch - pose.pitch
+        action = {"forward": 0, "camera": [
+            _clamp(pitch_error, self.config.max_pitch_step),
+            _clamp(yaw_error, self.config.max_yaw_step)]}
+        phase = "aim"
+        if frame_id - since >= 2 and max(abs(yaw_error), abs(pitch_error)) < 1.:
+            action["use"] = 1
+            self._used.add(index)
+            phase = "interact"
+        return FollowDecision(action, False, self._route_index, target_index, phase, distance)
+
+    def _detour(self, gate, pose, frame_id):
+        """Keep semantic progress at the junction until the player has rejoined it."""
+        i = gate["branch_index"]
+        x, _, z = gate["visit"]
+        dx, dz = x+.5-pose.x, z+.5-pose.z
+        distance = hypot(dx, dz)
+        if distance <= .22:
+            self._at_control = True
+        if self._at_control:
+            if requires_use(gate) and gate["path_index"] not in self._used:
+                return self._click(gate, pose, frame_id, i, distance)
+            x, _, z = self.path_world[i]
+            dx, dz = x-pose.x, z-pose.z
+            distance = hypot(dx, dz)
+            if distance <= .22:
+                del self._branches[i]
+                self._at_control = False
+                return None
+        error = _wrap_yaw(degrees(atan2(-dx, dz))-pose.yaw)
+        moving = abs(error) <= self.config.yaw_tolerance
+        if moving:
+            self._record_departure(frame_id)
+        controls = {"forward": int(moving), "camera": [
+            _clamp(self.config.initial_pitch-pose.pitch, self.config.max_pitch_step),
+            _clamp(error, self.config.max_yaw_step)]}
+        return FollowDecision(controls, False, self._route_index, i,
+                              "rejoin" if self._at_control else "approach_control", distance)
+
     def update(self, pose: Pose, frame_id: int) -> FollowDecision:
         """读取当前真实位姿，返回要作用于本帧之后的稀疏动作。"""
         if frame_id < 0:
@@ -152,6 +205,11 @@ class RouteFollower:
         self._last_frame_id = frame_id
 
         while not self.done:
+            branch = self._branches.get(self._route_index)
+            if branch:
+                decision = self._detour(branch, pose, frame_id)
+                if decision is not None:
+                    return decision
             target_index = self._route_index + 1
             arrival_mode = self._arrival_mode(pose, target_index)
             if arrival_mode is None:
@@ -169,6 +227,12 @@ class RouteFollower:
                 {"forward": 0, "camera": [0.0, 0.0]}, True,
                 self._route_index, target_index, "done", distance,
             )
+
+        gate = self._gate_at.get(target_index)
+        if gate and "trigger" not in gate and requires_use(gate) and gate["path_index"] not in self._used:
+            along, _ = relative(gate, pose.position)
+            if -2.8 <= along < 0:
+                return self._click(gate, pose, frame_id, target_index, distance)
 
         horizontal_distance = hypot(dx, dz)
         desired_yaw = degrees(atan2(-dx, dz)) if horizontal_distance > _EPS else pose.yaw

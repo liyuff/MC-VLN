@@ -9,8 +9,10 @@ from pathlib import Path
 
 from utils.config import DEFAULT_OUTPUT, PROJECT_ROOT
 from obstacles import MODES, DEFAULT_NODE_GAP, DEFAULT_SPACING, validate_settings
+from trigger_limits import DEFAULT_MAX_TRIGGER_DISTANCE, MIN_TRIGGER_DISTANCE
 from .block_registry import blocks_motion
 from .ground import SOIL
+from .interactions import KINDS, REMOTE, SIDES, parse_types
 from .rotator import FORBIDDEN, format_block_state, parse_block_state
 
 MIN_BORDER_MARGIN = 4
@@ -53,12 +55,32 @@ class WorldSpec:
     all_templates: bool = False
     max_diagonal_roads: int = MAX_DIAGONAL_ROADS
     template_reuse: float | None = None
+    interaction_types: tuple[str, ...] = ()
+    button_side: str = "random"
+    interaction_mode: str | None = None
+    max_trigger_distance: int = DEFAULT_MAX_TRIGGER_DISTANCE
     environment: str = "auto"
 
     def __post_init__(self):
         self.style = canonical_style(self.style)
         if self.environment not in ("auto", "legacy", *SOIL):
             raise ValueError("invalid environment")
+        if self.interaction_mode not in (None, "on", "off"):
+            raise ValueError("interaction_mode must be on or off")
+        if self.interaction_mode == "off":
+            self.interaction_types = ()
+            self.button_side = "random"
+        else:
+            self.interaction_types = parse_types(self.interaction_types)
+            if self.interaction_mode == "on" and not self.interaction_types:
+                self.interaction_types = KINDS
+        if not set(REMOTE).isdisjoint(self.interaction_types):
+            if type(self.max_trigger_distance) is not int or self.max_trigger_distance < MIN_TRIGGER_DISTANCE:
+                raise ValueError(f"max_trigger_distance must be an integer >= {MIN_TRIGGER_DISTANCE}")
+        if self.button_side not in SIDES:
+            raise ValueError("invalid button_side")
+        if self.button_side != "random" and "button" not in self.interaction_types:
+            raise ValueError("button_side requires button in interaction_types")
         validate_settings(self.obstacle_mode, self.obstacle_density,
                           self.obstacle_min_spacing, self.obstacle_min_anchor_distance)
         self.library = Path(self.library).resolve()
@@ -152,6 +174,14 @@ def add_generate_args(parser):
                       help="单风格地图的建筑模板目标复用比例。省略则沿用原始抽样方式")
     opts.add_argument("--obstacle-mode", choices=MODES, default=argparse.SUPPRESS,
                       help="固定道路障碍，按世界种子选择样式。默认 none，bypass 侧绕，jump 跳跃，mixed 两者混合")
+    opts.add_argument("--interaction-mode", choices=("on", "off"), default=argparse.SUPPRESS,
+                      help="道路交互总开关。on 启用木门、按钮和远程触发门，off 忽略类型和按钮方向")
+    opts.add_argument("--interaction-types", default=argparse.SUPPRESS,
+                      help="逗号分隔 wooden_door、pressure_plate、button、lever。远程门从压力板和拉杆中随机选一种")
+    opts.add_argument("--max-trigger-distance", type=int, default=argparse.SUPPRESS,
+                      help=f"路沿压力板或拉杆距铁门的纵向上限，按道路格数计算，至少 {MIN_TRIGGER_DISTANCE}，默认 {DEFAULT_MAX_TRIGGER_DISTANCE}")
+    opts.add_argument("--button-side", choices=SIDES, default=argparse.SUPPRESS,
+                      help="按钮相对接近方向的位置，默认 random，左右两侧都可选")
     opts.add_argument("--obstacle-density", type=float, default=argparse.SUPPRESS,
                       help="适格候选道路的放置比例，取值 (0, 1]，默认 1")
     opts.add_argument("--obstacle-min-spacing", type=int, default=argparse.SUPPRESS,

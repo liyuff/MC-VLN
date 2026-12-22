@@ -6,7 +6,7 @@ from .config import VISIBILITY_DEFAULTS
 from .events import PASS_DISTANCE, _position, _road_heading, _xz, build_scene_context, extract_events
 from .landmarks import LandmarkPlanner, _distance, _key
 from .language import turn_locator
-from .obstacles import _action
+from .obstacles import _action, _maneuver_link
 from .relations import _axis, _cross, _delta
 
 
@@ -38,15 +38,16 @@ def _straight_links(scene):
     return links
 
 
-def _direction_only(cue, direction, route, landmark):
+def _direction_only(cue, direction, crossings, landmark):
     """Reject extra locators such as 'at the second intersection' even in TURN_BY."""
-    # Planned obstacle hints precede the maneuver and end with ', then '.
+    # Visible obstacle and door actions precede the maneuver.
     text = cue["text"].casefold()
     start, end = cue["path_span"]
-    actions = [_action(item) for item in route.get("obstacles", ())
+    actions = [_action(item) for item in crossings
                if start <= item["path_index"] < end]
     if actions:
-        text = text.removeprefix(", ".join(actions) + ", then ")
+        prefix = ", ".join(actions)
+        text = text.removeprefix(prefix + _maneuver_link(prefix))
     ref = cue["slots"]["landmark_ref"].casefold()
     # Rebuild the allowed locator from the source event. Never accept
     # arbitrary extra hints from the rendered sentence's template slots.
@@ -127,7 +128,9 @@ class LandmarkDecisions:
                 choices.append((distance, other))
         return min(choices)[1] if choices else None
 
-    def measure(self, route, events, sentences=None):
+    def measure(self, route, events, sentences=None, *, crossings=None):
+        if crossings is None:
+            crossings = route.get("obstacles", ())
         path = route["path_world"]
         stop = route.get("turnaround_index", len(path) - 1)
         junctions = defaultdict(list)
@@ -179,7 +182,7 @@ class LandmarkDecisions:
             visited.add(_xz(path[at]))
             building = event.source_ids["building_id"]
             alternative = None
-            if cues is None or relation or _direction_only(cue, direction, route, event):
+            if cues is None or relation or _direction_only(cue, direction, crossings, event):
                 alternative = self._alternative(junction, building, path, at,
                                                 numbered=bool(event.metadata.get("house_ordinal")))
             decisions.append(dict(route_index=at, node_id=node, building_id=building,

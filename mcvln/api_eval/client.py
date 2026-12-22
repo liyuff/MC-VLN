@@ -104,7 +104,8 @@ def _image(jpeg):
 
 
 def _body(job, memory=None):
-    if (not isinstance(job, dict) or set(job) - {"turn_degrees"} != _FIELDS
+    if (not isinstance(job, dict) or set(job) - {"turn_degrees", "interaction_mode"} != _FIELDS
+            or ("interaction_mode" in job and job["interaction_mode"] != "on")
             or ("turn_degrees" in job and job["turn_degrees"] != 15)
             or not isinstance(job["id"], str) or not re.fullmatch(r"[0-9a-fA-F]{32}", job["id"])
             or type(job["step"]) is not int or job["step"] < 1
@@ -117,6 +118,8 @@ def _body(job, memory=None):
         raise ValueError("Invalid navigation request")
     for move in job["history"]:
         _check_action(move)
+        if move["action"] == "interact" and job.get("interaction_mode") != "on":
+            raise ValueError("Interaction mode is disabled")
     try:
         image = base64.b64decode(job["jpeg"], validate=True)
     except ValueError:
@@ -130,6 +133,9 @@ def _body(job, memory=None):
     if memory and memory.semantic:
         prompt = _SEMANTIC_PROMPT
         fields["memory"] = memory.note
+    if job.get("interaction_mode") == "on":
+        prompt = prompt.replace("Use stop", "interact uses the object at the center of the view once (1 tick).\nUse stop")
+        prompt = prompt.replace('"right" or "stop"', '"right", "interact" or "stop"')
     if job.get("turn_degrees") == 15:
         prompt = prompt.replace("10 degrees per tick (1 to 9 ticks).",
                                 "15 degrees per tick (1 to 9 ticks). Use 3 ticks for a slight "
