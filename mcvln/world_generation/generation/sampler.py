@@ -93,6 +93,22 @@ def _single_styles(spec, styles, quotas):
     return choices
 
 
+def _reuse_pool(core, used, distinct):
+    """Prefer unused names until the requested number of templates is reached."""
+    selected = [r for r in core if used[r["template_id"]]]
+    if len(selected) >= distinct or len(selected) == len(core):
+        return selected
+
+    def ref(record):
+        # The review list can give several different structures the same name.
+        return (record.get("navigation_ref") or record.get("building_ref")
+                or record["template_id"]).casefold()
+
+    names = {ref(r) for r in selected}
+    fresh = [r for r in core if not used[r["template_id"]]]
+    return [r for r in fresh if ref(r) not in names] or fresh
+
+
 def sample(spec, records, rng):
     records = [r for r in records if r["template_id"] not in DOUBLE_HOUSES]
     reviewed = spec.template_selection is not None
@@ -211,10 +227,18 @@ def sample(spec, records, rng):
     needs_abandoned = frontier and not any(p.record["abandoned"] for p in picks)
     if needs_abandoned and not slots:
         raise ValueError("quota leaves no room for a frontier_abandoned building")
+    # Optional single-style profile. Quotas and plaza anchors stay mandatory.
+    # Reserve a fraction of the total for repeats. A small template pool can
+    # force more repeats, which is measured separately from the requested ratio.
+    if spec.template_reuse is not None:
+        distinct = max(1, spec.building_count - round(spec.building_count * spec.template_reuse))
+
     for remaining in range(slots, 0, -1):
         if frontier and (not core or rng.random() < 0.3 or (remaining == 1 and needs_abandoned)):
             choose(abandoned)
             needs_abandoned = False
+        elif spec.template_reuse is not None:
+            choose(_reuse_pool(core, used, distinct))
         else:
             choose(core)
     # Automatic decorations must not create a second district on their own.

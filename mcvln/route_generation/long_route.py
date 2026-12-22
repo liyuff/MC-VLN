@@ -720,7 +720,7 @@ def sampling_digest(manifest, options, routes):
     return hashlib.sha256(data.encode()).hexdigest()
 
 
-def _plan_routes(config, geometry, manifest):
+def _plan_routes(config, geometry, manifest, *, accept=None):
     anchor_result, graph, obstacles, index, requirements, landmarks = _sampling_context(
         config, geometry, manifest)
     rng = random.Random(config.seed)
@@ -737,8 +737,11 @@ def _plan_routes(config, geometry, manifest):
             route_index=route_index,
             seen_routes=seen_routes,
             index=index,
-            landmarks=landmarks,
+            # The paired generator checks rendered landmark turns instead.
+            # Geometry-only previews cannot see NEAREST_ROAD cues.
+            landmarks=landmarks if accept is None else None,
             requirements=requirements,
+            accept=accept,
         )
         failure_counts.update(failures)
 

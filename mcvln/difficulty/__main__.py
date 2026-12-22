@@ -1,0 +1,69 @@
+"""Generate paired MC-VLN worlds, routes and English instructions."""
+import argparse
+import json
+from pathlib import Path
+
+from .profiles import AXES, LEVELS, make_plan
+from .pipeline import generate
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--difficulty", choices=LEVELS, default="medium",
+                        help="Base level for all five axes. Individual flags override it.")
+    for axis in AXES:
+        parser.add_argument("--"+axis+"-difficulty", choices=LEVELS,
+                            help="Override only the "+axis+" level.")
+    parser.add_argument("--map-dir", type=Path, help="New map directory, or an exact match with --reuse-world.")
+    parser.add_argument("--reuse-world", action="store_true", help="Use an existing matching map and append a new batch.")
+    parser.add_argument("--plan-only", action="store_true", help="Print resolved profiles without writing anything.")
+    parser.add_argument("--seed", type=int, help="World seed and default route/instruction seeds.")
+    parser.add_argument("--route-seed", type=int)
+    parser.add_argument("--instruction-seed", type=int)
+    parser.add_argument("--num-routes", type=int, default=1)
+    parser.add_argument("--num-variants", type=int, default=1)
+    parser.add_argument("--max-sampling-attempts", type=int, default=3000)
+    parser.add_argument("--style", choices=("plains", "desert", "snowy", "taiga"))
+    parser.add_argument("--bypass-side", choices=("left", "right", "either", "random"))
+    parser.add_argument("--obstacle-hint", choices=("on", "off", "mixed"))
+    parser.add_argument("--granularity", choices=("anchor", "decision"))
+    parser.add_argument("--road-relation-probability", type=float)
+    parser.add_argument("--min-road-relation-decisions", type=int)
+    parser.add_argument("--min-road-relation-turns", type=int,
+                        help="Among spatial cues, require at least this many actual turns.")
+    parser.add_argument("--json-stdout", action="store_true", help="Print a machine-readable receipt.")
+    args = vars(parser.parse_args(argv))
+    root, reuse = args.pop("map_dir"), args.pop("reuse_world")
+    preview, as_json = args.pop("plan_only"), args.pop("json_stdout")
+    if not root and (reuse or not preview):
+        parser.error("--map-dir is required except for --plan-only")
+    overrides = {}
+    for axis in AXES:
+        value = args.pop(axis+"_difficulty")
+        if value is not None:
+            overrides[axis] = value
+    try:
+        if reuse and args["seed"] is None:
+            args["seed"] = json.loads((root/"difficulty_world.json").read_bytes())["options"]["seed"]
+        plan = make_plan(overrides=overrides, **args)
+        if preview:
+            print(json.dumps(plan, indent=2))
+            return 0
+        result = generate(root, plan, reuse_world=reuse)
+    except (ValueError, OSError, RuntimeError, KeyError) as error:
+        parser.error(str(error))
+    if as_json:
+        print(json.dumps(result, ensure_ascii=True))
+    else:
+        print("  ".join(f"{axis}={level}" for axis,level in plan["levels"].items()))
+        print("World seed", result["world_seed"], " | Routes", result["num_routes"],
+              " | Instructions", result["num_instructions"])
+        print(result["routes_path"])
+        print(result["instructions_path"])
+        print(result["report_path"])
+        print("Capture flags", "--return-to-start" if result["return_to_start"] else "(one-way)")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

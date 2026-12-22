@@ -10,6 +10,17 @@
 - 新生成的英文指令使用 v3 语言模板。转弯点可以在建筑之前、之后或与它并排。房屋序数已经包含左右方向时，转弯短语只写一次方向。复验旧文件时按文件记录的模板版本还原句子，支持房屋版 v4 使用的 v2 语言模板。
 - 补丁适用于未合入旧版补丁的 `62ab92b`。完整项目另含 HTML 图鉴、名称对照表及示例地图。已有旧地图保留原指称，建议使用空目录重新生成。
 
+## 同时生成地图、路线和分档指令
+
+在项目根目录运行，使用新的空目录。`--difficulty` 接受 `easy`、`medium`、`hard`，默认 `medium`。路线、指令、环境、障碍和记忆可分别覆盖。下面先预览“短路线、难指令、记忆回程”的设置，再生成一批中等难度样例。
+
+```bash
+python -m mcvln.difficulty --difficulty easy --instruction-difficulty hard --memory-difficulty hard --plan-only
+python -m mcvln.difficulty --difficulty medium --seed 620100 --route-seed 42 --instruction-seed 42 --num-routes 3 --map-dir dataset/.staging/profiles/medium
+```
+
+详见[难度参数、验收与复用地图](mcvln/difficulty/README.md)。已有路线可单独使用[最近道路指令](mcvln/instruction/README.md)，例如在指令命令中加入 `--instruction-difficulty medium`。原有分步入口省略难度参数时沿用原来的生成规则。
+
 ## 生成一张平原地图和 10 条英文指令
 
 在项目根目录运行。离线生成使用 Python 3.10 以上版本、NumPy 1.26.4 和 nbtlib 2.0.4。完整的游戏采集环境另见 `requirements.txt`。
@@ -59,11 +70,12 @@ python -m mcvln.instruction --map-dir dataset/.staging/maps/map_42 --verify-only
 
 ## 检查代码
 
-在根目录运行前五组测试，再进入世界生成目录运行最后两组。最后一组中有一项测试需要 Minecraft 1.16.5 引擎 JAR，缺少时会跳过。
+在根目录运行前六组测试，再进入世界生成目录运行最后两组。最后一组中有一项测试需要 Minecraft 1.16.5 引擎 JAR，缺少时会跳过。
 
 ```bash
 python -m unittest discover -s mcvln/instruction -t .
 python -m unittest discover -s mcvln/route_generation -t .
+python -m unittest discover -s mcvln/difficulty -t .
 python -m unittest discover -s mcvln/api_eval -t .
 python -m unittest mcvln.dataset.test_dataset
 python -m unittest discover -s mcvln/capture -t .

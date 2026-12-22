@@ -61,6 +61,11 @@ class BatchResampler:
                 or instruction.manifest_path != instruction.map_dir / "manifest.json"):
             raise error
         report = json.loads(report_path.read_text(encoding="utf-8"))
+        if "difficulty" in report:
+            # The generic generator does not enforce path, environment and memory
+            # filters. Never replace a profiled path with an unfiltered one.
+            raise InstructionGenerationError(error.world_id, error.route_id, ValueError(
+                f"{error.reason}. Retry via mcvln.difficulty --reuse-world to preserve the five axes."))
         if (report.get("failed_routes") != 0 or report.get("world_id") != data.get("world_id")
                 or report.get("seed") != data.get("seed")
                 or report.get("requested_routes") != len(data["routes"])):

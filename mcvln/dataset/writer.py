@@ -120,13 +120,19 @@ class DatasetWriter:
                 route["route_id"] == inst["route_id"], "Source world/route mismatch")
         # Global numbering must not collide when each input map starts at route_000001.
         identity = {k: route[k] for k in ("path_world", "anchor_ids", "edge_distances")}
+        if "difficulty" in route:
+            identity["difficulty"] = route["difficulty"]
+        if "difficulty" in route or "instruction_difficulty" in inst:
+            # The standalone instruction CLI also produces multiple variants
+            # of one path. Ignore only the IDs renumbered on export.
+            identity["instruction"] = {
+                k: v for k, v in inst.items()
+                if k not in ("world_id", "route_id", "instruction_id")
+            }
         if inst.get("template_version") in ("v2", "v3"):
             identity["template_version"] = inst["template_version"]
         if "landmark_planning" in inst:
             identity["landmark_planning"] = inst["landmark_planning"]
-        if "instruction_difficulty" in inst:
-            # Distinct wording/alignments for the same path still share one split.
-            identity["instruction_difficulty"] = inst["instruction_difficulty"]
         # A different sentence partition needs its own instruction and timing.
         # outbound_key still puts both versions in the same data split.
         if inst.get("granularity", "anchor") == "decision":

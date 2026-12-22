@@ -41,9 +41,13 @@ def _manifest(path):
     require((manifest["topology"] in TOPOLOGIES or saved_grid) and manifest["theme"] in (*THEMES, "mixed_style"),
             "invalid theme/topology")
     spec, world = manifest["spec"], manifest["world"]
-    require(spec.keys() - {"building_gap"} == {"building_count", "quota", "style", "surface_y",
+    require(spec.keys() - {"building_gap", "template_reuse"} == {"building_count", "quota", "style", "surface_y",
                                               "road_block", "border_margin", "safe_lava"},
             "missing or unexpected spec fields")
+    if "template_reuse" in spec:
+        target = spec["template_reuse"]
+        require(manifest["theme"] == "single_style" and type(target) in (int, float)
+                and 0 <= target <= 1, "invalid template_reuse")
     bounds = world["bounds"]
     lo, hi, size = bounds["min"], bounds["max"], bounds["size"]
     require(len(size) == 3 and all(n > 0 and n % 16 == 0 for n in size)

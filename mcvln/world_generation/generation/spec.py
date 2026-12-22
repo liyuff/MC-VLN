@@ -52,6 +52,7 @@ class WorldSpec:
     template_selection: Path | None = None
     all_templates: bool = False
     max_diagonal_roads: int = MAX_DIAGONAL_ROADS
+    template_reuse: float | None = None
 
     def __post_init__(self):
         self.style = canonical_style(self.style)
@@ -85,6 +86,10 @@ class WorldSpec:
             raise ValueError("invalid road_geometry")
         if self.road_geometry == "diagonal" and self.topology != "plaza_grid":
             raise ValueError("diagonal roads require plaza_grid")
+        if self.template_reuse is not None and (
+                self.theme != "single_style" or type(self.template_reuse) not in (int, float)
+                or not 0 <= self.template_reuse <= 1):
+            raise ValueError("template_reuse requires single_style and a ratio from 0 to 1")
         if self.district_layout == "auto":
             # Keep district selection independent of template sampling and placement retries.
             self.district_layout = random.Random(f"district:{self.seed}").choice(DISTRICT_LAYOUTS)
@@ -136,6 +141,8 @@ def add_generate_args(parser):
                       help=f"建筑与道路外侧的最小留白，默认及下限为 {MIN_BORDER_MARGIN} 格，向外对齐到 16 格区块")
     opts.add_argument("--building-gap", type=int, default=argparse.SUPPRESS,
                       help="主体建筑占地边界之间的最小间距，默认及下限为 4 格")
+    opts.add_argument("--template-reuse", type=float, default=argparse.SUPPRESS,
+                      help="单风格地图的建筑模板目标复用比例。省略则沿用原始抽样方式")
     opts.add_argument("--obstacle-mode", choices=MODES, default=argparse.SUPPRESS,
                       help="固定道路障碍，按世界种子选择样式。默认 none，bypass 侧绕，jump 跳跃，mixed 两者混合")
     opts.add_argument("--obstacle-density", type=float, default=argparse.SUPPRESS,
