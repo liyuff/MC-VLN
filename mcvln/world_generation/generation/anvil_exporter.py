@@ -11,6 +11,7 @@ from nbtlib import Byte, Compound, File, Float, Int, IntArray, List, Long, LongA
 
 from utils.nbt import NBTBuffer
 from .block_registry import blocks_motion
+from .ground import GRASS
 from .rotator import FORBIDDEN, format_block_state, parse_block_state
 
 SECTOR = 4096
@@ -42,9 +43,10 @@ def _bytes(root):
     return stream.getvalue()
 
 
-def write_level(path, spec, spawn):
+def write_level(path, spec, spawn, ground=GRASS):
+    surface = ground.split("[", 1)[0].split(":", 1)[1]
     layers = List[Compound]([Compound(block=String("minecraft:" + name), height=Int(height))
-                             for name, height in (("bedrock", 1), ("dirt", spec.surface_y-1), ("grass_block", 1))])
+                             for name, height in (("bedrock", 1), ("dirt", spec.surface_y-1), (surface, 1))])
     settings = Compound(biome=String("minecraft:plains"), layers=layers, lakes=Byte(0), features=Byte(0),
                         structures=Compound(structures=Compound()))
     overworld = Compound(type=String("minecraft:overworld"),
@@ -103,7 +105,7 @@ def _chunk(grid, cx, cz, tags, motion, entities):
 def write_world(world, canvas, spec, spawn):
     region = world / "region"
     region.mkdir(parents=True)
-    write_level(world / "level.dat", spec, spawn)
+    write_level(world / "level.dat", spec, spawn, canvas.ground)
     tags = [_palette_tag(state) for state in canvas.palette]
     motion = np.array([blocks_motion(*parse_block_state(state)) for state in canvas.palette])
     entities = defaultdict(list)

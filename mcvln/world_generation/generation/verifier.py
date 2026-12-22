@@ -12,7 +12,7 @@ from utils.nbt import read_root
 from frontage import checked_frontage
 from obstacles import CLEARANCE, obstacle_blocks, verify_obstacles
 from .anvil_exporter import DATA_VERSION, decode_region_blocks
-from .canvas import GRASS
+from .ground import GRASS, SOIL, plan
 from .diagonal import bounds as diagonal_bounds, diagonal_cells
 from .geometry import approach, layout_chunk_bounds, overlaps, road_box
 from .layout import DISTRICT_SETBACK, INSTANCE_FIELDS, district_order, district_span
@@ -87,6 +87,12 @@ def _voxels(path, world, spec):
     return grid, ids
 
 
+def _surface(world):
+    if "natural_decor" not in world:
+        return GRASS
+    return SOIL[world["natural_decor"]["environment"]]
+
+
 def _level(path, manifest, grid, road):
     world = manifest["world"]
     lo, hi = world["bounds"]["min"], world["bounds"]["max"]
@@ -99,10 +105,10 @@ def _level(path, manifest, grid, road):
     layers = [(str(layer["block"]), int(layer["height"])) for layer in generator["settings"]["layers"]]
     require(data["DataVersion"] == DATA_VERSION and settings["seed"] == manifest["seed"]
             and generator["type"] == "minecraft:flat" and layers == [
-                ("minecraft:bedrock", 1), ("minecraft:dirt", y-1), ("minecraft:grass_block", 1)],
+                ("minecraft:bedrock", 1), ("minecraft:dirt", y-1), (_surface(world).split("[", 1)[0], 1)],
             "level.dat version/seed/superflat layers mismatch")
     ranges = [[0, 0], [1, y-1], [y, y]]
-    require(world["superflat_layers"] == [dict(block=name if i < 2 else name+"[snowy=false]", y_range=ranges[i])
+    require(world["superflat_layers"] == [dict(block=name if i < 2 else _surface(world), y_range=ranges[i])
                                           for i, (name, _) in enumerate(layers)], "manifest superflat layers mismatch")
     require(spawn == [data["Spawn"+d] for d in "XYZ"] and spawn[1] == y+1
             and all(a <= p <= b for a, p, b in zip(lo, spawn, hi)) and y+2 <= hi[1], "invalid spawn")
@@ -267,16 +273,24 @@ def _outdoor_space(manifest, grid, ids):
     world = manifest["world"]
     ox, _, oz = world["bounds"]["min"]
     y = world["surface_y"]
-    grass, road = ids[GRASS], ids[world["road_block"]]
+    ground, road = ids[_surface(world)], ids[world["road_block"]]
 
     def exceptions(volume):
-        ground = volume[:, y, :]
-        return (np.count_nonzero((ground != grass) & (ground != road))
+        surface = volume[:, y, :]
+        return (np.count_nonzero((surface != ground) & (surface != road))
                 + np.count_nonzero(volume[:, y+1:y+3, :]))
 
     # The only permitted road inside a footprint is an unobstructed entrance.
     # _roads and _obstacle_voxels have already matched every declared block.
     unexplained = exceptions(grid)
+    if "natural_decor" in world:
+        decor = world["natural_decor"]
+        cells, expected = plan(manifest["seed"], world["bounds"]["min"], manifest["buildings"],
+                               manifest["road_network"], decor["environment"])
+        require(decor == expected, "invalid natural decoration statistics")
+        require(all(grid[x, y, z] == ground and grid[x, y+1, z] == ids.get(state)
+                    for (x, z), state in cells.items()), "outdoor ground or natural decoration mismatch")
+        unexplained -= len(cells)
     for building in manifest["buildings"]:
         box = building["footprint_xz"]
         (x, z), (xx, zz) = box["min"], box["max"]
@@ -329,4 +343,6 @@ def verify_generated_map(map_dir):
     if manifest["road_network"].get("obstacles"):
         result.update(obstacle_mode=manifest["road_network"]["obstacle_mode"],
                       obstacle_count=len(manifest["road_network"]["obstacles"]))
+    if "natural_decor" in world:
+        result["natural_decor"] = world["natural_decor"]
     return result

@@ -6,8 +6,7 @@ from obstacles import obstacle_blocks
 
 from .geometry import layout_chunk_bounds, rotate_pos
 from .rotator import read_template, rotated_blocks, world_entity
-
-GRASS = "minecraft:grass_block[snowy=false]"
+from .ground import GRASS, SOIL, decorate, environment_for
 
 
 class VoxelCanvas:
@@ -28,7 +27,10 @@ class VoxelCanvas:
         self.index("minecraft:air")
         self.grid[:, 0, :] = self.index("minecraft:bedrock")
         self.grid[:, 1:y, :] = self.index("minecraft:dirt")
-        self.grid[:, y, :] = self.index(GRASS)
+        self.environment = environment_for(spec, buildings)
+        self.ground = SOIL.get(self.environment, GRASS)
+        self.natural_decor = None
+        self.grid[:, y, :] = self.index(self.ground)
         road = self.index(spec.road_block)
         for segment in roads["segments"]:
             if segment["axis"] == "diag":
@@ -84,6 +86,9 @@ def build_canvas(spec, buildings, roads, records):
     for b in buildings:
         root = read_template(spec.library / paths[b["template_id"]])
         canvas.paste(b, root, spec.safe_lava)
+    # Keep decoration palette indices stable when obstacles are toggled.
+    if canvas.environment != "legacy":
+        decorate(canvas, spec, buildings, roads)
     ox, _, oz = canvas.origin
     for ob in roads.get("obstacles", []):
         for (x, y, z), state in obstacle_blocks(ob):

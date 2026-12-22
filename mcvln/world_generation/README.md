@@ -20,9 +20,25 @@ python -m generation generate
 
 旧参数 `--style savanna` 会按 `plains` 处理。配额中的 `savanna` 同样映射为 `plains`，同时指定两个键时数量相加。由于候选集合已改变，旧种子重新生成的建筑和布局可能变化。复现实验时请保留原地图和生成器版本。
 
-新地图的主路和支路默认铺平滑石头（`minecraft:smooth_stone`），路外地皮保留草地（`minecraft:grass_block`）。复现旧地图时，用 `--road-block minecraft:stone_bricks` 铺石砖，或用 `--road-block minecraft:grass_path` 铺土路。已有地图保留原路面。
+新地图的主路和支路默认铺平滑石头（`minecraft:smooth_stone`）。复现旧地图时，用 `--road-block minecraft:stone_bricks` 铺石砖，或用 `--road-block minecraft:grass_path` 铺土路。已有地图保留原路面。
 
 使用 `--quota` 时只在能同时满足配额的风格中选择。手动固定的风格和配额冲突时会报错。显式要求的无风格特殊结构仍可使用。普通（默认 `single_style`）、废弃建筑（`frontier_abandoned`）、地标（`landmark_expedition`）和自动模式（`auto`）都遵守单风格限制。旧的 `mixed_style` 地图仍可校验。生成新图时请删除旧配置中的 `"theme": "mixed_style"`，或改为 `"theme": "single_style"`。
+
+### 室外地表和自然装饰
+
+新图默认按实际建筑风格选择地表。覆盖率按扣除建筑及其外侧 2 格、路面及其外侧 3 格、主路交叉点周围 8 格后的可用空地计算，数量取整。调大 `--border-margin` 只扩展地面，不会改变原区域或给额外留白添加装饰。
+
+| `--environment` | 地面 | 装饰 | 覆盖率 |
+| --- | --- | --- | ---: |
+| `snowy` | 雪块 | 1 至 3 层薄雪 | 20% |
+| `taiga` | 灰化土 | 蕨、红蘑菇和棕蘑菇 | 16% |
+| `plains` | 草方块 | 草丛和野花 | 16% |
+| `desert` | 沙子 | 枯灌木和仙人掌 | 5% |
+| `savanna` | 砂土 | 草丛 | 9% |
+
+`--environment auto` 为默认值。可单独固定地表，例如 `--style plains --environment savanna`。旧参数 `--style savanna` 仍是平原建筑池的别名。复现无自然装饰的旧草地方块地面时使用 `--environment legacy`。已有地图可直接校验，不会被改写。
+
+自然装饰使用独立随机序列，只占地面上方一格，不计入建筑或街景地标。清单 `world.natural_decor` 和生成回执记录环境、覆盖率、可用格数、总数与方块状态统计。校验时按种子重建位置，逐格核对体素和游戏存档。
 
 ### 用 JSON 配置生成
 

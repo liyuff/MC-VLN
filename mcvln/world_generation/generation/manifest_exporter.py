@@ -1,7 +1,5 @@
 import json
 
-from .canvas import GRASS
-
 
 def write_manifest(path, spec, digest, topology, theme, buildings, roads, spawn, canvas):
     lo = canvas.origin
@@ -13,7 +11,9 @@ def write_manifest(path, spec, digest, topology, theme, buildings, roads, spawn,
                  bounds=dict(min=lo, max=hi, size=size), chunk_bounds=chunks, road_block=spec.road_block,
                  superflat_layers=[dict(block="minecraft:bedrock", y_range=[0, 0]),
                                    dict(block="minecraft:dirt", y_range=[1, y-1]),
-                                   dict(block=GRASS, y_range=[y, y])])
+                                   dict(block=canvas.ground, y_range=[y, y])])
+    if canvas.natural_decor is not None:
+        world["natural_decor"] = canvas.natural_decor
     if {b["district"] for b in buildings} == {"rural", "urban"}:
         world["district_layout"] = spec.district_layout
     fields = ("building_count", "building_gap", "quota", "style", "surface_y", "road_block", "border_margin", "safe_lava")

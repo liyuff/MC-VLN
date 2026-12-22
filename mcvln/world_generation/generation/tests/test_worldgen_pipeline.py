@@ -79,6 +79,7 @@ class PipelineTests(unittest.TestCase):
             with self.subTest(block=block):
                 target = self.root / block.split(":")[1]
                 self.cli("generate", "--seed", "42", "--building-count", "3", "--output-dir", target,
+                         "--environment", "legacy",
                          "--json-stdout", *options)
                 roads = json.loads((target / "manifest.json").read_bytes())["road_network"]
                 self.assertEqual(roads["road_block"], block)

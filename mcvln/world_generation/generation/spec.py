@@ -10,6 +10,7 @@ from pathlib import Path
 from utils.config import DEFAULT_OUTPUT, PROJECT_ROOT
 from obstacles import MODES, DEFAULT_NODE_GAP, DEFAULT_SPACING, validate_settings
 from .block_registry import blocks_motion
+from .ground import SOIL
 from .rotator import FORBIDDEN, format_block_state, parse_block_state
 
 MIN_BORDER_MARGIN = 4
@@ -52,9 +53,12 @@ class WorldSpec:
     all_templates: bool = False
     max_diagonal_roads: int = MAX_DIAGONAL_ROADS
     template_reuse: float | None = None
+    environment: str = "auto"
 
     def __post_init__(self):
         self.style = canonical_style(self.style)
+        if self.environment not in ("auto", "legacy", *SOIL):
+            raise ValueError("invalid environment")
         validate_settings(self.obstacle_mode, self.obstacle_density,
                           self.obstacle_min_spacing, self.obstacle_min_anchor_distance)
         self.library = Path(self.library).resolve()
@@ -121,6 +125,8 @@ class WorldSpec:
 
 def add_generate_args(parser):
     opts = parser.add_argument_group("世界生成参数")
+    opts.add_argument("--environment", choices=("auto", "legacy", *SOIL), default=argparse.SUPPRESS,
+                      help="地表和自然装饰默认跟随建筑风格，savanna 单独选砂土草丛，legacy 恢复旧草地")
     opts.add_argument("--seed", type=int, default=argparse.SUPPRESS,
                       help="世界种子，省略时每次随机生成，实际值写入 manifest.json")
     opts.add_argument("--topology", choices=(*TOPOLOGIES, "auto"), default=argparse.SUPPRESS,
