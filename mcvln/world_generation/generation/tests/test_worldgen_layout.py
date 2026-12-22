@@ -23,6 +23,42 @@ class LayoutTests(unittest.TestCase):
         topology, _, picks = sample(spec, self.records, rng)
         return layout(spec, topology, picks, rng)
 
+    def test_diagonal_limit(self):
+        opts = dict(seed=100, road_geometry="diagonal", style="plains", all_templates=True)
+        buildings, roads, _ = self.draw(**opts)
+        links = [s for s in roads["segments"] if s["axis"] == "diag"]
+        self.assertGreater(len(links), 6)
+        self.assertLessEqual(len(links), 12)
+        again, fewer, _ = self.draw(**opts, max_diagonal_roads=6)
+        self.assertEqual(again, buildings)
+        self.assertEqual([s for s in fewer["segments"] if s["axis"] == "diag"], links[:6])
+        for invalid in (0, 13, 1.5, True):
+            with self.assertRaisesRegex(ValueError, "max_diagonal_roads"):
+                WorldSpec(max_diagonal_roads=invalid)
+
+    def test_all_modes_respect_one_style_including_landmarks_and_props(self):
+        for theme, style, seed in product(("auto", "single_style", "frontier_abandoned",
+                                           "landmark_expedition"), (*STYLES, "savanna", None), range(8)):
+            with self.subTest(theme=theme, style=style, seed=seed):
+                spec = WorldSpec(seed=seed, style=style, theme=theme, building_count=12)
+                _, actual, picks = sample(spec, self.records, random.Random(seed))
+                self.assertNotEqual(actual, "mixed_style")
+                styles = {p.record["style"] for p in picks}
+                self.assertEqual(len(styles), 1)
+                self.assertTrue(styles <= set(STYLES))
+                if style:
+                    self.assertEqual(styles, {spec.style})
+
+    def test_no_mixed_style_or_conflicting_quota_in_other_modes(self):
+        with self.assertRaisesRegex(ValueError, "mixed_style"):
+            WorldSpec(theme="mixed_style")
+        for theme in ("auto", "frontier_abandoned", "landmark_expedition"):
+            for key in ("windmill", "fountain"):
+                with self.subTest(theme=theme, key=key), self.assertRaisesRegex(ValueError, "quota"):
+                    self.draw(seed=0, style="snowy", theme=theme, quota={key: 1})
+            with self.assertRaisesRegex(ValueError, "quota"):
+                self.draw(seed=0, theme=theme, quota={"snowy": 1, "desert": 1})
+
     def test_quota(self):
         quota = {"house": 5, "library": 1, "smith": 1, "watchtower": 1, "windmill": 1}
         buildings, _, _ = self.draw(seed=12, building_count=1, quota=quota, theme="single_style")
@@ -121,7 +157,7 @@ class LayoutTests(unittest.TestCase):
         for topology, mode in product((*TOPOLOGIES, "auto"), DISTRICT_LAYOUTS):
             with self.subTest(topology=topology, district_layout=mode):
                 buildings, roads, spawn = self.draw(seed=42, topology=topology, building_count=24,
-                                                    style="plains", theme="mixed_style", quota=quota,
+                                                    style="plains", quota=quota,
                                                     district_layout=mode, all_templates=True)
                 self.assert_district_clearance(buildings, mode)
                 graph = {tuple(n["world_pos"]): set() for n in roads["nodes"]}

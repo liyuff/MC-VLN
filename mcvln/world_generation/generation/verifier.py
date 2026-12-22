@@ -37,7 +37,8 @@ def _manifest(path):
                                   for name in ("world", "save")), "invalid files")
     # A dataset may include plaza_grid saves even when the local generator predates that layout.
     saved_grid = manifest["files"]["world_dir"] == "save" and manifest["topology"] == "plaza_grid"
-    require((manifest["topology"] in TOPOLOGIES or saved_grid) and manifest["theme"] in THEMES,
+    # Existing mixed-style saves remain valid for inspection and replay.
+    require((manifest["topology"] in TOPOLOGIES or saved_grid) and manifest["theme"] in (*THEMES, "mixed_style"),
             "invalid theme/topology")
     spec, world = manifest["spec"], manifest["world"]
     require(spec.keys() - {"building_gap"} == {"building_count", "quota", "style", "surface_y",

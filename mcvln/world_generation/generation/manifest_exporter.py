@@ -22,10 +22,9 @@ def write_manifest(path, spec, digest, topology, theme, buildings, roads, spawn,
                     spec={k: getattr(spec, k) for k in fields}, world=world,
                     files=dict(world_dir="world", voxels_path="voxels.npz"),
                     buildings=buildings, road_network=roads)
-    if theme == "single_style":
-        styles = {b["style"] for b in buildings if b["style"] is not None}
-        if len(styles) > 1:
-            raise ValueError("multiple architectural styles in a single_style world")
-        manifest["spec"]["style"] = next(iter(styles), spec.style)
+    styles = {b["style"] for b in buildings if b["style"] is not None}
+    if len(styles) > 1 or (spec.style and styles and spec.style not in styles):
+        raise ValueError("all buildings and props must match the selected architectural style")
+    manifest["spec"]["style"] = next(iter(styles), spec.style)
     path.write_text(json.dumps(manifest, ensure_ascii=False, indent=2) + "\n", encoding="utf-8", newline="\n")
     return manifest

@@ -4,6 +4,7 @@ from itertools import product
 from random import Random
 
 from .geometry import road_box
+from .spec import MAX_DIAGONAL_ROADS
 
 
 def diagonal_cells(a, b):
@@ -85,7 +86,7 @@ def _candidates(roads, buildings, rng):
                 yield score, (x, z), (a, east), (b, south), cells
 
 
-def add_diagonals(roads, buildings, seed):
+def add_diagonals(roads, buildings, seed, limit=MAX_DIAGONAL_ROADS):
     """Insert true graph vertices on each approach. Return False if no link fits."""
     candidates = sorted(_candidates(roads, buildings, Random(f"diag:{seed}")),
                         key=lambda item: -item[0])
@@ -112,7 +113,7 @@ def add_diagonals(roads, buildings, seed):
                         centerline=[a["world_pos"], b["world_pos"]], bbox_xz=bounds(cells),
                         cells_xz=cells, target_building_id=None))
         buffer.update((x+i, z+j) for x, z in cells for i in range(-7, 8) for j in range(-7, 8))
-        if len(new) >= 6:
+        if len(new) >= limit:
             break
 
     updated = []

@@ -15,7 +15,8 @@ from .rotator import FORBIDDEN, format_block_state, parse_block_state
 MIN_BORDER_MARGIN = 4
 DEFAULT_SELECTION = PROJECT_ROOT / "recognizable.json"
 STYLES = ("desert", "plains", "snowy", "taiga")
-THEMES = ("single_style", "mixed_style", "frontier_abandoned", "landmark_expedition")
+THEMES = ("single_style", "frontier_abandoned", "landmark_expedition")
+MAX_DIAGONAL_ROADS = 12
 LEGACY_TOPOLOGIES = ("plaza_hub", "crossroads", "multi_cluster")
 TOPOLOGIES = (*LEGACY_TOPOLOGIES, "plaza_grid")
 DISTRICT_LAYOUTS = ("rural_west", "rural_east", "rural_north", "rural_south", "rural_center", "urban_center")
@@ -50,6 +51,7 @@ class WorldSpec:
     road_geometry: str = "orthogonal"
     template_selection: Path | None = None
     all_templates: bool = False
+    max_diagonal_roads: int = MAX_DIAGONAL_ROADS
 
     def __post_init__(self):
         self.style = canonical_style(self.style)
@@ -69,10 +71,12 @@ class WorldSpec:
             self.seed = secrets.randbits(63)
         for key, low, high in (("seed", -(2**63), 2**63 - 1), ("building_count", 1, 60),
                                ("surface_y", 4, 200), ("border_margin", MIN_BORDER_MARGIN, None),
-                               ("building_gap", 4, None)):
+                               ("building_gap", 4, None), ("max_diagonal_roads", 1, MAX_DIAGONAL_ROADS)):
             value = getattr(self, key)
             if type(value) is not int or value < low or (high is not None and value > high):
                 raise ValueError(f"invalid {key}: {value!r}")
+        if self.theme == "mixed_style":
+            raise ValueError("mixed_style is no longer supported; choose one style or omit theme")
         for key, options in (("style", (*STYLES, None)), ("topology", (*TOPOLOGIES, "auto")),
                              ("theme", (*THEMES, "auto")), ("district_layout", (*DISTRICT_LAYOUTS, "auto"))):
             if getattr(self, key) not in options:
@@ -116,7 +120,7 @@ def add_generate_args(parser):
     opts.add_argument("--seed", type=int, default=argparse.SUPPRESS,
                       help="世界种子，省略时每次随机生成，实际值写入 manifest.json")
     opts.add_argument("--theme", choices=(*THEMES, "auto"), default=argparse.SUPPRESS,
-                      help="默认 single_style，每张地图只用一种建筑风格")
+                      help="选择普通、废弃建筑或地标模式，所有模式均使用单一建筑风格")
     opts.add_argument("--style", type=canonical_style, choices=STYLES, default=argparse.SUPPRESS,
                       help="平原（plains）、沙漠、雪地或针叶林。平原合并原平原和热带草原模板，省略时按种子和配额选择")
     selection = opts.add_mutually_exclusive_group()
@@ -126,6 +130,8 @@ def add_generate_args(parser):
                            help="跳过筛选清单并使用原名，仍排除并排双屋")
     opts.add_argument("--road-geometry", choices=("orthogonal", "diagonal"), default=argparse.SUPPRESS,
                       help="道路布局，默认 orthogonal，diagonal 在 plaza_grid 中加入 45 度连接道路")
+    opts.add_argument("--max-diagonal-roads", type=int, default=argparse.SUPPRESS,
+                      help=f"斜路模式每张地图的斜路上限，1 到 {MAX_DIAGONAL_ROADS}，默认 {MAX_DIAGONAL_ROADS}")
     opts.add_argument("--border-margin", type=int, default=argparse.SUPPRESS,
                       help=f"建筑与道路外侧的最小留白，默认及下限为 {MIN_BORDER_MARGIN} 格，向外对齐到 16 格区块")
     opts.add_argument("--building-gap", type=int, default=argparse.SUPPRESS,

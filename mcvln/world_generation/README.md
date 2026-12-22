@@ -4,6 +4,21 @@
 
 平原与草原共用 `plains` 模板池，旧参数 `--style savanna` 仍然有效。另有沙漠、雪地和针叶林三种生成风格。具体用法见[根目录说明](../../README.md)。
 
+使用 `--quota` 时只在能同时满足配额的风格中选择。手动固定的风格和配额冲突时会报错。显式要求的无风格特殊结构仍可使用。普通（默认 `single_style`）、废弃建筑（`frontier_abandoned`）、地标（`landmark_expedition`）和自动模式（`auto`）都遵守单风格限制。旧的 `mixed_style` 地图仍可校验。生成新图时请删除旧配置中的 `"theme": "mixed_style"`，或改为 `"theme": "single_style"`。
+
+## 用 JSON 配置生成
+
+可以直接使用 [平原斜路示例](examples/plains_diagonal.json)。在 `mcvln/world_generation/` 下运行以下命令。
+
+```shell
+python -m generation generate --spec examples/plains_diagonal.json
+python -m generation verify-map --map-dir ../../dataset/.staging/maps/map_100
+```
+
+JSON 字段使用下划线。命令行的同名参数优先，例如加 `--seed 101` 可另存到 `map_101`。省略 `style` 时自动选一种风格。省略 `seed` 时随机生成种子。已有非空目录默认不会被覆盖。
+
+在 `plaza_grid` 中将 `road_geometry` 设为 `diagonal` 可加入 45° 连接道路。`max_diagonal_roads`（命令行 `--max-diagonal-roads`）是每张地图的斜路上限，范围 1～12，默认 12。设为 6 可沿用旧上限。实际数量受可用空间和避让条件限制。只需正交道路时用 `orthogonal`（默认）。每条路线经过几段斜路由 `route_generation` 单独控制。
+
 ## 快速生成一张地图
 
 依赖由主项目根目录的 `requirements.txt` 统一管理。离线生成使用 `nbtlib==2.0.4` 和 `numpy>=1.24,<2`。安装主项目依赖后，从仓库根目录进入 `mcvln/world_generation/` 运行以下命令。省略 `--output-dir` 时，地图写入仓库根目录下的 `dataset/.staging/maps/map_<seed>/`。

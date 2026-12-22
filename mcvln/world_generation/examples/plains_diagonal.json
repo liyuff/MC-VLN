@@ -1,0 +1,8 @@
+{
+  "seed": 100,
+  "style": "plains",
+  "topology": "plaza_grid",
+  "building_count": 60,
+  "road_geometry": "diagonal",
+  "max_diagonal_roads": 12
+}

@@ -1,4 +1,4 @@
-"""Seeded selection with explicit keyword quotas ahead of theme preferences."""
+"""Seeded selection of reviewed or raw templates within one architectural style."""
 
 import json
 import random
@@ -88,7 +88,7 @@ def _single_styles(spec, styles, quotas):
         allowed = {r["style"] for r in pool}
         if None not in allowed:
             choices = [s for s in choices if s in allowed]
-        if not choices and spec.theme == "single_style":
+        if not choices:
             raise ValueError(f"no single style satisfies quota {key!r} with style={spec.style!r}")
     return choices
 
@@ -130,45 +130,41 @@ def sample(spec, records, rng):
             if not pool:
                 raise ValueError(f"no templates match quota keyword {key!r}")
             quotas.append((len(pool), key, count, pool))
-    single_styles = _single_styles(spec, _styles(single_pool), quotas)
     theme = spec.theme
     full_quota = sum(spec.quota.values()) == spec.building_count
+    choices = _styles(single_pool)
+    if theme == "frontier_abandoned":
+        choices = [s for s in available if s in core_styles]
+        if not choices or (spec.style is not None and spec.style not in choices):
+            raise ValueError(f"frontier_abandoned requires abandoned templates for style {spec.style!r}")
+    elif theme == "landmark_expedition":
+        choices = core_styles
+    choices = _single_styles(spec, choices, quotas)
+    if not choices:
+        raise ValueError(f"{theme} has no eligible templates for style={spec.style!r}")
+    # Select once per world, without advancing the layout RNG.
+    style = random.Random(f"style:{spec.seed}").choice(choices)
+    abandoned = [r for r in abandoned if r["style"] == style]
+    local_landmarks = [r for r in landmarks if r["style"] == style]
+    if not local_landmarks and regular is records:
+        # Vanilla-only libraries have unstyled special structures.
+        local_landmarks = [r for r in landmarks if r["style"] is None]
     if theme == "auto":
-        can_abandon = available and (spec.style is None or spec.style in available) and not full_quota
-        has_core = bool(core_styles) and spec.style in (*core_styles, None)
-        can_mix = has_core and len(core_styles) >= 2 and spec.building_count >= 2
-        weights = (35 if single_styles else 0, 30 if can_mix else 0,
-                   15 if can_abandon else 0, 20 if has_core and landmarks else 0)
-        if not any(weights):
-            raise ValueError("no theme satisfies the selected templates, style and quota")
+        has_core = style in core_styles
+        weights = (35, 15 if has_core and abandoned and not full_quota else 0,
+                   20 if has_core and local_landmarks else 0)
         theme = rng.choices(THEMES, weights=weights)[0]
     frontier = theme == "frontier_abandoned"
-    if frontier and (not available or (spec.style and spec.style not in available)):
-        raise ValueError(f"frontier_abandoned requires abandoned templates for style {spec.style!r}")
-    if theme == "single_style":
-        if not single_styles:
-            raise ValueError(f"no core building templates for style={spec.style!r}")
-        # Replaying with the reported style must not shift the layout RNG.
-        style = random.Random(f"style:{spec.seed}").choice(single_styles)
-    else:
-        candidates = available if frontier else core_styles
-        if not candidates or (spec.style is not None and spec.style not in candidates):
-            raise ValueError(f"{theme} has no eligible templates for style={spec.style!r}")
-        style = spec.style or rng.choice(candidates)
-    abandoned = [r for r in abandoned if r["style"] == style]
-    styles = [style]
-    if theme == "mixed_style":
-        if len(core_styles) < 2:
-            raise ValueError("mixed_style requires at least two distinct generation styles")
-        styles.append(rng.choice([s for s in core_styles if s != style]))
     picks = []
     used = defaultdict(list)
 
     def choose(pool):
+        # Explicit quotas may include a special structure without a style.
+        pool = [r for r in pool if r["style"] in (style, None)]
         if not pool:
             raise ValueError("template library lacks candidates for requested theme/style")
         def priority(r):
-            return (len(used[r["template_id"]]), r["style"] not in styles,
+            return (len(used[r["template_id"]]), r["style"] is None,
                     r["abandoned"] and theme != "frontier_abandoned")
         best = min(map(priority, pool))
         r = rng.choice([r for r in pool if priority(r) == best])
@@ -181,8 +177,6 @@ def sample(spec, records, rng):
         return r
 
     for _, key, count, pool in sorted(quotas):
-        if theme == "single_style":
-            pool = [r for r in pool if r["style"] in (style, None)]
         if frontier and full_quota and not any(p.record["abandoned"] for p in picks):
             compatible = [r for r in abandoned if key in r["keywords"]]
             if compatible:
@@ -193,7 +187,7 @@ def sample(spec, records, rng):
 
     slots = spec.building_count - sum(not p.prop for p in picks)
     main_pool = single_pool if theme == "single_style" else cores
-    core = [r for r in main_pool if r["style"] in styles]
+    core = [r for r in main_pool if r["style"] == style]
     if slots and theme == "single_style" and topology in ("plaza_hub", "plaza_grid") and not any(
         p.record["subcategory"] == "town_center" for p in picks
     ):
@@ -204,21 +198,16 @@ def sample(spec, records, rng):
     if slots and theme == "landmark_expedition":
         existing = [p for p in picks if p.record["worldgen_tier"] == "special_landmark"]
         for _ in range(min(slots, max(0, rng.randint(1, 2) - len(existing)))):
-            if not landmarks:
+            if not local_landmarks:
                 raise ValueError("landmark_expedition requires an eligible special landmark")
-            choose(landmarks)
+            choose(local_landmarks)
             slots -= 1
         camp = [r for r in regular if r["worldgen_tier"] == "special_landmark"
-                and r["structure_kind"] == "camp_component"]
+                and r["structure_kind"] == "camp_component" and r["style"] in (style, None)]
         if camp and any("watchtower" in p.record["keywords"] for p in picks):
             for _ in range(min(slots, rng.randint(1, 2))):
                 choose(camp)
                 slots -= 1
-    if theme == "mixed_style":
-        present = {p.record["style"] for p in picks if not p.prop}
-        for missing in [s for s in styles if s not in present][:slots]:
-            choose([r for r in core if r["style"] == missing])
-            slots -= 1
     needs_abandoned = frontier and not any(p.record["abandoned"] for p in picks)
     if needs_abandoned and not slots:
         raise ValueError("quota leaves no room for a frontier_abandoned building")

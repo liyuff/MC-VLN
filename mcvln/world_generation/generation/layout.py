@@ -460,7 +460,9 @@ def layout(spec, topology, picks, rng):
     for extra in range(0, growth + 1, 4):
         result = _place(spec, topology, picks, rng, (blocks, spacing + extra))
         if result is not None:
-            if spec.road_geometry == "diagonal" and not add_diagonals(result[1], result[0], spec.seed):
+            if spec.road_geometry == "diagonal" and not add_diagonals(
+                result[1], result[0], spec.seed, spec.max_diagonal_roads
+            ):
                 continue
             return result
     raise ValueError(f"plaza_grid: could not place {count} buildings in {blocks}x{blocks} blocks")
