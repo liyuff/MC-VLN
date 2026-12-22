@@ -12,6 +12,7 @@ from PIL import Image
 
 from ..capture import CaptureConfig, Observation, Pose, capture_from_data
 from ..dataset import load_sample, verify_dataset
+from ..dataset.validation import world_geometry
 from . import InstructionConfig, generate_from_data
 
 
@@ -58,7 +59,8 @@ class ReturnToStartTests(unittest.TestCase):
             path_world=[[0, 5, 0], [1, 5, 0], [2, 5, 0], [2, 5, 1]],
         )
         self.manifest = {
-            "seed": 42, "topology": "plaza_grid", "world": {"feet_y": 5},
+            "seed": 42, "topology": "plaza_grid",
+            "world": {"feet_y": 5, "bounds": {"min": [0, 0, 0], "size": [3, 7, 2]}},
             "files": {"world_dir": "world", "voxels_path": "voxels.npz"},
             "road_network": {"nodes": [
                 {"id": "b", "kind": "intersection", "world_pos": [2, 5, 0]},
@@ -134,11 +136,14 @@ class ReturnToStartTests(unittest.TestCase):
         (self.folder / "world/level.dat").write_bytes(b"level")
         (self.folder / "world/region/r.0.0.mca").write_bytes(b"region")
         (self.folder / "voxels.npz").write_bytes(b"voxels")
-        grid = dict(world_id="map_a", origin=[0, 5, 0], width=3, length=2, grid=[[1, 1, 1], [1, 1, 1]])
-        for name, data in (("manifest", self.manifest), ("walkable_map", grid)):
-            (self.folder / (name + ".json")).write_text(json.dumps(data), encoding="utf-8")
-        decoder = patch("mcvln.dataset.validation.verify_world",
-                        side_effect=lambda path, wid: dict(grid, world_id=wid))
+        (self.folder / "manifest.json").write_text(json.dumps(self.manifest), encoding="utf-8")
+
+        # Only the binary save is a stub. Use the copied manifest for path validation.
+        def load_geometry(path, wid):
+            self.assertEqual(path.name, wid)
+            return world_geometry(json.loads((path / "manifest.json").read_bytes()))
+
+        decoder = patch("mcvln.dataset.validation.verify_world", side_effect=load_geometry)
         decoder.start()
         self.addCleanup(decoder.stop)
         original = deepcopy(self.route)
@@ -179,5 +184,5 @@ class ReturnToStartTests(unittest.TestCase):
         route["path_grid"][4] = [1, 1]
         route["path_world"][4] = [1, 5, 1]
         (sample["route_dir"] / "route.json").write_text(json.dumps(route), encoding="utf-8")
-        with self.assertRaises(ValueError):
+        with self.assertRaisesRegex(ValueError, "Return does not retrace path_grid"):
             verify_dataset(self.output)

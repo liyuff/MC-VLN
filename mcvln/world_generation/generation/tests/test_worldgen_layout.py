@@ -52,10 +52,10 @@ class LayoutTests(unittest.TestCase):
 
     def test_legacy_quota_and_regular_pool(self):
         # A single large ship can need more room than a normal one-block grid.
-        buildings, _, _ = self.draw(seed=0, building_count=1, quota={"mast": 1})
+        buildings, _, _ = self.draw(seed=0, building_count=1, quota={"mast": 1}, all_templates=True)
         self.assertTrue(any("mast" in b["keywords"] for b in buildings))
-        for seed in range(10):
-            spec = WorldSpec(seed=seed, theme="landmark_expedition", quota={"house": 6})
+        for seed, raw in product(range(10), (False, True)):
+            spec = WorldSpec(seed=seed, theme="landmark_expedition", quota={"house": 6}, all_templates=raw)
             _, _, picks = sample(spec, self.records, random.Random(seed))
             for p in picks:
                 self.assertFalse(p.record["abandoned"])
@@ -70,11 +70,13 @@ class LayoutTests(unittest.TestCase):
                 self.assertTrue(any(p.record["abandoned"] and p.record["style"] == style for p in picks))
         with self.assertRaisesRegex(ValueError, "quota"):
             self.draw(seed=0, building_count=1, theme="frontier_abandoned", quota={"windmill": 1})
+        # This synthetic library omits IDs from the default selection.
         reduced = [r for r in self.records if not r["abandoned"]]
         with self.assertRaisesRegex(ValueError, "frontier_abandoned"):
-            sample(WorldSpec(theme="frontier_abandoned"), reduced, random.Random(0))
+            sample(WorldSpec(theme="frontier_abandoned", all_templates=True), reduced, random.Random(0))
         for seed in range(20):
-            _, theme, _ = sample(WorldSpec(theme="auto", building_count=3), reduced, random.Random(seed))
+            spec = WorldSpec(theme="auto", building_count=3, all_templates=True)
+            _, theme, _ = sample(spec, reduced, random.Random(seed))
             self.assertNotEqual(theme, "frontier_abandoned")
 
     def test_seeded_district_layout(self):
@@ -120,7 +122,7 @@ class LayoutTests(unittest.TestCase):
             with self.subTest(topology=topology, district_layout=mode):
                 buildings, roads, spawn = self.draw(seed=42, topology=topology, building_count=24,
                                                     style="plains", theme="mixed_style", quota=quota,
-                                                    district_layout=mode)
+                                                    district_layout=mode, all_templates=True)
                 self.assert_district_clearance(buildings, mode)
                 graph = {tuple(n["world_pos"]): set() for n in roads["nodes"]}
                 for segment in roads["segments"]:
@@ -138,8 +140,10 @@ class LayoutTests(unittest.TestCase):
     def test_single_district_props(self):
         for key, zone in (("house", "rural"), ("windmill", "urban")):
             with self.subTest(key=key):
+                # The reviewed plains pool has urban props only.
                 buildings, _, _ = self.draw(seed=42, building_count=3, topology="plaza_grid",
-                                            style="plains", theme="single_style", quota={key: 3})
+                                            style="plains", theme="single_style", quota={key: 3},
+                                            all_templates=(zone == "rural"))
                 self.assertEqual({b["district"] for b in buildings}, {zone})
                 self.assertTrue(any(b["worldgen_tier"] == "prop" for b in buildings))
 
@@ -185,7 +189,8 @@ class LayoutTests(unittest.TestCase):
                 with self.subTest(topology=topology, count=count):
                     quota = {"windmill": 3} if count == 3 else {"town_center": 1, "windmill": 1}
                     _, roads, spawn = self.draw(seed=42, topology=topology, building_count=count,
-                                                district_layout=mode, quota=quota)
+                                                district_layout=mode, quota=quota,
+                                                all_templates="town_center" in quota)
                     self.assertEqual(spawn, [0, 5, 0])
                     directions, main_nodes = [], set()
                     for s in roads["segments"]:
@@ -216,7 +221,7 @@ class LayoutTests(unittest.TestCase):
         for topology in ("plaza_hub", "plaza_grid"):
             with self.subTest(topology=topology):
                 buildings, roads, spawn = self.draw(seed=42, topology=topology, building_count=1,
-                                                    quota={"town_center": 1})
+                                                    quota={"town_center": 1}, all_templates=True)
                 box = buildings[0]["footprint_xz"]
                 xmin, zmin = box["min"]
                 xmax, zmax = box["max"]
@@ -230,7 +235,9 @@ class LayoutTests(unittest.TestCase):
     def test_plaza_grid_perimeter_and_connectivity(self):
         for count in (1, 10, 11, 25, 26, 45, 46, 60):
             with self.subTest(count=count):
-                buildings, roads, spawn = self.draw(seed=42, topology="plaza_grid", building_count=count)
+                # Only the raw pool can supply the central town square under test.
+                buildings, roads, spawn = self.draw(seed=42, topology="plaza_grid", building_count=count,
+                                                    all_templates=True)
                 self.assertEqual(sum(b["worldgen_tier"] != "prop" for b in buildings), count)
                 self.assertEqual(buildings[0]["subcategory"], "town_center")
                 network = {tuple(n["world_pos"]): set() for n in roads["nodes"]}

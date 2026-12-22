@@ -42,6 +42,7 @@ from itertools import accumulate
 from math import atan2, degrees
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple, Union
 
+from .house_ordinals import count_houses
 from .relations import junction_slots, landmark_side, road_exits, turn_landmark_relation
 
 
@@ -533,13 +534,50 @@ def _building_geometry(building_id: str, scene: SceneContext) -> Tuple[Optional[
     return None, None
 
 
+def _numbered(building):
+    return building.get("ordinal_house") and building["building_ref"].casefold() == "the house"
+
+
+def _house_events(path, scene, junctions, start_id, goal_id, pass_distance):
+    """Supply candidates to the normal landmark planner, including turns into a driveway."""
+    houses = {bid: _building_geometry(bid, scene)
+              for bid, b in scene.buildings.items() if _numbered(b)}
+    if not houses:
+        return
+    frontages = {}
+    for segment in scene.segments.values():
+        bid = segment.get("target_building_id")
+        if bid in houses and segment.get("kind") == "spur":
+            frontages[bid] = _position(scene.nodes.get(str(segment["from_node"]), {}))
+    turns = {e.route_index: e for e in junctions if e.slots["direction"] != "straight"}
+    points = [_xz(p) for p in path]
+    for at, bid, phrase, evidence in count_houses(points, houses, frontages, pass_distance):
+        if at == len(path) - 1 or bid == start_id:
+            continue
+        side = evidence["house_side"]
+        turn = turns.get(at)
+        if turn:
+            # Match the incoming side to the actual frontage. A house opposite
+            # the turn or across a bend must not become its destination.
+            if (side != turn.slots["direction"] or evidence["house_reference"] != "frontage"
+                    or turn.slots.get("junction_kind") == "bend"):
+                continue
+            outgoing = scene.segments.get(turn.source_ids.get("outgoing_segment_id"), {})
+            if bid == goal_id and outgoing.get("target_building_id") != bid:
+                continue
+        elif bid == goal_id:
+            continue
+        yield NavigationEvent("", "PASS_BUILDING", at, (at, at), path[at],
+                              {"building_ref": phrase, "side": side}, {"building_id": bid}, evidence)
+
+
 def _pass_events(
     path: Sequence[Point3], scene: SceneContext, excluded: set,
     pass_distance: float, heading_window: int, legacy: bool,
 ) -> List[NavigationEvent]:
     events = []
     for building_id in sorted(scene.buildings):
-        if building_id in excluded:
+        if building_id in excluded or (not legacy and _numbered(scene.buildings[building_id])):
             continue
         center, box = _building_geometry(building_id, scene)
         if center is None:
@@ -677,7 +715,7 @@ def extract_events(
     planned=True 时加入去程 BYPASS 和 JUMP，是否提示由语言层决定。
     点事件按路径下标排序；同一下标先列路口或障碍，再按建筑 ID 排列
     PASS_BUILDING，最后 ARRIVE。FOLLOW 填充点事件之间的行走区间。
-    起点与终点建筑不生成 PASS；每栋沿途建筑最多生成一次 PASS。
+    普通建筑全程至多一次 PASS。房屋按每段直路和左右侧计数，拐入终点房屋的入口时可用序数定位。
     """
     scene = manifest_or_context if isinstance(manifest_or_context, SceneContext) else build_scene_context(manifest_or_context)
     path = [tuple(float(value) for value in point) for point in route["path_world"]]
@@ -691,6 +729,10 @@ def extract_events(
     marks, turn_headings = _junction_events(path, scene, visits, spans, heading_window, straight_angle, legacy)
     if include_pass_buildings:
         excluded = {target["building_id"] for target in (start, goal) if target.get("building_id") is not None}
+        if not legacy:
+            houses = _house_events(path, scene, marks, start.get("building_id"), goal.get("building_id"),
+                                   pass_distance)
+            marks.extend(houses)
         marks.extend(_pass_events(path, scene, excluded, pass_distance, heading_window, legacy))
     if planned:
         for item in route.get("obstacles", ()):

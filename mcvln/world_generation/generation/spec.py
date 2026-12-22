@@ -7,12 +7,13 @@ import secrets
 from dataclasses import dataclass, field, fields
 from pathlib import Path
 
-from utils.config import DEFAULT_OUTPUT
+from utils.config import DEFAULT_OUTPUT, PROJECT_ROOT
 from obstacles import MODES, DEFAULT_NODE_GAP, DEFAULT_SPACING, validate_settings
 from .block_registry import blocks_motion
 from .rotator import FORBIDDEN, format_block_state, parse_block_state
 
 MIN_BORDER_MARGIN = 4
+DEFAULT_SELECTION = PROJECT_ROOT / "recognizable.json"
 STYLES = ("desert", "plains", "snowy", "taiga")
 THEMES = ("single_style", "mixed_style", "frontier_abandoned", "landmark_expedition")
 LEGACY_TOPOLOGIES = ("plaza_hub", "crossroads", "multi_cluster")
@@ -47,12 +48,23 @@ class WorldSpec:
     obstacle_min_anchor_distance: int = DEFAULT_NODE_GAP
     building_gap: int = 4
     road_geometry: str = "orthogonal"
+    template_selection: Path | None = None
+    all_templates: bool = False
 
     def __post_init__(self):
         self.style = canonical_style(self.style)
         validate_settings(self.obstacle_mode, self.obstacle_density,
                           self.obstacle_min_spacing, self.obstacle_min_anchor_distance)
         self.library = Path(self.library).resolve()
+        if type(self.all_templates) is not bool:
+            raise ValueError("all_templates must be a boolean")
+        if self.template_selection is not None:
+            if self.all_templates:
+                raise ValueError("template_selection and all_templates are mutually exclusive")
+            self.template_selection = Path(self.template_selection).expanduser().resolve()
+        elif not self.all_templates and self.library == DEFAULT_OUTPUT.resolve():
+            # An external library has its own IDs and cannot inherit this project's selection.
+            self.template_selection = DEFAULT_SELECTION
         if self.seed is None:
             self.seed = secrets.randbits(63)
         for key, low, high in (("seed", -(2**63), 2**63 - 1), ("building_count", 1, 60),
@@ -107,6 +119,11 @@ def add_generate_args(parser):
                       help="默认 single_style，每张地图只用一种建筑风格")
     opts.add_argument("--style", type=canonical_style, choices=STYLES, default=argparse.SUPPRESS,
                       help="平原（plains）、沙漠、雪地或针叶林。平原合并原平原和热带草原模板，省略时按种子和配额选择")
+    selection = opts.add_mutually_exclusive_group()
+    selection.add_argument("--template-selection", type=Path, default=argparse.SUPPRESS,
+                           help="指定含 keep 和可选 names 的 JSON 清单，内置模板库默认使用 recognizable.json")
+    selection.add_argument("--all-templates", action="store_true", default=argparse.SUPPRESS,
+                           help="跳过筛选清单并使用原名，仍排除并排双屋")
     opts.add_argument("--road-geometry", choices=("orthogonal", "diagonal"), default=argparse.SUPPRESS,
                       help="道路布局，默认 orthogonal，diagonal 在 plaza_grid 中加入 45 度连接道路")
     opts.add_argument("--border-margin", type=int, default=argparse.SUPPRESS,
@@ -139,6 +156,10 @@ def from_args(args):
         raise ValueError("spec must be a JSON object")
     if "quota" in options:
         options["quota"] = json.loads(options["quota"])
+    if "all_templates" in options:
+        data.pop("template_selection", None)
+    if "template_selection" in options:
+        data.pop("all_templates", None)
     data.update(options)
     unknown = data.keys() - spec_fields
     if unknown:

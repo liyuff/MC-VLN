@@ -1,6 +1,8 @@
 # MC-VLN 模板库与世界生成
 
-这个项目用 Minecraft Java 版 1.16.5 的原生结构生成导航实验地图。项目自带 554 个模板，包括 296 个原版结构和 258 个自定义结构。542 个可参与地图生成，另有 12 个内嵌道路组件留作路网专用。要生成第一张地图，可以直接使用内置模板库。
+这个项目用 Minecraft Java 版 1.16.5 的原生结构生成导航实验地图。项目自带 554 个模板，包括 296 个原版结构和 258 个自定义结构。原始索引含 542 个候选和 12 个道路组件。两个并排双屋模板已停用。生成器默认读取同目录的 `recognizable.json`，使用已选的 301 个模板及其导航名称。
+
+平原与草原共用 `plains` 模板池，旧参数 `--style savanna` 仍然有效。另有沙漠、雪地和针叶林三种生成风格。具体用法见[根目录说明](../../README.md)。
 
 ## 快速生成一张地图
 
@@ -11,7 +13,7 @@ python -m generation generate --seed 42
 python -m generation verify-map --map-dir ../../dataset/.staging/maps/map_42
 ```
 
-这会生成一张有 60 栋主体建筑的广场街区地图。校验命令从磁盘重新读取地图，检查世界存档、体素数组和语义清单是否一致。固定种子、模板库和生成参数可以复现同一布局。
+这会生成一张有 60 栋主体建筑的广场街区地图。校验命令从磁盘重新读取地图，检查世界存档、体素数组和语义清单是否一致。固定种子、模板库、审核清单和生成参数可以复现同一布局。
 
 同一地图种子默认对应同一目录。目录已有内容时，生成器默认拒绝覆盖。若要保留种子 100 的两种布局，可分别指定新目录，后续把对应目录传给 `--map-dir`。
 
@@ -25,8 +27,8 @@ python -m generation generate --seed 100 --topology multi_cluster --output-dir .
 | 在仓库根目录的 `dataset/.staging/maps/map_42/` 中 | 内容与用途 |
 | --- | --- |
 | `world/` | Minecraft 世界存档，包含 `level.dat` 和 `region/*.mca`。将这个目录交给游戏或模拟器加载。 |
-| `voxels.npz` | 方块网格、原点和调色板。网格按 `(X, Y, Z)` 排列，供 `walkable_map` 扫描地面、脚部和头部空间。 |
-| `manifest.json` | 出生点、世界边界、建筑位置与朝向、入口坐标和路网。`walkable_map` 读取导航高度与路面信息，`route_generation` 读取世界边界、建筑入口与道路拓扑。 |
+| `voxels.npz` | 方块网格、原点和调色板。网格按 `(X, Y, Z)` 排列，供指令模块检查地标遮挡。 |
+| `manifest.json` | 出生点、世界边界、建筑位置与朝向、入口坐标和路网。路线生成直接读取世界边界、建筑入口、道路拓扑与已登记的障碍物。 |
 
 ### 生成有固定障碍的地图
 
@@ -44,27 +46,26 @@ python -m generation verify-map --map-dir ../../dataset/.staging/maps/map_42_mix
 | `--obstacle-min-spacing` | `20` | 障碍中心之间的最小直线距离，至少 15 格。 |
 | `--obstacle-min-anchor-distance` | `11` | 障碍中心到任一道路节点的最小直线距离，至少 9 格。 |
 
-每段路至多一处障碍，沿路前后各留七格净空。优先选择内部主路，场地不足会尝试外环。候选点仍不足时会报错，可增加建筑数或适当调低间距。上例在内置模板库中生成 10 处绕行和 10 处跳跃障碍。
+每段路至多一处障碍，沿路前后各留七格净空。优先选择内部主路，场地不足会尝试外环。候选点仍不足时会报错，可增加建筑数或适当调低间距。实际数量以生成的道路清单为准。
 
-有障碍时，`manifest.json` 的 `road_network.obstacles` 记录每处障碍的 ID、路段、轴向、中心坐标、类型、材料和全部方块坐标。`verify-map` 检查这些记录与真实体素和世界存档是否一致。二维可通行地图会把每个被占用的位置标为不可步行，跳跃由路线模块单独处理。
+有障碍时，`manifest.json` 的 `road_network.obstacles` 记录每处障碍的 ID、路段、轴向、中心坐标、类型、材料和全部方块坐标。`verify-map` 检查这些记录与真实体素和世界存档是否一致。路线模块根据登记的障碍物规划侧绕或跳跃。
 
 ## 从地图生成长路线
 
 | 模块 | 输入 | 默认输出（采集前均相对地图目录） |
 | --- | --- | --- |
 | `world_generation` | 模板库、生成参数 | `world/`、`voxels.npz`、`manifest.json` |
-| `walkable_map` | `voxels.npz`、`manifest.json` | `walkable_map.json` |
-| `route_generation` | `walkable_map.json`、`manifest.json` | 每次新建 `routes/batch_000001/` 等编号目录，保存 `routes.json` 和 `generation_report.json` |
-| `instruction` | `manifest.json`、选中批次的 `routes.json` | 同一批次下的 `instructions/instructions.json`（英文导航指令） |
-| `capture` | 地图元信息、体素、可通行地图、`world/`、路线和指令 | [数据集](../dataset/README.md)的 `dataset/index.jsonl`、共享世界、参考路线与采集结果 |
+| `route_generation` | `manifest.json` | 每次新建 `routes/batch_000001/` 等编号目录，保存 `routes.json` 和 `generation_report.json` |
+| `instruction` | `manifest.json`、`voxels.npz`、选中批次的 `routes.json` | 同一批次下的 `instructions/instructions.json`（英文导航指令） |
+| `capture` | 地图元信息、体素、`world/`、路线和指令 | [数据集](../dataset/README.md)的 `dataset/index.jsonl`、共享世界、参考路线与采集结果 |
 
-上面的示例地图位于仓库的 `dataset/.staging/maps/map_42/`。从**仓库根目录**运行以下命令，路线命令会在缺少 `walkable_map.json` 时先生成它，再采样完整长路线。
+上面的示例地图位于仓库的 `dataset/.staging/maps/map_42/`。从**仓库根目录**运行以下命令，直接按地图清单采样长路线。
 
 ```shell
 python -m mcvln.route_generation --map-dir dataset/.staging/maps/map_42 --num-routes 10 --seed 42
 ```
 
-指令和采集模块默认使用编号最大的已完成路线批次。坐标约定见[可通行地图 README](../walkable_map/README.md)，批次选择和采样参数见[路线生成 README](../route_generation/README.md)。
+指令和采集模块默认使用编号最大的已完成路线批次。批次选择和采样参数见[路线生成 README](../route_generation/README.md)。
 
 ## 模板库与世界生成怎样配合
 
@@ -91,7 +92,7 @@ mc_template/library/       可重复使用的模板库
 python -m mc_template verify
 ```
 
-内置扩展库合并了 MC_Template 的自定义结构和原版库的全部 296 个生成候选。同步时请保留其中 85 个废弃建筑、13 个废弃传送门、8 个沉船和 6 个营地组件，确保 `structures/` 与三份 JSON 索引一同更新，再运行上面的校验。`worldgen_templates.json` 中的 `name_en` 和 `building_ref` 会传到地图清单，供指令生成使用。仅用 JAR 构建只会得到原版库，请使用单独的输出目录以保留内置扩展库。
+内置扩展库合并了 MC_Template 的自定义结构和原版库的全部 296 个生成候选。同步时请保留其中 85 个废弃建筑、13 个废弃传送门、8 个沉船和 6 个营地组件，确保 `structures/` 与三份 JSON 索引一同更新，再运行上面的校验。地图清单中 `source_building_ref` 记录模板原名，`building_ref` 与 `name_en` 使用审核后的英文名称。仅用 JAR 构建只会得到原版库，请使用单独的输出目录以保留内置扩展库。
 
 如果要从自己的 Minecraft 1.16.5 JAR 重建模板库，可把 JAR 放到 `mc_template/assets/minecraft.jar`，或将下一条命令的 `--jar` 改为实际路径。以下示例把模板导出到新目录，并让地图生成器读取这份库。
 
@@ -105,7 +106,7 @@ python -m generation generate --library ../../dataset/.staging/custom_library --
 
 ### 调整地图
 
-内置库的常规配额优先选择普通模板。可以通过 `--quota '{"shipwreck":1,"windmill":1}'` 同时指定沉船和风车。选择 `--theme frontier_abandoned` 时，地图至少包含一栋废弃建筑。如果指定风格缺少废弃模板，或配额占满所有位置且与主题冲突，生成器会说明原因并停止。使用 `auto` 时会避开无法保证废弃建筑的组合。
+内置库的常规配额优先选择普通模板。可以在对照实验中通过 `--all-templates --quota '{"shipwreck":1,"windmill":1}'` 同时指定沉船和风车。选择 `--theme frontier_abandoned` 时，地图至少包含一栋废弃建筑。如果指定风格缺少废弃模板，或配额占满所有位置且与主题冲突，生成器会说明原因并停止。使用 `auto` 时会避开无法保证废弃建筑的组合。
 
 原版建筑及装饰属于乡村（`rural`），`mcvln:` 建筑及街景属于城市（`urban`）。所有道路拓扑都支持混合布局。默认的 `--district-layout auto` 根据种子随机选择下列六种布局之一，同一种子可复现相同选择。也可以直接指定布局，例如 `--district-layout rural_north`。
 
@@ -119,7 +120,7 @@ python -m generation generate --library ../../dataset/.staging/custom_library --
 
 默认的 `--topology plaza_grid` 在中心广场四周布置街区，用方形外环连接四边。按主体建筑数 1–10、11–25、26–45、46–60 分别生成 1×1、2×2、3×3、4×4 街区。道路间距由模板占地估算，地块不足时同时扩大两个方向并重新排布。随机种子决定内部街道偏移、建筑选择和朝向。
 
-主体建筑占地之间默认至少留 5 格，道具与其他物体之间仍留 2 格。可用 `--building-gap 4` 恢复旧版间距。新地图在 `manifest.json` 的 `spec.building_gap` 中记录该值，旧地图缺少此字段时按 4 格核验。
+主体建筑占地之间默认至少留 4 格，道具与其他物体之间仍留 2 格。可用 `--building-gap 5` 扩大间距。新地图在 `manifest.json` 的 `spec.building_gap` 中记录该值，旧地图缺少此字段时按 4 格核验。
 
 `plaza_grid` 和 `plaza_hub` 仅在广场中心实际放置建筑时生成中心环路。中心空置时，两条主路在原点交叉，建筑支路接到主路上。`plaza_grid` 的街区外环不受影响。
 

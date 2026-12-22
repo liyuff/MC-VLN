@@ -76,7 +76,7 @@ class LandmarkDecisions:
         self.planner.plan(route, events)
         return self.measure(route, events)
 
-    def _alternative(self, junction, building, path, at):
+    def _alternative(self, junction, building, path, at, numbered=False):
         sources = junction.source_ids
         node = sources["node_id"]
         if not _is_building(self.scene.buildings[building]):
@@ -96,6 +96,11 @@ class LandmarkDecisions:
         boxes = self.planner.names[_key(ref)]
         if building not in boxes or _distance(boxes[building], path[at]) > PASS_DISTANCE:
             return None
+
+        # A different house farther along this approach has a different
+        # ordinal. A second turn next to this very house is still ambiguous.
+        if numbered:
+            boxes = {building: boxes[building]}
 
         # Earlier junctions are resolved by previous cues. Check every matching
         # turn ahead on the same straight road, stopping at bends and dead ends.
@@ -173,7 +178,8 @@ class LandmarkDecisions:
             building = event.source_ids["building_id"]
             alternative = None
             if cues is None or _direction_only(cue, direction, route, event):
-                alternative = self._alternative(junction, building, path, at)
+                alternative = self._alternative(junction, building, path, at,
+                                                numbered=bool(event.metadata.get("house_ordinal")))
             decisions.append(dict(route_index=at, node_id=node, building_id=building,
                                   direction=direction, alternative_node_id=alternative))
         return dict(landmark_decisions=len(decisions),

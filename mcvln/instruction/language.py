@@ -251,12 +251,18 @@ def _road_feature(slots: Record, fallback: str) -> str:
             "t_junction": "the next T-junction"}.get(slots.get("junction_kind"), fallback)
 
 
+def _with_side(ref, side):
+    """A numbered house already carries its side in the approach frame."""
+    if not side or ref.casefold().endswith((" on your left", " on your right")):
+        return ref
+    return f"{ref} on your {side}"
+
+
 def turn_locator(ref, facts):
     """Use only the physical relation and side established before turning."""
     link = {"before": "just before you reach", "after": "just after you pass",
             "alongside": "when you are alongside"}.get(facts.get("turn_relation"), "by")
-    side = facts.get("turn_side")
-    return f"{link} {ref}" + (f" on your {side}" if side else "")
+    return link + " " + _with_side(ref, facts.get("turn_side"))
 
 
 def _spatial_match(window, target, landmark, groups, patterns):
@@ -271,7 +277,7 @@ def _spatial_match(window, target, landmark, groups, patterns):
         approach = (landmark["route_index"] < target["route_index"]
                     and relation not in ("before", "alongside"))
         if "side" in location and (approach or not relation):
-            ref += " on your " + location["side"]
+            ref = _with_side(ref, location["side"])
         if approach:
             slots.update(approach_ref=ref, approach_event_id=landmark["event_id"])
         else:

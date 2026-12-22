@@ -1,5 +1,7 @@
 # MC-VLN Instruction
 
+启用审核清单后，只有标记了 `ordinal_house` 的房屋参与序数计数。`house_ordinals.py` 按直行段和左右侧确定顺序，支持正交及 45 度道路。`landmarks.py` 在体素模式逐栋检查计数所需的可见区间。用法和例子见[根目录说明](../../README.md)。
+
 每条路线生成完整英文导航指令 `text`，`sentences` 记录每句话覆盖的路线与事件区间。
 
 ## 指令粒度和地标
@@ -19,7 +21,7 @@ python -m mcvln.instruction --map-dir dataset/.staging/maps/map_42 --output-dir 
 例如直行经过右侧农场和左侧农场，默认可生成 “Walk straight past the farm on your right. Continue straight past the farm on your left.”。选择 decision 时可合为 “Continue straight past the farm on your right, then past the one on your left.”。两种表述使用相同的路线坐标和事件。
 
 生成时自动核对路线、事件及全部语言版本。任一条失败会终止整批写入，保留原文件。
-本模块直接读取 `manifest.json` 和路线数据，无需再次读取可通行地图、体素数组或 Minecraft 存档。
+本模块直接读取 `manifest.json` 和路线数据。默认 `auto` 模式在场景包含建筑且地图目录有 `voxels.npz` 时读取体素并验证可见性，否则使用语义检查。需要强制验证可见性时指定 `--landmark-mode voxel`。
 
 ## 原路返回任务
 
@@ -236,7 +238,7 @@ FOLLOW 填充点事件之间的区间。建筑“经过”使用前后关系和�
 
 模板库 v3 用转弯前的行进方向判断地标位置。把地标占地的四角投影到来路方向，转弯点在占地前时用 “just before you reach”，在占地后时用 “just after you pass”，与占地并排时用 “when you are alongside”。地标在更早的路径点就已通过时，沿用 “Go past …, then …”。仅凭入口或中心点不判定前后。整块占地都在来路同一侧时才能补充该侧，例如 “Turn right just before you reach the striped sun umbrella on your left.”
 
-这些关系保存在相关 `PASS_BUILDING` 事件的 `slots.turn_relation` 和 `slots.turn_side`。转弯句保留原有地标名称和事件编号，`TURN_BY` 通过 `{turn_locator}` 引用完整位置短语。`anchor` 和 `decision` 共用此规则。复验按文件中的模板版本还原原句。
+这些关系保存在相关 `PASS_BUILDING` 事件的 `slots.turn_relation` 和 `slots.turn_side`。转弯句保留原有地标名称和事件编号，`TURN_BY` 通过 `{turn_locator}` 引用完整位置短语。`anchor` 和 `decision` 共用此规则。复验按文件中的模板版本还原原句。带序数的房屋指称已包含侧向信息，例如 “Make a left turn when you are alongside the third house on your left.”。复验 v2 文件时仍用旧版的 “by the third house on your left” 表述。
 
 模板库 v2 在 `edge_templates` 中增加弯道、支路、地标直行、地标转向及到达表述。原有 13 组事件模板保留如下。
 

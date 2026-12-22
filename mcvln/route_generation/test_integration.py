@@ -6,7 +6,7 @@ import unittest
 import numpy as np
 
 from . import RouteConfig, build_road_graph, extract_and_validate_anchors, generate_routes
-from .long_route import _GridMap
+from ..navigation import NavigationGeometry
 
 
 class MapIntegrationTests(unittest.TestCase):
@@ -28,7 +28,8 @@ class MapIntegrationTests(unittest.TestCase):
         manifest = dict(world=dict(feet_y=13, bounds=dict(min=[-4, 0, -8], size=[5, 32, 3])),
                         road_network=dict(nodes=nodes, segments=segments))
         (self.directory / "manifest.json").write_text(json.dumps(manifest))
-        self.config = RouteConfig.from_map_dir(self.directory, num_routes=1, min_steps=4, seed=42)
+        self.config = RouteConfig.from_map_dir(self.directory, num_routes=1, min_steps=4, seed=42,
+                                               min_landmark_decisions=0, min_landmark_dependent_junctions=0)
 
     def test_route_length_defaults_and_overrides(self):
         default = RouteConfig.from_map_dir(self.directory)
@@ -42,20 +43,24 @@ class MapIntegrationTests(unittest.TestCase):
         self.assertEqual(json.loads(result.report_path.read_bytes())["generated_routes"], 1)
         self.assertEqual(routes[0]["num_steps"], 4)
         self.assertEqual(routes[0]["path_world"], [[x - 4, 13, z - 8] for x, z in routes[0]["path_grid"]])
-        self.config.map_path = self.directory / "walkable_map.npy"
-        np.save(self.config.map_path, self.map_data["grid"])
+        # A stale walkability export must not change manifest-based routes.
+        self.map_path.unlink()
+        np.save(self.directory / "walkable_map.npy", np.zeros((3, 5), dtype=np.uint8))
         self.assertEqual(generate_routes(self.config).routes, routes)
 
     def test_mismatched_metadata(self):
-        for key, value in (("origin", [0, 13, 0]), ("world_id", "other"), ("width", 4)):
+        for key, value in (("origin", [0, 13, 0]), ("world_id", "other"), ("feet_y", 4)):
             with self.subTest(key=key):
-                self.map_path.write_text(json.dumps({**self.map_data, key: value}))
+                config = RouteConfig.from_map_dir(self.directory)
+                setattr(config, key, value)
                 with self.assertRaises(ValueError):
-                    generate_routes(self.config)
+                    generate_routes(config)
 
     def test_path_cannot_detour_outside_segment_bounds(self):
-        self.map_data["grid"][1][1] = self.map_data["grid"][2][1] = 0
-        self.map_path.write_text(json.dumps(self.map_data))
+        path = self.directory / "manifest.json"
+        manifest = json.loads(path.read_bytes())
+        manifest["buildings"] = [dict(instance_id="wall", footprint_xz=dict(min=[-3, -7], max=[-3, -6]))]
+        path.write_text(json.dumps(manifest))
         self.assertEqual(generate_routes(self.config).routes, [])
 
     def test_secondary_entrances_are_optional_but_declared_connections_are_checked(self):
@@ -95,13 +100,15 @@ class MapIntegrationTests(unittest.TestCase):
             dict(id="front", is_primary=True, approach_world_pos=[-4, 13, -7]),
             dict(id="side", is_primary=False, role="street_connection", approach_world_pos=[0, 13, -9]),
         ])]
-        grid = _GridMap(np.ones((4, 5), dtype=np.uint8))
+        manifest["world"]["bounds"].update(min=[-4, 0, -9], size=[5, 32, 4])
+        grid = NavigationGeometry(manifest)
         origin = (-4, 13, -9)
         anchors = extract_and_validate_anchors(manifest, grid, origin, 13).anchors
         side = "building:hall:entrance:side"
         graph = build_road_graph(manifest, anchors, grid, origin, 13, max_connector_distance=2)
         self.assertEqual({edge.road_segment_id for edge in graph.adjacency[side]}, {"1"})
         manifest["buildings"][0]["footprint_xz"] = dict(min=[-2, -8], max=[0, -8])
+        grid = NavigationGeometry(manifest)
         graph = build_road_graph(manifest, anchors, grid, origin, 13, max_connector_distance=2)
         self.assertNotIn(side, graph.anchors)
         self.assertEqual([item.anchor_id for item in graph.skipped_entrances], [side])

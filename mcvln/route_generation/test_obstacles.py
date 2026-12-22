@@ -43,14 +43,15 @@ class ObstacleRoutes(unittest.TestCase):
 
     def generate(self, **options):
         return generate_routes(RouteConfig.from_map_dir(
-            self.folder, min_steps=48, max_steps=48, num_routes=1, max_sampling_attempts=60, **options))
+            self.folder, min_steps=48, max_steps=48, num_routes=1, max_sampling_attempts=60,
+            min_landmark_decisions=0, min_landmark_dependent_junctions=0, **options))
 
     def test_side_modes_and_physical_grid(self):
         for side in ("left", "right", "either", "random"):
             with self.subTest(side=side):
                 route, = self.generate(bypass_side=side, min_obstacles=2, max_obstacles=2,
                                        required_obstacles=["bypass", "jump"]).routes
-                validate_obstacles(route, self.walk, self.manifest)
+                validate_obstacles(route, ObstacleIndex(self.manifest))
                 self.assertEqual([o["path_index"] for o in route["obstacles"]], [12, 36])
                 for o in route["obstacles"]:
                     x, z = route["path_grid"][o["path_index"]]
@@ -64,19 +65,19 @@ class ObstacleRoutes(unittest.TestCase):
         self.assertEqual(json.loads(self.map_path.read_bytes()), self.walk)
 
     def test_unavailable_lane_and_heading(self):
-        self.walk["grid"][0][12] = 0  # only +Z remains open
-        self.map_path.write_text(json.dumps(self.walk))
+        self.manifest["buildings"] = [dict(instance_id="a", footprint_xz=dict(min=[12, -1], max=[12, -1]))]
+        (self.folder / "manifest.json").write_text(json.dumps(self.manifest))
         for side, dx in (("left", -1), ("right", 1)):
             route, = self.generate(bypass_side=side).routes
             post, = [o for o in route["obstacles"] if o["kind"] == "bypass"]
             self.assertEqual(post["direction"], [dx, 0])
-            validate_obstacles(route, self.walk, self.manifest)
+            validate_obstacles(route, ObstacleIndex(self.manifest))
             wrong = "left" if side == "right" else "right"
             post.update(side=wrong, reference_side=wrong)
             with self.assertRaises(ValueError):
-                validate_obstacles(route, self.walk, self.manifest)
-        self.walk["grid"][2][12] = 0
-        self.map_path.write_text(json.dumps(self.walk))
+                validate_obstacles(route, ObstacleIndex(self.manifest))
+        self.manifest["buildings"].append(dict(instance_id="b", footprint_xz=dict(min=[12, 1], max=[12, 1])))
+        (self.folder / "manifest.json").write_text(json.dumps(self.manifest))
         self.assertFalse(self.generate(required_obstacles=["bypass"]).routes)
 
     def test_z_axis_lanes(self):
@@ -86,14 +87,16 @@ class ObstacleRoutes(unittest.TestCase):
             node["world_pos"][:] = [z, y, x]
         for segment in self.manifest["road_network"]["segments"]:
             segment["axis"] = "z"
+            for corner in segment["bbox_xz"].values():
+                corner.reverse()
         for site in self.manifest["road_network"]["obstacles"]:
             site["axis"] = "z"
             site["center"].reverse()
             for block in site["blocks"]:
                 block.reverse()
-        self.walk["grid"][2][12] = 0
-        self.walk.update(grid=list(zip(*self.walk["grid"])), origin=[-1, 5, 0], width=3, length=49)
-        index = ObstacleIndex(self.manifest, self.walk)
+        self.manifest["world"]["bounds"].update(min=[-1, 0, 0], size=[3, 32, 49])
+        self.manifest["buildings"] = [dict(instance_id="a", footprint_xz=dict(min=[1, 12], max=[1, 12]))]
+        index = ObstacleIndex(self.manifest)
         post = index.centers[(0, 5, 12)]
         self.assertEqual(index.sides(post, 0, 1), ["right"])
         self.assertEqual(index.sides(post, 0, -1), ["left"])
@@ -118,21 +121,25 @@ class ObstacleRoutes(unittest.TestCase):
             broken = deepcopy(route)
             broken["obstacles"][0][key] = value
             with self.assertRaises(ValueError):
-                validate_obstacles(broken, self.walk, self.manifest)
+                validate_obstacles(broken, ObstacleIndex(self.manifest))
         with self.assertRaises(ValueError):
-            validate_obstacles(dict(route, obstacles=[]), None, self.manifest)
+            validate_obstacles(dict(route, obstacles=[]), ObstacleIndex(self.manifest))
         displaced = deepcopy(route)
         displaced["path_world"][12][2] += 1
         displaced["obstacles"].pop(0)
         with self.assertRaises(ValueError):
-            validate_obstacles(displaced, None, self.manifest)
+            validate_obstacles(displaced, ObstacleIndex(self.manifest))
         with self.assertRaises(ValueError):
-            validate_obstacles(route, None, {})
-        validate_obstacles({}, None, {})
-        for z, x, value in ((1, 12, 1), (1, 30, 0), (2, 36, 1)):
-            walk = deepcopy(self.walk)
-            walk["grid"][z][x] = value
-            self.map_path.write_text(json.dumps(walk))
+            validate_obstacles(route, ObstacleIndex({}))
+        validate_obstacles({}, ObstacleIndex({}))
+        # A missing post or barrier block, or an occupied landing, is invalid.
+        for site in (0, 1, None):
+            broken = deepcopy(self.manifest)
+            if site is None:
+                broken["buildings"] = [dict(instance_id="a", footprint_xz=dict(min=[35, 0], max=[35, 0]))]
+            else:
+                broken["road_network"]["obstacles"][site]["blocks"].pop()
+            (self.folder / "manifest.json").write_text(json.dumps(broken))
             with self.assertRaises(ValueError):
                 self.generate()
 
@@ -144,9 +151,9 @@ class ObstacleRoutes(unittest.TestCase):
                          path_world=path + path[-2::-1], obstacles=mirror_obstacles(route["obstacles"], 48))
             for k in ("edge_distances", "road_segment_ids"):
                 route[k] += route[k][::-1]
-            validate_obstacles(route, self.walk, self.manifest)
+            validate_obstacles(route, ObstacleIndex(self.manifest))
             post, = [o for o in route["obstacles"][2:] if o["kind"] == "bypass"]
             self.assertEqual(post["side"], "right" if side == "left" else "either")
             post.update(side=side, reference_side="left")
             with self.assertRaises(ValueError):
-                validate_obstacles(route, self.walk, self.manifest)
+                validate_obstacles(route, ObstacleIndex(self.manifest))

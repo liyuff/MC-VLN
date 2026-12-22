@@ -3,16 +3,16 @@
 import random
 import unittest
 
-import numpy as np
+from ..navigation import NavigationGeometry
 
 from .anchors import Anchor
 from .config import RouteConfig
-from .long_route import _GridMap, _search_anchor_path, _turn_issue, _turns, _validate_route
+from .long_route import _search_anchor_path, _turn_issue, _turns, _validate_route
 from .road_graph import RoadEdge, RoadGraph
 
 
 def config(**options):
-    return RouteConfig("grid.npy", "manifest.json", (0, 5, 0), "test", 5,
+    return RouteConfig("manifest.json", (0, 5, 0), "test", 5,
                        min_steps=1, max_steps=100, min_anchors=2, **options)
 
 
@@ -39,7 +39,9 @@ def graph_for(points, shortcut=False):
 
 class JunctionTests(unittest.TestCase):
     def setUp(self):
-        self.grid = _GridMap(np.ones((50, 50), dtype=np.uint8))
+        self.grid = NavigationGeometry(dict(
+            world=dict(feet_y=5, bounds=dict(min=[0, 0, 0], size=[50, 16, 50])),
+            road_network={}))
 
     def search(self, graph, **options):
         return _search_anchor_path(graph, self.grid, "0", str(len(graph.anchors)-1),
@@ -91,7 +93,7 @@ class JunctionTests(unittest.TestCase):
 
     def test_inaccessible_shortcut_cannot_force_a_detour(self):
         graph = graph_for([(2, 2), (2, 6), (22, 6), (22, 2)], shortcut=True)
-        self.grid.grid[2, 10] = 0
+        self.grid.footprints.append((10, 2, 10, 2))
         self.assertEqual(self.search(graph)[0], ["0", "1", "2", "3"])
         self.assertIsNone(self.search(graph, route_mode="detour"))
 

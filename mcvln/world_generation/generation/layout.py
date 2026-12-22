@@ -47,6 +47,17 @@ def local_entrances(pick):
     return entries, len(entries) - 1
 
 
+def _navigation_fields(record):
+    """Use the reviewed name in the scene while keeping the source template intact."""
+    fields = {k: record[k] for k in ("name_en", "building_ref", "source_style") if k in record}
+    if "navigation_ref" in record:
+        ref = record["navigation_ref"]
+        fields.update(source_building_ref=record.get("building_ref"),
+                      name_en=ref[4:], building_ref=ref,
+                      ordinal_house=ref.casefold() == "the house" and record["worldgen_tier"] != "prop")
+    return fields
+
+
 def instance(pick, entries, primary, facing, x, z, feet, number):
     r = pick.record
     angle = rotation_to(entries[primary]["outdoor_facing"], facing)
@@ -73,7 +84,7 @@ def instance(pick, entries, primary, facing, x, z, feet, number):
                               outdoor_facing=direction, connected_road_segment_id=None,
                               approach_world_pos=approach(footprint, (connectors or [pos])[0], direction, feet)))
     return dict(**{k: r[k] for k in INSTANCE_FIELDS},
-                **{k: r[k] for k in ("name_en", "building_ref") if k in r}, instance_id=identifier,
+                **_navigation_fields(r), instance_id=identifier,
                 district=district(r), origin=origin, size=list(size), bbox=bbox, footprint_xz=footprint, rotation=angle,
                 palette_index=pick.palette_index, entrances=entrances,
                 primary_entrance_id=None if pick.prop else entrances[primary]["entrance_id"])

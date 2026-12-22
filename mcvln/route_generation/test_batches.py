@@ -28,7 +28,8 @@ class RouteBatchTests(unittest.TestCase):
                     grid=[[1] * 5 for _ in range(3)])
         (self.map / "manifest.json").write_text(json.dumps(manifest))
         (self.map / "walkable_map.json").write_text(json.dumps(grid))
-        self.config = RouteConfig.from_map_dir(self.map, num_routes=1, min_steps=4, max_steps=4)
+        self.config = RouteConfig.from_map_dir(self.map, num_routes=1, min_steps=4, max_steps=4,
+                                               min_landmark_decisions=0, min_landmark_dependent_junctions=0)
 
     def assert_selection(self, routes, instructions, **options):
         for returning, filename in [(False, "instructions.json"), (True, "return_to_start.json")]:
@@ -95,7 +96,8 @@ class RouteBatchTests(unittest.TestCase):
 
     def test_custom_output_never_overwrites_either_file(self):
         custom = self.map / "custom"
-        config = RouteConfig.from_map_dir(self.map, output_dir=custom, num_routes=1, min_steps=4)
+        config = RouteConfig.from_map_dir(self.map, output_dir=custom, num_routes=1, min_steps=4,
+                                          min_landmark_decisions=0, min_landmark_dependent_junctions=0)
         result = generate_routes(config)
         self.assertEqual(result.routes_path, custom / "routes.json")
         self.assertEqual(result.report_path, custom / "generation_report.json")

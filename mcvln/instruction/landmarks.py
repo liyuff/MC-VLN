@@ -42,13 +42,16 @@ class LandmarkPlanner:
             if center is not None:
                 self.names[_key(building["building_ref"])][key] = box or (*center, *center)
 
-    def _assess(self, event, role, path, start):
+    def _assess(self, event, role, path, start, views, identified=False):
         at = event.route_index
         target = event.source_ids["building_id"]
         ref = event.slots["building_ref"]
-        nearby = self.names[_key(ref)]
+        rank = event.metadata.get("house_ordinal")
+        # Ordinal references are proved by the ordered footprints on this
+        # approach. Still check distance against the actual house geometry.
+        nearby = self.names["house" if rank or identified else _key(ref)]
         side = event.slots.get("side")
-        unique = not any(
+        unique = identified or bool(rank) or not any(
             other != target and _distance(box, path[at]) <= self.max_distance
             and not _other_side(box, path, at, side)
             for other, box in nearby.items()
@@ -61,7 +64,21 @@ class LandmarkPlanner:
         elif target in nearby and _distance(nearby[target], path[at]) > self.max_distance:
             reason = "too_far"
         elif self.visibility is not None:
-            span = self.visibility.visible_span(target, path, start, at)
+            if rank:
+                # "Second" requires a view of the first house before passing it,
+                # even when that first house is omitted from the spoken text.
+                origin = event.metadata["count_from_index"]
+                spans = []
+                for bid, index in zip(event.metadata["counted_house_ids"],
+                                      event.metadata["counted_house_indices"]):
+                    key = (bid, origin, index)
+                    if key not in views:
+                        views[key] = self.visibility.visible_span(bid, path, origin, index)
+                    spans.append(views[key])
+                event.metadata["counted_visible_spans"] = spans
+                span = spans[-1] if all(spans) else None
+            else:
+                span = self.visibility.visible_span(target, path, start, at)
             reason = "eligible" if span else "insufficient_view"
         else:
             reason = "eligible"
@@ -72,6 +89,8 @@ class LandmarkPlanner:
     def plan(self, route, events):
         path = route["path_world"]
         last_turn = 0
+        views = {}
+        identified_house = None
         for _, group in groupby(events, lambda e: e.metadata["edge_index"]):
             edge = list(group)
             end = edge[-1].path_span[1]
@@ -82,7 +101,12 @@ class LandmarkPlanner:
                 if event.type == "ARRIVE" and "building_id" in event.source_ids:
                     # A short driveway can be preceded by a clear view of the destination
                     # from the main street. This evidence cannot authorize a turn cue.
-                    info = self._assess(event, "destination", path, 0)
+                    identified = identified_house == event.source_ids["building_id"]
+                    if identified:
+                        # The player is now facing the entrance, so the previous
+                        # left/right qualifier no longer describes the goal.
+                        event.slots["building_ref"] = "that house"
+                    info = self._assess(event, "destination", path, 0, views, identified)
                     if info["status"] == "eligible":
                         info["status"] = "selected"
                 if event.type != "PASS_BUILDING":
@@ -90,18 +114,23 @@ class LandmarkPlanner:
                 at = event.route_index
                 role = "decision" if at in turns else "confirmation"
                 start = max([last_turn] + [i for i in turns if i < at])
-                info = self._assess(event, role, path, start)
+                info = self._assess(event, role, path, start, views)
                 if info["status"] != "eligible":
                     continue
                 info["status"] = "alternative"
                 # Prefer exact anchor references, then a sustained view and a known side.
                 lo, hi = info["expected_visible_span"] or (0, 0)
                 score = (at == end, hi - lo, "side" in event.slots, at)
-                candidates.append((score, info))
-            if candidates:
-                max(candidates, key=lambda item: item[0])[1]["status"] = "selected"
+                candidates.append((score, info, event))
             if turns:
                 last_turn = turns[-1]
+                identified_house = None
+            if candidates:
+                _, info, selected = max(candidates, key=lambda item: item[0])
+                info["status"] = "selected"
+                if (info["role"] == "decision" and selected.route_index == last_turn
+                        and selected.metadata.get("house_ordinal")):
+                    identified_house = selected.source_ids["building_id"]
 
 
 def sentence_mentions(events):

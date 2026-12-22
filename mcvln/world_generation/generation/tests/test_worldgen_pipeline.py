@@ -72,7 +72,7 @@ class PipelineTests(unittest.TestCase):
         folder = self.root / "quotas"
         keys = ("abandoned abandoned_building cage camp_component giant_portal logs mast portal "
                 "ruined_portal shipwreck targets tent whole_ship windmill").split()
-        self.cli("generate", "--output-dir", folder, "--seed", "630415", "--safe-lava",
+        self.cli("generate", "--all-templates", "--output-dir", folder, "--seed", "630415", "--safe-lava",
                  "--building-count", len(keys), "--quota", json.dumps(dict.fromkeys(keys, 1)), "--json-stdout")
         self.assertEqual(verify_generated_map(folder)["status"], "ok")
         buildings = json.loads((folder / "manifest.json").read_bytes())["buildings"]

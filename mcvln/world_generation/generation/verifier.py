@@ -17,7 +17,7 @@ from .geometry import approach, layout_chunk_bounds, overlaps, road_box
 from .layout import DISTRICT_SETBACK, INSTANCE_FIELDS, district_order, district_span
 from .sampler import district
 from .rotator import FORBIDDEN
-from .spec import DISTRICT_LAYOUTS, MIN_BORDER_MARGIN, THEMES, TOPOLOGIES
+from .spec import DISTRICT_LAYOUTS, MIN_BORDER_MARGIN, THEMES, TOPOLOGIES, canonical_style
 
 
 def require(condition, message):
@@ -184,6 +184,16 @@ def _buildings(manifest, by_id, segments):
     for bid, b in by_id.items():
         require(all(k in b for k in INSTANCE_FIELDS) and b["rotation"] in (0, 90, 180, 270)
                 and type(b["palette_index"]) is int and b["palette_index"] >= 0, f"{bid}: invalid template fields")
+        # Older maps did not record source styles or navigation overrides.
+        if "source_style" in b:
+            require(b["style"] == canonical_style(b["source_style"]), f"{bid}: inconsistent style")
+            if manifest["theme"] == "single_style" and b["style"] is not None:
+                require(b["style"] == spec["style"], f"{bid}: unexpected style in single_style map")
+        if "ordinal_house" in b or "source_building_ref" in b:
+            ref = b["building_ref"]
+            require(isinstance(ref, str) and ref.startswith("the ") and ref[4:] == b["name_en"]
+                    and b["ordinal_house"] is (ref.casefold() == "the house" and b["worldgen_tier"] != "prop"),
+                    f"{bid}: inconsistent navigation name or house flag")
         low, high = b["bbox"]["min"], b["bbox"]["max"]
         box = b["footprint_xz"]
         require(low == b["origin"] and high == [a+s-1 for a, s in zip(low, b["size"])]

@@ -5,6 +5,7 @@ from math import atan2, degrees, isfinite
 import re
 
 from .events import _anchor_lookup
+from .house_ordinals import ordinal
 from .intervals import can_merge
 from .landmarks import sentence_mentions
 from .obstacles import check_obstacle_hints, route_hint
@@ -55,6 +56,20 @@ def check_route(route, anchors, scene):
                     raise ValueError(f"anchor {key} has no matching entrance on building {source}")
 
 
+def _check_numbered_house(event):
+    """An ordinal must identify a distinct, ordered prefix ending at the named instance."""
+    meta = event["metadata"]
+    n, side = meta["house_ordinal"], meta["house_side"]
+    ids, steps = meta["counted_house_ids"], meta["counted_house_indices"]
+    start = meta["count_from_index"]
+    if (type(n) is not int or n < 1 or n != len(ids) or n != len(steps) or len(set(ids)) != n
+            or side not in ("left", "right") or event["slots"].get("side") != side
+            or event["slots"]["building_ref"] != f"the {ordinal(n)} house on your {side}"
+            or ids[-1] != event["source_ids"]["building_id"] or steps[-1] != event["route_index"]
+            or not 0 <= start < steps[0] or any(a >= b for a, b in zip(steps, steps[1:]))):
+        raise ValueError(f"{event['event_id']}: inconsistent house ordinal")
+
+
 def check_events(path, events, returning):
     end = len(path) - 1
     expected = ["WAYPOINT", "RETURN_TO_START"] if returning else ["ARRIVE"]
@@ -76,6 +91,8 @@ def check_events(path, events, returning):
                 raise ValueError(f"{name}: invalid return interval")
         elif stop != start or (kind in ("ARRIVE", "WAYPOINT") and start != end):
             raise ValueError(f"{name}: invalid point event")
+        if kind == "PASS_BUILDING" and "counted_house_indices" in event.get("metadata", {}):
+            _check_numbered_house(event)
         if kind == "JUNCTION":
             # Decisions follow the signed road heading, not each one-block lane adjustment.
             angle = event["metadata"]["turn_angle_degrees"]
@@ -169,6 +186,13 @@ def check_sentence_windows(route, variant, events, ends, returning):
                 if not info or info["status"] != "selected":
                     continue
                 visible = info["expected_visible_span"]
+                meta = event["metadata"]
+                if variant["landmark_planning"]["mode"] == "voxel" and "counted_house_indices" in meta:
+                    spans = meta.get("counted_visible_spans", [])
+                    if (not spans or len(spans) != meta["house_ordinal"] or spans[-1] != visible
+                            or any(not span or not meta["count_from_index"] <= span[0] < span[1] < at
+                                   for span, at in zip(spans, meta["counted_house_indices"]))):
+                        raise ValueError(f"{name}: missing view of a counted house")
                 if (not info["unique"] or (variant["landmark_planning"]["mode"] == "voxel"
                         and not (visible and 0 <= visible[0] < visible[1] < event["route_index"]))):
                     raise ValueError(f"{name}: ambiguous landmark or invalid visibility window")
