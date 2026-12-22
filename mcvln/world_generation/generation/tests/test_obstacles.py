@@ -7,13 +7,13 @@ from pathlib import Path
 import numpy as np
 
 from generation import WorldSpec, generate_world, verify_generated_map
-from obstacles import plan_obstacles, verify_obstacles
+from obstacles import TEMPLATES, plan_obstacles, template_fields, verify_obstacles
 from utils.config import DEFAULT_OUTPUT
 
 
-def roads():
+def roads(z_values=range(-60, 61, 30)):
     network = dict(surface_y=4, segments=[], nodes=[])
-    for i, z in enumerate(range(-60, 61, 30)):
+    for i, z in enumerate(z_values):
         line = [[-16, 5, z], [16, 5, z]]
         network["segments"].append(dict(segment_id=str(i), kind="main", width=3, axis="x", centerline=line))
         network["nodes"].extend(dict(world_pos=p) for p in line)
@@ -46,15 +46,50 @@ class ObstacleTests(unittest.TestCase):
                 self.assertEqual(len(obs), 2)
                 self.assertEqual([o["kind"] for o in obs], ["bypass", "jump"] if mode == "mixed" else [mode]*2)
 
+    def test_seeded_template_cycles_do_not_move_sites(self):
+        expected = {
+            "bypass": {"oak_post", "scarecrow", "flower_bookshelf", "anvil_stand", "target_post", "ice_pillar"},
+            "jump": {"oak_barrier", "road_barrier", "hay_bales", "mossy_wall", "log_row", "brick_kiln"},
+        }
+        self.assertEqual({kind: set(ids) for kind, ids in TEMPLATES.items()}, expected)
+        def sample(seed):
+            network = roads(range(-390, 391, 30))
+            plan_obstacles(WorldSpec(seed=seed, obstacle_mode="mixed"), network)
+            return verify_obstacles(network)
+
+        first, other = sample(31), sample(32)
+        self.assertEqual(first, sample(31))
+        self.assertNotEqual(first, other)
+        self.assertEqual([(o["kind"], o["center"]) for o in first], [(o["kind"], o["center"]) for o in other])
+        for kind, ids in expected.items():
+            styles = [o["template_id"] for o in first if o["kind"] == kind]
+            for start in (0, 6):
+                self.assertEqual(set(styles[start:start+6]), ids)
+
+    def test_directional_blocks_and_tall_decorations(self):
+        for axis, cross, facing in (("x", "z", "east"), ("z", "x", "south")):
+            post = template_fields([0, 5, 0], axis, "bypass", "scarecrow")
+            self.assertEqual(post["blocks"][-1], [0, 7, 0])
+            self.assertEqual(post["block_states"][1], f"minecraft:carved_pumpkin[facing={facing}]")
+            logs = template_fields([0, 5, 0], axis, "jump", "log_row")
+            self.assertEqual(logs["block_states"], [f"minecraft:spruce_log[axis={a}]" for a in (axis, cross, axis)])
+            self.assertEqual(logs["blocks"][0], [0, 5, -1] if axis == "x" else [-1, 5, 0])
+
     def test_reject_bad_metadata(self):
         network = roads()
         plan_obstacles(WorldSpec(obstacle_mode="mixed"), network)
         for change in (dict(kind="block"), dict(material="minecraft:air"), dict(axis="z"),
+                       dict(template_id="unknown"), dict(template_id="hay_bales"), dict(block_states=[]),
                        dict(center=[1, 5, -30]), dict(blocks=[]), dict(road_segment_id="missing"),
                        dict(obstacle_id=network["obstacles"][1]["obstacle_id"])):
             bad = copy.deepcopy(network)
             bad["obstacles"][0].update(change)
             with self.subTest(change=change), self.assertRaises(ValueError):
+                verify_obstacles(bad)
+        for field in ("template_id", "block_states"):
+            bad = copy.deepcopy(network)
+            del bad["obstacles"][0][field]
+            with self.subTest(missing=field), self.assertRaises(ValueError):
                 verify_obstacles(bad)
 
     @unittest.skipUnless((DEFAULT_OUTPUT / "worldgen_templates.json").exists(), "requires template library")

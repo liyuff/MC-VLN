@@ -1,4 +1,5 @@
 """Offline geometry and turnaround tests for route adherence."""
+import math
 import unittest
 
 from .adherence import route_adherence
@@ -20,9 +21,34 @@ def route(points, edges):
 
 
 LINE = route([A, B], ["ab"])
+TURN = route([A, B, C], ["ab", "bc"])
+BACK = dict(route([A, B, C, B, A], ["ab", "bc", "bc", "ab"]),
+            task="return_to_start", turnaround_index=18)
 
 
 class TestAdherence(unittest.TestCase):
+    def test_diagonal_does_not_count_empty_corner_as_pavement(self):
+        end = [10,5,10]
+        road = dict(segment_id="a", axis="diag", width=3, centerline=[A,end],
+                    bbox_xz={"min":[-1,-1], "max":[11,11]})
+        case, world = route([A,end], ["a"]), dict(road_network=dict(segments=[road]))
+        self.assertAlmostEqual(route_adherence(case, world, [A,end])["outbound"]["rar"], 1)
+        off = [[0,5,8], [2,5,10]]
+        self.assertEqual(route_adherence(case, world, off)["outbound"]["rar"], 0)
+
+    def test_diagonal_auto_uses_exact_paved_cells(self):
+        end = [10, 5, 10]
+        road = dict(segment_id="diag", axis="diag", width=3, centerline=[A, end],
+                    bbox_xz={"min": [-1, -1], "max": [11, 11]},
+                    cells_xz=[[x, z] for x in range(11) for z in range(11) if abs(x-z) <= 2])
+        line = route([A, end], ["diag"])
+        world = dict(road_network=dict(segments=[road]))
+        edge = [[4.1, 5, 6.9], [4.3, 5, 6.9]]
+        self.assertEqual(route_adherence(line, world, edge)["outbound"]["rar"], 1)
+        self.assertEqual(route_adherence(line, world, edge, width=3)["outbound"]["rar"], 0)
+        border = [[4, 5, 6], [4, 5, 8]]
+        self.assertAlmostEqual(route_adherence(line, world, border)["outbound"]["rar"], .5)
+
     def test_auto_endpoints_and_vertical_motion(self):
         row = route_adherence(LINE, WORLD, [A, [0, 6, 0], [14, 5, 0]])
         self.assertEqual(row["outbound"], {"inside": 11., "total": 14., "rar": 11/14})
@@ -46,3 +72,60 @@ class TestAdherence(unittest.TestCase):
             with self.subTest(x=x):
                 row = route_adherence(route([a, b], ["ab"]), world, [[x, 5, -9], [x, 5, -2]])
                 self.assertEqual(row["outbound"]["rar"], expected)
+
+    def test_cross_boundary_with_endpoints_outside(self):
+        points = [[4, 5, -3], [4, 5, 3]]
+        self.assertEqual(route_adherence(LINE, WORLD, points)["outbound"]["rar"], .5)
+        self.assertAlmostEqual(route_adherence(LINE, WORLD, points, width=2.5)["outbound"]["inside"], 2.5)
+
+    def test_finite_round_caps_and_overlapping_intervals(self):
+        points = [[-2, 5, .6], [12, 5, .6]]
+        actual = route_adherence(LINE, WORLD, points, width=2)
+        self.assertAlmostEqual(actual["outbound"]["inside"], 10 + 2*math.sqrt(1-.6**2))
+        road = dict(ROADS[0], centerline=[[0, 0], [5, 0], [10, 0]])
+        world = dict(road_network=dict(segments=[road]))
+        self.assertAlmostEqual(route_adherence(LINE, world, points, width=2)["outbound"]["inside"], 11.6)
+
+    def test_diagonal_segment(self):
+        road = dict(segment_id="ab", centerline=[[0, 0], [10, 10]], width=2)
+        world = dict(road_network=dict(segments=[road]))
+        row = route_adherence(LINE, world, [[0, 5, 10], [10, 5, 0]])
+        self.assertAlmostEqual(row["outbound"]["inside"], 2.)
+
+    def test_only_current_road_counts(self):
+        row = route_adherence(TURN, WORLD, [A, B, [20, 5, 0], B, C])
+        self.assertAlmostEqual(row["outbound"]["inside"], 10 + 2*2 + 8)
+        self.assertEqual(row["outbound"]["total"], 38)
+        # A shortcut straight to the next leg does not count as passing B.
+        shortcut = route_adherence(TURN, WORLD, [A, C, [10, 5, 2]])
+        self.assertAlmostEqual(shortcut["outbound"]["inside"], math.hypot(10, 8)*2/8)
+
+    def test_mirrored_route_actual_turnaround(self):
+        row = route_adherence(BACK, WORLD, [A, B, C, B, A, [-2, 5, 0]], turnaround_frame=2)
+        self.assertEqual(row["outbound"], {"rar": 1., "inside": 18., "total": 18.})
+        self.assertEqual(row["return"], {"rar": .9, "inside": 18., "total": 20.})
+
+    def test_missing_turnaround_or_no_movement_after_turn(self):
+        row = route_adherence(BACK, WORLD, [A, B, [10, 5, 3]])
+        self.assertIsNone(row["return"])
+        self.assertEqual(row["outbound"]["total"], 13.)
+        reached = route_adherence(BACK, WORLD, [A, B, C], turnaround_frame=2)
+        self.assertEqual(reached["return"], {"rar": None, "inside": 0., "total": 0.})
+
+    def test_invalid_inputs(self):
+        for width in (0, -1, math.nan, math.inf, True, "wide"):
+            with self.subTest(width=width), self.assertRaises(ValueError):
+                route_adherence(LINE, WORLD, [A, B], width=width)
+        for index in (-1, 3, True):
+            with self.subTest(index=index), self.assertRaises(ValueError):
+                route_adherence(BACK, WORLD, [A, B, C], turnaround_frame=index)
+        with self.assertRaises(ValueError):
+            route_adherence(LINE, WORLD, [A, B], turnaround_frame=1)
+        with self.assertRaises(ValueError):
+            route_adherence(TURN, WORLD, [A, [math.nan, 2, 3]])
+        with self.assertRaises(ValueError):
+            route_adherence(dict(TURN, task="return_to_start"), WORLD, [A, B, C])
+
+
+if __name__ == "__main__":
+    unittest.main()

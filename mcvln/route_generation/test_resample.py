@@ -52,6 +52,21 @@ class ResampleTests(unittest.TestCase):
         np.savez(self.root / "voxels.npz", grid=grid, origin=[0, 0, 0], surface_y=4,
                  block_names=["minecraft:air", "minecraft:stone"])
 
+    def test_pre_diagonal_report_replays_without_changing_digest(self):
+        from .long_route import sampling_digest
+        from .resample import _restore
+        report = dict(self.batch.report)
+        options = dict(report["sampling_config"])
+        del options["min_diagonal_segments"], options["max_diagonal_segments"]
+        data = json.loads(self.batch.routes_path.read_bytes())
+        report.update(sampling_config=options, sampling_digest=sampling_digest(self.manifest, options, data))
+        restored, _ = _restore(self.root, self.manifest, data, report)
+        self.assertIsNone(restored.min_diagonal_segments)
+        self.assertEqual(restored.max_diagonal_segments, 2)
+        options["max_steps"] += 1
+        with self.assertRaisesRegex(ValueError, "Sampling settings"):
+            _restore(self.root, self.manifest, data, report)
+
     def test_blocked_landmark_repairs_only_its_slot_and_replays(self):
         self.add_voxels({"5"})
         original = self.batch.routes_path.read_bytes()

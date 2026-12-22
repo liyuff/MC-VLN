@@ -60,7 +60,7 @@ class ReturnToStartTests(unittest.TestCase):
         )
         self.manifest = {
             "seed": 42, "topology": "plaza_grid",
-            "world": {"feet_y": 5, "bounds": {"min": [0, 0, 0], "size": [3, 7, 2]}},
+            "world": {"feet_y": 5, "bounds": {"min": [0, 0, 0], "size": [3, 16, 2]}},
             "files": {"world_dir": "world", "voxels_path": "voxels.npz"},
             "road_network": {"nodes": [
                 {"id": "b", "kind": "intersection", "world_pos": [2, 5, 0]},

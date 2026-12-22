@@ -7,7 +7,7 @@ from utils.config import DEFAULT_OUTPUT
 from mc_template.classifier import worldgen_templates
 from generation.geometry import overlaps
 from generation.layout import layout
-from generation.sampler import sample
+from generation.sampler import sample, templates_for_generation
 from generation.spec import DISTRICT_LAYOUTS, STYLES, TOPOLOGIES, WorldSpec
 
 
@@ -23,6 +23,29 @@ class LayoutTests(unittest.TestCase):
         topology, _, picks = sample(spec, self.records, rng)
         return layout(spec, topology, picks, rng)
 
+    def test_diagonals_leave_buildings_and_streets_intact(self):
+        from generation.diagonal import diagonal_cells
+        from obstacles import plan_obstacles
+        spec = WorldSpec(seed=42, road_geometry="diagonal", obstacle_mode="mixed")
+        baseline, original, spawn = self.draw(seed=42)
+        buildings, roads, new_spawn = self.draw(seed=42, road_geometry="diagonal")
+        self.assertEqual((baseline, spawn), (buildings, new_spawn))
+        self.assertNotIn("geometry", original)
+        links = [s for s in roads["segments"] if s["axis"] == "diag"]
+        self.assertGreater(len(links), 0)
+        nodes = {n["node_id"]:n["world_pos"] for n in roads["nodes"]}
+        for link in links:
+            a, b = [nodes[link[key]][::2] for key in ("from_node", "to_node")]
+            self.assertEqual(diagonal_cells(a,b), link["cells_xz"])
+            self.assertEqual(abs(a[0]-b[0]), abs(a[1]-b[1]))
+            self.assertLess(len(link["cells_xz"]), (abs(a[0]-b[0])+1)**2)
+            for key in ("from_node", "to_node"):
+                self.assertEqual(2, sum(link[key] in (s["from_node"], s["to_node"])
+                                        for s in roads["segments"] if s["axis"] != "diag"))
+        plan_obstacles(spec, roads)
+        self.assertTrue(roads["obstacles"])
+        self.assertTrue(all(site["axis"] in ("x","z") for site in roads["obstacles"]))
+
     def test_diagonal_limit(self):
         opts = dict(seed=100, road_geometry="diagonal", style="plains", all_templates=True)
         buildings, roads, _ = self.draw(**opts)
@@ -36,6 +59,58 @@ class LayoutTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "max_diagonal_roads"):
                 WorldSpec(max_diagonal_roads=invalid)
 
+    def test_default_one_style_per_world(self):
+        seen = set()
+        for seed in range(32):
+            spec = WorldSpec(seed=seed)
+            topology, theme, picks = sample(spec, self.records, random.Random(seed))
+            self.assertEqual(theme, "single_style")
+            styles = {p.record["style"] for p in picks}
+            self.assertEqual(len(styles), 1)
+            seen.update(styles)
+            fixed = WorldSpec(seed=seed, style=next(iter(styles)))
+            self.assertEqual(sample(fixed, self.records, random.Random(seed)), (topology, theme, picks))
+        self.assertEqual(seen, set(STYLES))
+
+    def test_plains_pool_merges_templates_without_relabeling_the_library(self):
+        self.assertEqual(set(STYLES), {"desert", "plains", "snowy", "taiga"})
+        self.assertEqual(len(STYLES), 4)
+        original = {r["template_id"]: (r["style"], tuple(r["keywords"]), r["structure_path"])
+                    for r in self.records}
+        pool = list(templates_for_generation(self.records))
+        self.assertEqual([r["template_id"] for r in pool], list(original))
+        for r in pool:
+            source, _, path = original[r["template_id"]]
+            self.assertEqual(r["structure_path"], path)
+            if source in ("plains", "savanna"):
+                self.assertEqual(r["style"], "plains")
+                self.assertIn("plains", r["keywords"])
+                self.assertNotIn("savanna", r["keywords"])
+                self.assertNotIn("savanna", r["suitable_environments"])
+            else:
+                self.assertEqual(source, r["style"])
+        spec = WorldSpec(seed=42, style="plains")
+        _, _, picks = sample(spec, self.records, random.Random(spec.seed))
+        self.assertEqual({p.record["style"] for p in picks}, {"plains"})
+        self.assertEqual({original[p.record["template_id"]][0] for p in picks if not p.prop},
+                         {"plains", "savanna"})
+        self.assertEqual(original, {r["template_id"]: (r["style"], tuple(r["keywords"]), r["structure_path"])
+                                    for r in self.records})
+
+    def test_savanna_alias_and_quotas(self):
+        quotas = {"plains": 2, "savanna": 1}
+        spec = WorldSpec(seed=42, style="savanna", quota=quotas)
+        self.assertEqual(spec.style, "plains")
+        self.assertEqual(spec.quota, {"plains": 3})
+        self.assertEqual(quotas, {"plains": 2, "savanna": 1})
+        _, _, picks = sample(spec, self.records, random.Random(42))
+        self.assertGreaterEqual(sum("plains" in p.record["keywords"] for p in picks), 3)
+        old = [r for r in self.records if r["style"] == "savanna"]
+        _, _, picks = sample(WorldSpec(seed=11, style="plains", building_count=5, quota={"house": 2},
+                                      all_templates=True),
+                             old, random.Random(11))
+        self.assertEqual({p.record["style"] for p in picks}, {"plains"})
+
     def test_all_modes_respect_one_style_including_landmarks_and_props(self):
         for theme, style, seed in product(("auto", "single_style", "frontier_abandoned",
                                            "landmark_expedition"), (*STYLES, "savanna", None), range(8)):
@@ -48,6 +123,26 @@ class LayoutTests(unittest.TestCase):
                 self.assertTrue(styles <= set(STYLES))
                 if style:
                     self.assertEqual(styles, {spec.style})
+
+    def test_single_style_quota_never_borrows_other_styles(self):
+        # The park bench exists only in the full library.
+        spec = WorldSpec(seed=34, quota={"hospital": 2, "windmill": 2, "park_bench": 1},
+                         all_templates=True)
+        _, _, picks = sample(spec, self.records, random.Random(spec.seed))
+        self.assertEqual({p.record["style"] for p in picks}, {"plains"})
+        for key, count in spec.quota.items():
+            self.assertGreaterEqual(sum(key in p.record["keywords"] for p in picks), count)
+        with self.assertRaisesRegex(ValueError, "quota 'windmill'"):
+            self.draw(seed=34, style="snowy", quota={"windmill": 1})
+
+    def test_reviewed_quota_stays_in_one_style(self):
+        spec = WorldSpec(seed=34, quota={"hospital": 2, "windmill": 2})
+        _, _, picks = sample(spec, self.records, random.Random(spec.seed))
+        self.assertEqual({p.record["style"] for p in picks}, {"plains"})
+        for key, count in spec.quota.items():
+            self.assertGreaterEqual(sum(key in p.record["keywords"] for p in picks), count)
+        with self.assertRaisesRegex(ValueError, "park_bench"):
+            self.draw(seed=34, quota={"park_bench": 1})
 
     def test_no_mixed_style_or_conflicting_quota_in_other_modes(self):
         with self.assertRaisesRegex(ValueError, "mixed_style"):
@@ -183,6 +278,15 @@ class LayoutTests(unittest.TestCase):
                 self.assertEqual({b["district"] for b in buildings}, {zone})
                 self.assertTrue(any(b["worldgen_tier"] == "prop" for b in buildings))
 
+    def test_building_gap_default_and_override(self):
+        self.assertEqual(WorldSpec(seed=17).building_gap, 4)
+        with self.assertRaisesRegex(ValueError, "building_gap"):
+            WorldSpec(seed=17, building_gap=3)
+        buildings, _, _ = self.draw(seed=17, building_count=20, building_gap=5)
+        main = [b["footprint_xz"] for b in buildings if b["worldgen_tier"] != "prop"]
+        for a, b in combinations(main, 2):
+            self.assertFalse(overlaps(a, b, 5))
+
     def test_topologies(self):
         for seed in (17, 20261210):
             for topology in TOPOLOGIES:
@@ -268,6 +372,14 @@ class LayoutTests(unittest.TestCase):
                 self.assertTrue(corners <= points)
                 self.assertNotIn((0, 0), points)
 
+    def test_single_style_plaza_keeps_town_center(self):
+        for count in (1, 10, 11, 25, 26, 45, 46, 60):
+            with self.subTest(count=count):
+                buildings, _, _ = self.draw(seed=42, topology="plaza_grid", building_count=count,
+                                             theme="single_style", style="plains", all_templates=True)
+                self.assertEqual(buildings[0]["subcategory"], "town_center")
+                self.assertEqual({b["style"] for b in buildings}, {"plains"})
+
     def test_plaza_grid_perimeter_and_connectivity(self):
         for count in (1, 10, 11, 25, 26, 45, 46, 60):
             with self.subTest(count=count):
@@ -275,7 +387,8 @@ class LayoutTests(unittest.TestCase):
                 buildings, roads, spawn = self.draw(seed=42, topology="plaza_grid", building_count=count,
                                                     all_templates=True)
                 self.assertEqual(sum(b["worldgen_tier"] != "prop" for b in buildings), count)
-                self.assertEqual(buildings[0]["subcategory"], "town_center")
+                styles = {b["style"] for b in buildings if b["worldgen_tier"] != "prop"}
+                self.assertEqual(len(styles), 1)
                 network = {tuple(n["world_pos"]): set() for n in roads["nodes"]}
                 for s in roads["segments"]:
                     a, b = map(tuple, s["centerline"])

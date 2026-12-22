@@ -7,7 +7,6 @@ dataset/
 ├── index.jsonl
 ├── worlds/world_000001/
 │   ├── manifest.json
-│   ├── walkable_map.json
 │   ├── voxels.npz
 │   └── save/
 │       ├── level.dat
@@ -31,11 +30,17 @@ dataset/
 
 `dataset/.staging/maps/<地图名>/` 保存采集前的地图、候选路线和指令。暂存文件不会自动写入训练索引。
 
+### 地标复核
+
+体素模式生成的 `instruction.json` 在每句的 `landmark_mentions` 中保存预测可见的路线下标闭区间。采集时用 `states.jsonl` 的实际位置、偏航角、俯仰角，以及采集分辨率和视场角重新投影。每次录制独立保存 `alignment.json` 的 `landmark_visibility`。其中 `visible_frame_spans` 为帧号半开区间，转向参照严格截止于到达转向点之前。`best_frame` 提供抽查帧号与可见采样点的像素包围框 `[x0, y0, x1, y1)`，该框只覆盖采样点。
+
+`validation.json` 的 `landmark_quality` 汇总达到可见比例的地标数、连续可见行程达标数和转向前可见数。可见行程不足的事件列在 `review_event_ids` 中，留待抽查。复验会重新计算并比对这些记录。结果表示参考执行者视点下的几何证据，不能证明模型看到了这些帧或认出了建筑。旧指令、仅语义模式均不要求这些字段。
+
 编号在每个数据集内从 1 开始分配。原始世界、路线和指令编号在 `capture.json` 的 `source` 中。请按索引关联，避免根据编号相同推断关系。数据集整体移动后仍可读取。
 
 ## 首次采集
 
-在仓库根目录运行。源地图目录应包含存档、地图清单、体素和可通行地图。实时采集还需要已生成的路线与指令，以及已配置好的 MineStudio 环境。默认写入仓库根目录的 `dataset/`，允许已有 `.staging/`。省略 `--route-id` 会采集该地图的全部路线。
+在仓库根目录运行。源地图目录应包含存档、地图清单和体素。源世界 ID 取目录名。旧数据集多出的二维地图会被忽略，新建或合并数据集时不再写入。实时采集还需要已生成的路线与指令，以及已配置好的 MineStudio 环境。默认写入仓库根目录的 `dataset/`，允许已有 `.staging/`。省略 `--route-id` 会采集该地图的全部路线。
 
 ```bash
 MINESTUDIO_GPU_RENDER=1 xvfb-run -a python -m mcvln.capture --map-dir dataset/.staging/maps/map_42 --route-id route_000006 --variant-id 0
@@ -46,7 +51,7 @@ python -m mcvln.dataset verify
 
 ## 障碍与通过记录
 
-世界清单的 `road_network.obstacles` 固定方块位置，`walkable_map.json` 中占用格保持不可走。`route.json` 中的 `path_world` 是用于特征点和句子对齐的道路中心线。仅与世界清单及行进方向核对通过的 `obstacles[].path_index` 可以引用占用的中心格。复现实走轨迹请读取采集的 `states.jsonl`。
+世界清单的 `road_network.obstacles` 记录障碍占位。每个世界先核对体素和存档，再复用建筑占地、道路与障碍信息验收路线。`route.json` 中的 `path_world` 是用于特征点和句子对齐的道路中心线。仅与世界清单及行进方向核对通过的 `obstacles[].path_index` 可以引用占用的中心格。复现实走轨迹请读取采集的 `states.jsonl`。
 
 绕行标签 `side` 为 `left`、`right` 或 `either`，`reference_side` 是专家实际应走的一侧。跳跃的两项均为 `null`。左右相对于当前行进方向。带障碍的指令用 `obstacle_hint` 标记是否明示。相同中心线的不同绕行标签和提示开关可分别入库，划分数据时仍在同一集合。
 
@@ -92,4 +97,4 @@ print(sample["capture_dir"] / "frames" / "000000.png")
 print(sample["alignment"]["sentences"][0]["frame_span"])
 ```
 
-`states.jsonl` 中的 `image_path` 相对于当前采集目录。验收会检查世界存档、体素、可通行地图、参考路径、指令区间、帧和动作、索引引用及数据划分。新批次默认先把全部样本编号放入 `train.json`，其余三个列表为空。正式划分后重新运行 `verify`。每个样本只分配一次，同一路线的多次采集留在同一集合。`val_seen` 使用训练世界中的其他路线，`val_unseen` 和 `test` 使用相互独立且训练时未见过的世界。
+`states.jsonl` 中的 `image_path` 相对于当前采集目录。验收会检查世界存档、体素、清单、参考路径、指令区间、帧和动作、索引引用及数据划分。新批次默认先把全部样本编号放入 `train.json`，其余三个列表为空。正式划分后重新运行 `verify`。每个样本只分配一次，同一路线的多次采集留在同一集合。`val_seen` 使用训练世界中的其他路线，`val_unseen` 和 `test` 使用相互独立且训练时未见过的世界。

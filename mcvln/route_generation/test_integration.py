@@ -5,8 +5,7 @@ import unittest
 
 import numpy as np
 
-from . import RouteConfig, build_road_graph, extract_and_validate_anchors, generate_routes
-from ..navigation import NavigationGeometry
+from . import NavigationGeometry, RouteConfig, build_road_graph, extract_and_validate_anchors, generate_routes
 
 
 class MapIntegrationTests(unittest.TestCase):
@@ -14,10 +13,6 @@ class MapIntegrationTests(unittest.TestCase):
         temp = TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.directory = Path(temp.name)
-        self.map_data = dict(world_id=self.directory.name, origin=[-4, 13, -8],
-                             width=5, length=3, grid=[[1] * 5 for _ in range(3)])
-        self.map_path = self.directory / "walkable_map.json"
-        self.map_path.write_text(json.dumps(self.map_data))
         nodes = [dict(node_id=str(i), world_pos=[-4 + i * 2, 13, -7]) for i in range(3)]
         segments = []
         for i in range(2):
@@ -28,8 +23,18 @@ class MapIntegrationTests(unittest.TestCase):
         manifest = dict(world=dict(feet_y=13, bounds=dict(min=[-4, 0, -8], size=[5, 32, 3])),
                         road_network=dict(nodes=nodes, segments=segments))
         (self.directory / "manifest.json").write_text(json.dumps(manifest))
-        self.config = RouteConfig.from_map_dir(self.directory, num_routes=1, min_steps=4, seed=42,
-                                               min_landmark_decisions=0, min_landmark_dependent_junctions=0)
+        self.config = RouteConfig.from_map_dir(
+            self.directory, num_routes=1, min_steps=4, seed=42,
+            min_landmark_decisions=0, min_landmark_dependent_junctions=0)
+
+    def test_landmark_limits(self):
+        default = RouteConfig.from_map_dir(self.directory)
+        self.assertEqual(default.min_landmark_decisions, 2)
+        self.assertEqual(default.min_landmark_dependent_junctions, 1)
+        for field in ("min_landmark_decisions", "min_landmark_dependent_junctions"):
+            for value in (-1, 1.5, True):
+                with self.subTest(field=field, value=value), self.assertRaises(ValueError):
+                    RouteConfig.from_map_dir(self.directory, **{field: value})
 
     def test_route_length_defaults_and_overrides(self):
         default = RouteConfig.from_map_dir(self.directory)
@@ -37,24 +42,38 @@ class MapIntegrationTests(unittest.TestCase):
         custom = RouteConfig.from_map_dir(self.directory, min_steps=400, max_steps=500)
         self.assertEqual((custom.min_steps, custom.max_steps), (400, 500))
 
-    def test_json_outputs_and_legacy_npy(self):
+    def test_manifest_only_and_stale_files_are_ignored(self):
         result = generate_routes(self.config)
         routes = json.loads(result.routes_path.read_bytes())["routes"]
         self.assertEqual(json.loads(result.report_path.read_bytes())["generated_routes"], 1)
         self.assertEqual(routes[0]["num_steps"], 4)
         self.assertEqual(routes[0]["path_world"], [[x - 4, 13, z - 8] for x, z in routes[0]["path_grid"]])
-        # A stale walkability export must not change manifest-based routes.
-        self.map_path.unlink()
-        np.save(self.directory / "walkable_map.npy", np.zeros((3, 5), dtype=np.uint8))
+        for name in ("walkable_map.json", "voxels.npz"):
+            stale = self.directory / name
+            self.assertFalse(stale.exists())
+            stale.write_bytes(b"invalid")
         self.assertEqual(generate_routes(self.config).routes, routes)
+        for name in ("walkable_map.json", "voxels.npz"):
+            self.assertEqual((self.directory / name).read_bytes(), b"invalid")
+
+    def test_stale_walkability_grid_is_ignored(self):
+        original = generate_routes(self.config).routes
+        np.save(self.directory / "walkable_map.npy", np.zeros((3, 5), dtype=np.uint8))
+        self.assertEqual(generate_routes(self.config).routes, original)
 
     def test_mismatched_metadata(self):
-        for key, value in (("origin", [0, 13, 0]), ("world_id", "other"), ("feet_y", 4)):
+        for key, value in (("origin", (0, 13, 0)), ("world_id", "other"), ("feet_y", 4)):
             with self.subTest(key=key):
                 config = RouteConfig.from_map_dir(self.directory)
                 setattr(config, key, value)
                 with self.assertRaises(ValueError):
                     generate_routes(config)
+        path = self.directory / "manifest.json"
+        manifest = json.loads(path.read_bytes())
+        manifest["world"]["bounds"]["size"][0] = 4
+        path.write_text(json.dumps(manifest))
+        with self.assertRaisesRegex(ValueError, "outside world bounds"):
+            generate_routes(self.config)
 
     def test_path_cannot_detour_outside_segment_bounds(self):
         path = self.directory / "manifest.json"
@@ -100,16 +119,16 @@ class MapIntegrationTests(unittest.TestCase):
             dict(id="front", is_primary=True, approach_world_pos=[-4, 13, -7]),
             dict(id="side", is_primary=False, role="street_connection", approach_world_pos=[0, 13, -9]),
         ])]
-        manifest["world"]["bounds"].update(min=[-4, 0, -9], size=[5, 32, 4])
-        grid = NavigationGeometry(manifest)
+        manifest["world"]["bounds"] = dict(min=[-4, 0, -9], size=[5, 32, 4])
+        geometry = NavigationGeometry(manifest)
         origin = (-4, 13, -9)
-        anchors = extract_and_validate_anchors(manifest, grid, origin, 13).anchors
+        anchors = extract_and_validate_anchors(manifest, geometry, origin, 13).anchors
         side = "building:hall:entrance:side"
-        graph = build_road_graph(manifest, anchors, grid, origin, 13, max_connector_distance=2)
+        graph = build_road_graph(manifest, anchors, geometry, origin, 13, max_connector_distance=2)
         self.assertEqual({edge.road_segment_id for edge in graph.adjacency[side]}, {"1"})
         manifest["buildings"][0]["footprint_xz"] = dict(min=[-2, -8], max=[0, -8])
-        grid = NavigationGeometry(manifest)
-        graph = build_road_graph(manifest, anchors, grid, origin, 13, max_connector_distance=2)
+        geometry = NavigationGeometry(manifest)
+        graph = build_road_graph(manifest, anchors, geometry, origin, 13, max_connector_distance=2)
         self.assertNotIn(side, graph.anchors)
         self.assertEqual([item.anchor_id for item in graph.skipped_entrances], [side])
         self.assertEqual(graph.issues, [])

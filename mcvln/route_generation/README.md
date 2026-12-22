@@ -2,13 +2,12 @@
 
 ## 1. 模块目标
 
-`route_generation` 根据 Minecraft
-世界的结构化语义信息和二维物理可通行地图，生成具有明确导航语义的长距离路线。
+`route_generation` 只读取经过世界生成器验收的 `manifest.json`，生成具有明确导航语义的长距离路线。
 
 第一版采用**特征锚点图 + 随机图遍历 + 实际路径展开**的方案：
 
 1.  从 `manifest.json` 提取建筑入口、道路交叉点、道路连接点等候选锚点。
-2.  使用 `walkable_map.json` 验证锚点位置及道路连接是否真实可通行。
+2.  用世界边界、建筑占地、道路范围和已登记障碍验证锚点与道路连接。
 3.  将有效锚点作为图顶点，将经过验证的道路连接作为图边。
 4.  在锚点图上选择起点和终点，使用反向 BFS 或 Dijkstra
     计算到终点的剩余距离。
@@ -20,26 +19,11 @@
 
 ## 2. 输入数据
 
-本模块读取同一次世界生成任务的配套产物，不得混用不同生成批次的数据。
+### 2.1 世界与坐标
 
-``` text
-demo/
-├── world/                  # Minecraft 世界存档
-├── voxels.npz              # 命令行补建可通行地图时读取
-├── manifest.json           # 建筑、入口和道路语义信息
-└── walkable_map.json        # 二维可通行地图
-```
+地图目录只需包含 `manifest.json`。`world_id` 取目录名，原点为 `[min_x, feet_y, min_z]`。`path_grid` 是路线中每一步的局部坐标序列，无需生成全图矩阵。旧目录中的二维地图会被忽略，原文件保持不动。
 
-### 2.1 `walkable_map.json`
-
-二维矩阵采用 `grid[z][x]` 约定：
-
--   `1`：该位置满足当前版本的物理可通行规则。
--   `0`：该位置不可通行。
-
-标准输入为同一地图目录中的 `walkable_map.json` 和 `manifest.json`。按地图目录加载时，`world_id` 应等于目录名。加载器依据清单核对 `origin=[min_x, feet_y, min_z]` 和地图尺寸。`grid` 有 `length` 行（Z），每行有 `width` 列（X）。
-
-如需读取旧版 `.npy` 网格，可在 Python 中显式构造 `RouteConfig`，传入网格和清单路径，并提供 `world_id`、`origin`、`feet_y`。
+生成器在发布世界前核对路面、入口、障碍占位和净空。路线采样信任这份清单。手动改过存档或清单时，先在 `mcvln/world_generation/` 下运行 `python -m generation verify-map --map-dir <地图绝对路径>`，确保清单、体素与存档一致。地标可见性和数据集验收仍使用 `voxels.npz`。
 
 坐标转换：
 
@@ -92,7 +76,7 @@ route_generation/
 ├── __init__.py
 ├── config.py          # 路线生成参数
 ├── anchors.py         # 候选锚点提取、验证与采样
-├── road_graph.py      # 构建物理验证后的锚点连接图
+├── road_graph.py      # 构建几何验证后的锚点连接图
 ├── long_route.py      # 随机图遍历、路径展开与完整路线生成
 └── README.md          # 模块说明
 ```
@@ -104,7 +88,7 @@ route_generation/
 
   `config.py`                         管理输入路径、地图元数据、路线长度范围、随机种子、采样上限等参数。
 
-  `anchors.py`                        提取建筑入口、道路交叉点、支路连接点和道路端点；转换坐标并验证物理可通行性。
+  `anchors.py`                        提取建筑入口、道路交叉点、支路连接点和道路端点；转换坐标并验证场景几何约束。
 
   `road_graph.py`                     将有效锚点作为顶点，将真实道路连接作为边；验证连接并记录道路
                                       ID、距离和对应的网格路径或路径计算信息。
@@ -152,7 +136,7 @@ route_generation/
 
   `distance`                          对应连接在参考路径上的网格步数。
 
-  `walkable`                          连接是否通过物理可通行性验证。
+  `walkable`                          连接是否通过场景几何约束验证。
 
   `path_grid` 或路径引用              该边对应的网格路径，或可用于按需计算路径的信息。
   --------------------------------------------------------------------------------------
@@ -165,9 +149,7 @@ route_generation/
 ## 5. 核心生成流程
 
 ``` text
-walkable_map.json                 manifest.json
-       |                              |
-       +---------------+--------------+
+                  manifest.json
                        |
                        v
              1. 读取并校验输入
@@ -220,16 +202,14 @@ walkable_map.json                 manifest.json
 3.  对应网格位置为可通行位置。
 4.  能够通过合法路径接入对应道路区域。
 
-仅仅检查某个位置的地图值为 `1`，不能证明它与道路连通。
+空地上的锚点还要通过道路连通性检查。
 
 对于入口，优先使用
 `approach_world_pos`。如果该位置不可通行，可以在入口外侧的有限范围内搜索候选站立位置，但搜索范围和方向必须受入口朝向、建筑边界及道路区域约束；不能随意将入口移动到附近任意空地。
 
 ### 5.2 构建锚点连接图
 
-`road_graph.py` 根据 `manifest.json`
-中的道路节点和道路段构建语义拓扑，再使用 `walkable_map.json`
-验证每条连接。
+`road_graph.py` 从道路节点和道路段构建拓扑。`NavigationGeometry(manifest)` 根据闭区间占地和已登记障碍判断位置是否可用，供 `extract_and_validate_anchors` 和 `build_road_graph` 的 `geometry` 参数使用。
 
 道路中心线和道路宽度用于确定候选道路区域。参考路径按四邻接网格展开。障碍世界中的虚拟中心格见第 5.5 节。
 
@@ -239,7 +219,7 @@ walkable_map.json                 manifest.json
 
 首先选择起点 (S)、终点 (T)，并设置总长度预算 (B)。
 
-在经过物理验证的无向路网上，从终点 (T) 用 Dijkstra 计算最少剩余步数，用 BFS 计算最少剩余边数。两项结果按地图和目标锚点缓存。它们给出搜索下界，具体走法还须通过已访问位置检查。
+在经过几何验证的无向路网上，从终点 (T) 用 Dijkstra 计算最少剩余步数，用 BFS 计算最少剩余边数。两项结果按地图和目标锚点缓存。它们给出搜索下界，具体走法还须通过已访问位置检查。
 
 设当前锚点为 (u)，候选邻点为 (v)，边权为 (w(u,v))，剩余预算为
 (B_r)，则只考虑满足下式的候选点：
@@ -291,9 +271,9 @@ A -> (x1,z1) -> (x2,z1) -> B
 
 先在世界生成阶段选择 `bypass`、`jump` 或 `mixed`。本模块读取 `road_network.obstacles`，在已有道路中选路线。世界没有障碍时无法满足要求经过障碍的参数。
 
-- `normal` 和 `detour` 都可经过固定障碍。`detour` 控制全程长度与最短路的比值，`bypass_side` 控制遇到木柱时从哪一侧通过。这两个参数互相独立。
-- 规划时保留真实可通行地图。核对清单、方块占位和进出空间后，在内存中的规划副本上仅恢复障碍中心一格。中心前后各需至少 7 格直线，木柱旁所选一侧在中心及前后各 4 格均须可走。找不到指定侧时搜索其他走法。
-- `path_grid`、`path_world` 和转弯间隔均按参考中心线计算。木柱旁的横移和跨栏时的高度变化由采集模块执行，实际位置见 `states.jsonl`。绕柱不增加路口转弯或特征点。
+- `normal` 和 `detour` 都可经过固定障碍。`detour` 控制全程长度与最短路的比值，`bypass_side` 控制绕行时从哪一侧通过。这两个参数互相独立。
+- 障碍占位禁止站立。经过障碍时，只有已登记的中心格可作为参考路径中的虚拟点。中心前后各需至少 7 格直线，绕行时所选一侧在中心及前后各 4 格均须可走。找不到指定侧时搜索其他走法。
+- `path_grid`、`path_world` 和转弯间隔均按参考中心线计算。绕行时的横移和跳跃时的高度变化由采集模块执行，实际位置见 `states.jsonl`。绕过障碍不增加路口转弯或特征点。
 - 只给经过障碍的路线写入 `obstacles` 列表。按经过顺序保存清单中的障碍信息、从零开始的 `path_index`、前进方向 `direction=[dx,dz]`、约束 `side` 和专家演示侧 `reference_side`。向 +Z 前进时，左侧为 +X，右侧为 −X。跨栏的两个侧别均为 `null`。
 - 数量与类型按去程筛选。原路返回时按相反顺序经过同一组障碍，左右互换以保持实际通过位置不变，`either` 保持不变。提示开关由指令模块控制。
 
@@ -307,7 +287,7 @@ A -> (x1,z1) -> (x2,z1) -> B
   锚点顺序       与锚点图遍历结果一致。
   锚点重复       第一版默认不重复访问锚点。
   地图边界       所有网格坐标都在地图范围内。
-  物理通行       普通位置必须可通行，已验证的障碍中心按第 5.5 节处理。
+  路径通行       普通位置必须可通行，已验证的障碍中心按第 5.5 节处理。
   相邻移动       每一步只允许四方向相邻移动。
   网格重复访问   第一版默认不重复访问网格位置。
   道路约束       每条边的展开路径位于对应道路或入口连接区域内。
@@ -433,7 +413,6 @@ demo/
 
   参数                            含义
   ------------------------------- -------------------------------------------------
-  `map_path`                      `walkable_map.json` 路径。
   `manifest_path`                 `manifest.json` 路径。
   `origin`                        地图世界坐标原点。
   `world_id`                      世界唯一标识。
@@ -449,11 +428,23 @@ demo/
   `route_mode`                    普通导航 `normal`（默认）或主动绕行 `detour`。
   `min_turn_gap`                  普通导航相邻转弯最小间隔，默认 8 格。
   `max_local_detour`              普通路线局部绕行比上限，也用作主动绕行全程比的严格下界，默认 1.3。
+  `min_landmark_decisions`        每条去程的地标转向决策下限，默认 2。
+  `min_landmark_dependent_junctions` 其中需用建筑区分同向转弯位置的下限，默认 1。
   `min_obstacles`                 去程障碍数下限，默认 0。
   `max_obstacles`                 去程障碍数上限，默认不限。设为 0 可在障碍世界中选无障碍路线。
   `required_obstacles`            每种至少遇到一次，可选 `bypass`、`jump` 或两者，默认不指定。
-  `bypass_side`                   `left`、`right`、`either`（默认，允许任一侧）、`random`（按种子为每个木柱确定一侧）。
+  `bypass_side`                   `left`、`right`、`either`（默认，允许任一侧）、`random`（按种子为每个绕行障碍确定一侧）。
   `output_dir`                    路线输出目录。
+
+### 地标决策下限
+
+每个去程路口最多计一次。地标必须由指令规划器选中、能唯一指称，且对应有选择的左转或右转。沿途确认、终点、强制弯道和返程均不计。建筑选路是这些决策的子集。沿当前道路继续直行还要有能同向转弯的其他路口，目标建筑距当前路口不超过 6 格，其他候选路口旁 6 格内不能有同名建筑。道路发生弯折或中断时停止查找。建筑按清单的 `complete_building` 分类识别，车辆、雕塑等道具不能满足建筑下限。
+
+路线生成只读取 `manifest.json`。`routes.json` 中的 `landmark_requirements` 保存下限，`landmark_preview` 保存预估次数及各转向位置、建筑 ID 和备选路口 ID。`generation_report.json` 汇总下限和拒绝原因。找不到足够的路线时保留未完成批次，不自动降低要求。两项同时设为 `0` 可关闭筛选，命令行参数为 `--min-landmark-decisions 0 --min-landmark-dependent-junctions 0`。
+
+报告中的 `sampling_config` 记录长度、锚点、障碍、采样上限、地标下限等实际参数。`sampling_digest` 用于核对清单、采样参数和路线是否仍然配套。请将 `routes.json` 和 `generation_report.json` 一起保留。
+
+指令生成会核对每个语言版本。因遮挡或措辞导致地标数量不足时，程序按原约束补采失败路线，并将配套结果发布到新批次。详见[指令验收后的自动补采](../instruction/README.md#指令验收后的自动补采)。
 
 ## 9. 模块调用接口
 
@@ -463,7 +454,7 @@ demo/
 python -m mcvln.route_generation --map-dir dataset/.staging/maps/map_42 --num-routes 10 --seed 42
 ```
 
-在已生成的混合障碍世界中，选择每条经过 2 至 5 个障碍、两种类型均有、木柱从左侧绕过的路线。
+在已生成的混合障碍世界中，每条路线要求经过 2 至 5 个障碍，两种类型均有。遇到 `bypass` 类障碍时统一从左侧绕过。
 
 ```shell
 python -m mcvln.route_generation --map-dir dataset/.staging/maps/map_42 --num-routes 5 --min-steps 100 --max-steps 150 --min-obstacles 2 --max-obstacles 5 --required-obstacles bypass jump --bypass-side left
@@ -471,9 +462,9 @@ python -m mcvln.route_generation --map-dir dataset/.staging/maps/map_42 --num-ro
 
 障碍相关参数与各路线障碍数写入 `generation_report.json`。路线不足时返回失败状态，已生成的部分结果保存在该批次目录，默认批次保持不变。
 
-在仓库的 `mcvln/` 目录运行时，入口为 `python -m route_generation`，示例地图的相对路径为 `../dataset/.staging/maps/map_42`。命令优先读取 `walkable_map.json`。缺少该文件时，自动调用项目中的 `walkable_map` 从 `voxels.npz` 和 `manifest.json` 生成。终端打印本次路线和报告的实际路径，报告中的 `generated_routes` 是实际生成数。
+在仓库的 `mcvln/` 目录运行时，入口为 `python -m route_generation`，示例地图的相对路径为 `../dataset/.staging/maps/map_42`。命令直接读取清单并打印本次路线和报告的实际路径。报告中的 `generated_routes` 是实际生成数。
 
-直接调用 Python 接口前，先用可通行模块生成 `walkable_map.json`。`RouteConfig.from_map_dir` 从目录名和清单取得地图元数据，`generate_routes` 读取已有网格。以下示例同样从仓库根目录运行。
+Python 调用请使用 `RouteConfig.from_map_dir`。手动构造 `RouteConfig` 时移除原来的 `map_path` 参数，单独的旧版 `.npy` 网格不再是路线输入。以下示例从仓库根目录运行。
 
 ```python
 from mcvln.route_generation import RouteConfig, generate_routes
@@ -490,10 +481,9 @@ print(result.routes_path, result.report_path)
 | 模块 | 输入 | 默认输出（采集前均相对地图目录） |
 | --- | --- | --- |
 | `world_generation` | 模板库、生成参数 | `world/`、`voxels.npz`、`manifest.json` |
-| `walkable_map` | `voxels.npz`、`manifest.json` | `walkable_map.json` |
-| `route_generation` | `walkable_map.json`、`manifest.json` | 每次新建 `routes/batch_000001/` 等编号目录，保存 `routes.json` 和 `generation_report.json` |
+| `route_generation` | `manifest.json` | 每次新建 `routes/batch_000001/` 等编号目录，保存 `routes.json` 和 `generation_report.json` |
 | `instruction` | `manifest.json`、选中批次的 `routes.json` | 同一批次下的 `instructions/instructions.json`（英文导航指令） |
-| `capture` | 地图元信息、体素、可通行地图、`world/`、路线和指令 | [数据集](../dataset/README.md)的 `dataset/index.jsonl`、共享世界、参考路线与采集结果 |
+| `capture` | 地图清单、体素、`world/`、路线和指令 | [数据集](../dataset/README.md)的 `dataset/index.jsonl`、共享世界、参考路线与采集结果 |
 
 将同一个地图目录传给[指令生成模块](../instruction/README.md)，即可根据路线锚点、逐段步数和世界坐标生成英文导航指令。
 
@@ -502,7 +492,7 @@ print(result.routes_path, result.report_path)
 建议逐个文件实现和测试：
 
 1.  `config.py`：确定输入路径、地图元数据、长度预算、随机种子和输出参数。
-2.  `anchors.py`：解析 manifest，提取候选锚点并验证坐标和物理可达性。
+2.  `anchors.py`：解析 manifest，提取候选锚点并验证坐标和道路可达性。
 3.  `road_graph.py`：根据道路拓扑建立锚点图，验证每条边并确定边权和路径表示。
 4.  `long_route.py`：实现起终点采样、反向 BFS /
     Dijkstra、随机遍历、边路径展开、失败重采样和全局验收。
@@ -513,13 +503,13 @@ print(result.routes_path, result.report_path)
 
 ## 12. 当前版本边界
 
-第一版沿用当前 `walkable_map` 的能力边界：
+当前生成器支持以下导航条件。
 
 -   固定高度地面导航。
 -   四方向移动。
--   支持已登记的单格高木栏跳跃和双格高木柱绕行。暂不支持自由跳跃、游泳、攀爬和多层建筑导航。
+-   支持跳过已登记的单格高横排障碍和绕过路中央的单列障碍。暂不支持自由跳跃、游泳、攀爬和多层建筑导航。
 -   不处理复杂方块碰撞形状。
--   道路拓扑以世界生成模块输出为先验，最终以物理可通行地图验证为准。
+-   世界生成和数据集入库时校验真实体素与存档，规划阶段仅使用清单。
 
 后续可扩展不同场景布局、道路类型、地标类型、路线长度档位及更复杂的移动能力，但需要同步升级输入格式、路线约束和验收规则。
 

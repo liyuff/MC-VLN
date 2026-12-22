@@ -7,7 +7,7 @@ from ..navigation import NavigationGeometry
 
 from .anchors import Anchor
 from .config import RouteConfig
-from .long_route import _search_anchor_path, _turn_issue, _turns, _validate_route
+from .long_route import _search_anchor_path, _short_start_t, _turn_issue, _turns, _validate_route
 from .road_graph import RoadEdge, RoadGraph
 
 
@@ -39,13 +39,27 @@ def graph_for(points, shortcut=False):
 
 class JunctionTests(unittest.TestCase):
     def setUp(self):
-        self.grid = NavigationGeometry(dict(
-            world=dict(feet_y=5, bounds=dict(min=[0, 0, 0], size=[50, 16, 50])),
-            road_network={}))
+        self.geometry = NavigationGeometry(dict(
+            world=dict(feet_y=5, bounds=dict(min=[0, 0, 0], size=[50, 16, 50])), road_network={}))
 
     def search(self, graph, **options):
-        return _search_anchor_path(graph, self.grid, "0", str(len(graph.anchors)-1),
+        return _search_anchor_path(graph, self.geometry, "0", str(len(graph.anchors)-1),
                                    config(**options), random.Random(7), 100)
+
+    def test_only_head_on_t_before_six_blocks_is_rejected(self):
+        center = (10, 10)
+        exits = {center: frozenset({(-1, 0), (0, -1), (0, 1)})}
+        for distance in (4, 5, 6, 7):
+            approach = line((10-distance, 10), center)
+            for z in (9, 11):
+                self.assertEqual(_short_start_t(approach + ((10, z),), exits), distance < 6)
+            self.assertFalse(_short_start_t(approach, exits))  # Goal at the T.
+        side = line((10, 6), center) + ((9, 10),)
+        self.assertFalse(_short_start_t(side, exits))
+        path = line((6, 10), center) + ((10, 11),)
+        for other in ({(-1, 0), (0, 1)}, exits[center] | {(1, 0)}, {(-1, 0), (0, 1), (1, -1)}):
+            self.assertFalse(_short_start_t(path, {center: frozenset(other)}))
+        self.assertFalse(_short_start_t(((6, 9),) + path, exits))  # After an earlier bend.
 
     def test_joint_turns_count_across_short_straight_edges(self):
         for gap in (7, 8):
@@ -83,7 +97,7 @@ class JunctionTests(unittest.TestCase):
             path = [(2, 2)]
             for edge in graph.edges[:3]:
                 path.extend(edge.path_grid[1:])
-            issue = _validate_route(list(graph.anchors), path, graph, self.grid, config())
+            issue = _validate_route(list(graph.anchors), path, graph, self.geometry, config())
             self.assertEqual(issue, None if depth == 3 else "excessive_local_detour")
             detour = self.search(graph, route_mode="detour")
             self.assertEqual(detour is not None, depth == 4)
@@ -93,7 +107,7 @@ class JunctionTests(unittest.TestCase):
 
     def test_inaccessible_shortcut_cannot_force_a_detour(self):
         graph = graph_for([(2, 2), (2, 6), (22, 6), (22, 2)], shortcut=True)
-        self.grid.footprints.append((10, 2, 10, 2))
+        self.geometry.footprints.append((10, 2, 10, 2))
         self.assertEqual(self.search(graph)[0], ["0", "1", "2", "3"])
         self.assertIsNone(self.search(graph, route_mode="detour"))
 

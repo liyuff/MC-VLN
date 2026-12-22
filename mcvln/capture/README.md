@@ -41,7 +41,7 @@ MINESTUDIO_GPU_RENDER=1 xvfb-run -a python -m mcvln.capture --map-dir dataset/.s
 | `map_dir/world/` | Java 世界存档，含 `level.dat` 和 `region/`。 |
 | `map_dir/routes/batch_000001/routes.json` | 完整路线，必须包含 `route_id` 和非空 `path_world`。 |
 | `map_dir/routes/batch_000001/instructions/instructions.json` | 同一批次的单程指令。 |
-| `map_dir/manifest.json`、`walkable_map.json`、`voxels.npz` | 世界与路线验收所需的地图数据，均在地图目录下。 |
+| `map_dir/manifest.json`、`map_dir/voxels.npz` | 世界与路线验收所需的地图数据，均在地图目录下。 |
 | `dataset/` | 仓库根目录下的正式数据集，与 `mcvln/` 并列。 |
 
 指定历史批次时，给采集命令加 `--routes-path routes/batch_000001/routes.json`，程序自动从该批次读取指令。指令另存时，再用 `--instructions-path` 指定对应文件。没有已完成批次时，沿用旧地图的 `map_dir/routes/routes.json` 和 `map_dir/instructions/`。
@@ -63,7 +63,7 @@ python -m mcvln.dataset verify ./dataset_demo
 
 要对比同一世界的左右绕行，保留地图，将第二条生成命令中的 `--bypass-side left` 改为 `right`，重新生成路线与指令，采集时加 `--append`。单程任务在指令和采集时都省略 `--return-to-start`。
 
-控制器只调整障碍前后 5 格内的横向目标。木柱按行进方向的左侧或右侧绕过，折返时左右互换，走同一条物理通道。距矮墙中心约 1.5 格时发出一次前进跳跃。指令隐藏障碍时专家仍走 `reference_side`。对齐文件的 `world_pos` 保留中心线坐标，偏移点另有 `motion_target`，实际脚部位置（含跳跃高度）以 `states.jsonl` 为准。
+控制器只调整障碍前后 5 格内的横向目标。遇到 `bypass` 类障碍时从行进方向的左侧或右侧绕过，折返时左右互换，走同一条物理通道。距 `jump` 类障碍中心约 1.5 格时发出一次前进跳跃。指令隐藏障碍时专家仍走 `reference_side`。对齐文件的 `world_pos` 保留中心线坐标，偏移点另有 `motion_target`，实际脚部位置（含跳跃高度）以 `states.jsonl` 为准。
 
 路线输入支持数组、带 `routes` 字段的封装以及单条路线字典。`world_id` 优先取路线，其次封装，最后取地图目录名。输入 instruction 使用现有 `schema_version=1` 的 `routes[].events` 与 `routes[].instructions` 格式；按 `(world_id, route_id)` 关联，使用 `--variant-id` 选取一份英文指令。
 
@@ -171,6 +171,7 @@ print(result.num_completed, result.num_instructions, result.index_path)
 | `--variant-id` | 0，选择对应编号的英文指令。 |
 | `--route-id` | 省略时全部路线，可重复指定多个 ID。 |
 | `--render-width` / `--render-height` | 640 / 360。 |
+| `--fov` | 垂直视场角，默认 100°。例如 `--fov 90`。MineStudio 会固定基础视场角，API 回放沿用已记录的角度，缺少角度记录的旧样本按 70° 回放。另行生成指令时可用 `--visibility-vertical-fov 90` 设置地标筛选的相机角度。 |
 | `--time-of-day` / `--weather` | 6000 / clear。 |
 | `--initial-pitch` | 0 度。 |
 | `--arrival-radius` / `--height-tolerance` | 0.20 / 0.75 方块。 |

@@ -130,6 +130,7 @@ class DatasetTests(unittest.TestCase):
         self.assertEqual({p.name for p in self.output.iterdir()},
                          {"worlds", "routes", "captures", "splits", "index.jsonl"})
         self.assertFalse(list(self.output.rglob("episode.json")))
+        self.assertFalse(list(self.output.rglob("walkable_map.json")))
         moved = self.output.rename(self.root / "moved")
         verify_dataset(moved)
         index = rows(moved / "index.jsonl")
@@ -148,6 +149,25 @@ class DatasetTests(unittest.TestCase):
         self.assertTrue((sample["world_dir"] / "save/level.dat").is_file())
         self.assertEqual(read(sample["world_dir"] / "manifest.json")["files"]["world_dir"], "save")
         self.assertEqual(read(self.map_dir / "manifest.json")["files"]["world_dir"], "world")
+
+    def test_legacy_grid_is_ignored_and_never_republished(self):
+        path = self.map_dir / "walkable_map.json"
+        path.write_bytes(b"stale")
+        self.live_batch("dataset", self.map_dir)
+        sample = load_sample(self.output, "episode_000001")
+        self.assertFalse((sample["world_dir"] / "walkable_map.json").exists())
+        self.assertEqual(path.read_bytes(), b"stale")
+        self.assertEqual(verify_dataset(self.output)["episodes"], 1)
+
+    def test_reject_path_through_declared_footprint(self):
+        self.live_batch("dataset", self.map_dir)
+        sample = load_sample(self.output, "episode_000001")
+        path = sample["world_dir"] / "manifest.json"
+        data = read(path)
+        data["buildings"] = [dict(footprint_xz=dict(min=[1, 0], max=[1, 0]))]
+        write(path, data)
+        with self.assertRaisesRegex(ValueError, "Invalid route point 1"):
+            verify_dataset(self.output)
 
     def test_same_local_route_id_in_two_worlds_and_repeated_recording(self):
         other = self.make_world("map_b", 43)

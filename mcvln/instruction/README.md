@@ -41,8 +41,42 @@ python -m mcvln.instruction --map-dir dataset/.staging/maps/map_42 --output-dir 
 
 例如直行经过右侧农场和左侧农场，默认可生成 “Walk straight past the farm on your right. Continue straight past the farm on your left.”。选择 decision 时可合为 “Continue straight past the farm on your right, then past the one on your left.”。两种表述使用相同的路线坐标和事件。
 
-生成时自动核对路线、事件及全部语言版本。任一条失败会终止整批写入，保留原文件。
-本模块直接读取 `manifest.json` 和路线数据。默认 `auto` 模式在场景包含建筑且地图目录有 `voxels.npz` 时读取体素并验证可见性，否则使用语义检查。需要强制验证可见性时指定 `--landmark-mode voxel`。
+生成时自动核对路线、事件及全部语言版本。完整路线批次的地标验收未达标时，自动补采失败路线。其他错误会终止整批写入，保留原文件。
+
+## 地标筛选和视线检查
+
+带 `landmark_requirements` 的路线默认要求去程至少 2 处地标决策，其中至少 1 处靠建筑区分同向转弯路口。指令生成重新计算每个语言版本的 `landmark_counts`，不直接采用路线预估。只有实际说出所选地标的转向句才算地标决策。对建筑选路，还需确认去掉建筑后只剩转向动作。内置的 “Turn left by the church.” 在前方另有左转路口、教堂只对应当前路口时符合条件。明确写出路口序号、距离或无法确认的自定义措辞不计入建筑选路。这里检查路网与指令能否区分转向位置，不能据此推断模型实际使用了哪条线索。
+
+体素模式还要求转向前有足够长的连续可见区间。仅语义模式只能核对路网、建筑位置和指令措辞。未记录下限的历史路线沿用原规则。
+
+### 指令验收后的自动补采
+
+在命令行和 `generate_instructions` 中，若建筑终点或折返点无法可靠描述，或任一语言版本未满足地标转向或依赖建筑的路口数量，程序就会按原路线参数重新采样这一条。补采保留原编号，避开整批已有的路径，沿用本次指令种子、粒度、往返、障碍提示和可见性设置。新路线的所有语言版本都要通过。每个失败编号最多尝试原 `max_sampling_attempts` 次（默认 1000），包括未找到路径和预筛未通过的次数。不会降低门槛。
+
+- 没有补采时，指令仍写入原定目录。发生补采时，程序在地图的 `routes/` 下另建编号批次，配套保存路线、报告和本次指令，写完后才标为完整。原批次和旧指令保持不变。单程和往返文件只生成本次请求的那一份。另行指定的独立导出目录也会收到一份指令。
+- 使用新批次的 `routes.json` 采集和复验。CLI 会打印配套路径，JSON 回执新增 `resampled=true` 和 `routes_path`。Python 调用方可用 `InstructionConfig(**result.config)` 复验，原配置仍指向原批次。报告中的 `instruction_resampling` 记录来源、被替换的编号、新旧种子、拒绝原因与尝试次数。
+- 自动补采需要同一地图的完整 `routes.json` 和同目录的 `generation_report.json`。旧报告缺少采样配置时，对未记录参数使用当前默认值，只有原路线和报告字段能逐一复现才允许补采，并标记 `legacy_defaults_replayed`。旧批次使用过未记录的自定义约束时，建议按原参数重新生成路线。
+- 超出尝试上限、输入损坏、采样参数与地图或路线不匹配时，保留原批次并报错。手写路线、外部共享锚点、`generate_from_data` 和 `--verify-only` 不自动改换路线。
+
+对带锚点的路线，先检查附近所有同名建筑，包括参考路线没有经过的建筑。如果左右方位能唯一地区分两者，可以保留方位限定。仍有歧义时改用其他地标或道路形状。每段最多选择一处沿途地标，优先选择锚点处的地标，再考虑连续可见范围和方位。候选的筛选结果保存在事件的 `metadata.landmark.status` 中。
+
+默认 `--landmark-mode auto` 在地图包含建筑且有 `voxels.npz` 时使用体素检查。指定 `voxel` 要求提供有效体素。使用 `semantic` 只查空间关系和同名冲突，未检查视线时 `expected_visible_span` 为 `null`。复验使用生成时实际采用的模式与相机参数，兼容未保存这些参数的旧版 v1、v2 文件。
+
+| 参数 | 默认值 | 含义 |
+| --- | --- | --- |
+| `--landmark-max-distance` | 24 | 同名检查半径和视线距离上限，单位为格 |
+| `--visibility-lookahead` | 16 | 沿来路向前回溯的最大水平距离，单位为格 |
+| `--visibility-sample-step` | 1 | 视线采样间距，单位为格 |
+| `--min-visible-ratio` | 0.25 | 朝向相机的建筑表面采样点中，处于视野内且无遮挡的最低比例 |
+| `--min-visible-distance` | 3 | 连续达到可见比例的最短水平行程，单位为格 |
+| `--visibility-width`、`--visibility-height` | 640、360 | 采集画面的像素宽高 |
+| `--visibility-pitch`、`--visibility-vertical-fov` | 0、100 | 俯仰角和垂直视场角，单位为度，正俯仰角朝下 |
+
+例如采集使用 `--initial-pitch 11` 时，生成指令可传 `--visibility-pitch 11`。Python 调用可用 `InstructionConfig(map_dir, landmark_mode="voxel", visibility={"pitch": 11, "min_visible_distance": 4})`。
+
+每句的 `landmark_mentions` 按事件顺序保存建筑 ID、事件 ID、用途、局部唯一性和预测可见路径下标闭区间。转向参照 `decision` 只使用上次转向后到本次转向前的视线。沿途确认 `confirmation` 可在转弯后出现。终点或折返点 `destination` 可在进入短支路前出现。建筑目标名称过于笼统、有歧义、过远或未通过当前模式的可见性检查时，该路线不合格，按原条件补采，不用剩余格数代替地标。普通路口终点沿用原规则。
+
+体素检查以参考路径朝向、站立视点和建筑实体表面估计遮挡。对 `plains_central_clock_train_station` 的带钟指称，还要求构成时针与分针的四个灰色混凝土方块均在视野内且无遮挡。此规则只适用于这个模板，其他建筑仍按表面采样点判断。跳跃、绕行、细小方块和相机运动可能带来误差。采集完成后再用实际位姿复核，详见数据集说明。
 
 ## 原路返回任务
 
@@ -62,7 +96,7 @@ python -m mcvln.instruction --map-dir dataset/.staging/maps/map_42 --seed 42 --r
 
 ## 障碍提示
 
-世界生成时固定木柱和矮木障碍，路线生成时记录绕行方向和跳跃位置。指令模块只控制是否把动作告诉模型。
+世界生成时固定障碍的位置和样式，路线生成时记录绕行方向和跳跃位置。开启提示后，指令模块根据 `template_id` 选择障碍的英文名称。旧地图没有该字段时沿用木柱和矮木墙的称呼。
 
 ```bash
 python -m mcvln.instruction --map-dir dataset/.staging/maps/map_42 --seed 42 --obstacle-hint mixed --hint-probability 0.5
@@ -70,11 +104,11 @@ python -m mcvln.instruction --map-dir dataset/.staging/maps/map_42 --seed 42 --o
 
 `off` 沿用普通导航文本。`on` 提示沿途的全部障碍。`mixed` 根据 `seed`、`world_id` 和 `route_id` 按路线抽样，同一条路线的所有语言版本共享开关。概率 0.5 表示每条路线有一半机会开启，小批次中实际数量会波动。经过障碍的路线记录及其每个语言版本都保存布尔值 `obstacle_hint`。
 
-提示合入相邻特征点之间的原句，按行进顺序描述地标、障碍和路口动作。例如从木柱左侧经过，随后在下一个路口右转。
+提示合入相邻特征点之间的原句，按行进顺序描述地标、障碍和路口动作。例如从花盆书架左侧经过，随后在下一个路口右转。
 
-> Pass to the left of the wooden post, then turn right at the next intersection.
+> Pass to the left of the bookshelf with a flower pot, then turn right at the next intersection.
 
-左右以接近木柱时的行进方向为准。路线指定 `either` 时只提示绕过木柱，不透露参考路线选择的侧别。遇到矮木障碍则提示跳过。开启 `--return-to-start` 后，去程最后一段仍可提示障碍，折返点不停步。返程执行参考沿同一侧原路返回，左右随朝向反转，英文只保留原有的一句返程指令。
+左右以接近障碍时的行进方向为准。路线指定 `either` 时只提示绕过障碍，不透露参考路线选择的侧别。遇到 `jump` 类障碍则提示跳过。开启 `--return-to-start` 后，去程最后一段仍可提示障碍，折返点不停步。返程执行参考沿同一侧原路返回，左右随朝向反转，英文只保留原有的一句返程指令。
 
 ## 1. 放置位置与运行环境
 
@@ -88,6 +122,7 @@ python -m mcvln.instruction --map-dir dataset/.staging/maps/map_42 --seed 42 --o
 | `config.py` | 配置输入输出路径、随机种子、版本数和组合概率。 |
 | `events.py` | 关联道路、锚点和建筑，从完整路线提取导航事件。 |
 | `relations.py` | 按实际出口判断路形，根据行进方向和建筑占地确定左右。 |
+| `landmarks.py`、`visibility.py` | 选择地标、剔除歧义并计算几何可见区间。 |
 | `planner.py`、`intervals.py` | 选择可合并的直行区间，保留原始事件和路线下标。 |
 | `templates.json` | 保存固定模板 ID、英文句式、适用条件和槽位绑定。 |
 | `language.py` | 匹配相邻事件，选择模板并记录文本与事件的对应关系。 |
@@ -158,7 +193,7 @@ python -m mcvln.instruction --map-dir dataset/.staging/maps/map_42 \
 
 只读复验用本次指定的地图、路线和模板在内存中重建指令，与已保存的事件、文本及区间逐项比较。Python 可调用 `verify_instructions(config)`。文件内旧的绝对路径不会用于读取数据。自定义模板或目录需要传入与生成时对应的 `--templates-path` 和 `--output-dir`。人工改写、模板变化或生成规则变化均可能导致复验不一致。复验失败返回非零退出码，原文件保持不变。
 
-这些检查不能判断第一人称视角下地标是否被遮挡、同名建筑是否容易混淆，或玩家能否实际走通。此类问题仍需抽查画面或回放。
+体素和同名检查无法证明画面中的建筑能被正确识别，实际通行性与视觉辨识度仍需抽查画面或回放。
 
 ### Python 自动生成并保存
 
@@ -249,10 +284,11 @@ result.save()
 | `FOLLOW` | 沿道路前进，`metadata.position` 为 `start` 或 `continue`。 |
 | `JUNCTION` | 记录节点方向及 `slots.junction_kind`，含 `bend`、`crossroads`、`t_junction` 等。 |
 | `PASS_BUILDING` | 行进中经过建筑；起终点建筑不生成 PASS，每栋建筑最多一次。 |
+| `BYPASS`、`JUMP` | 去程绕行或跳跃，提示关闭时仍保留对齐事件。 |
 | `ARRIVE` | 到达终点，目标类别记录在 `metadata.goal_kind`。 |
 
 道路自然弯曲、网格阶梯移动不逐格转换成路口转弯。真实路口即使直行也保留事件。
-点事件按路线下标排序；同下标依次为 JUNCTION、按建筑 ID 排列的 PASS、ARRIVE。
+点事件按路线下标排序，同下标先列路口和障碍，再列按建筑 ID 排列的 PASS，最后列 ARRIVE。
 FOLLOW 填充点事件之间的区间。建筑“经过”使用前后关系和邻近范围，不仅依据距离。
 
 路网信息充分时，合并重合出口后判断路形。两条垂直道路组成自然弯道，直行经过三岔口时可用 `slots.side_road` 描述支路所在侧。

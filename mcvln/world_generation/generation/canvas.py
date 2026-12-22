@@ -4,7 +4,7 @@ import numpy as np
 
 from obstacles import obstacle_blocks
 
-from .geometry import layout_chunk_bounds
+from .geometry import layout_chunk_bounds, rotate_pos
 from .rotator import read_template, rotated_blocks, world_entity
 
 GRASS = "minecraft:grass_block[snowy=false]"
@@ -51,17 +51,31 @@ class VoxelCanvas:
 
     def paste(self, building, root, safe_lava):
         x0, y0, z0 = building["origin"]
+        # Leave the canvas road and grass in place under this template's
+        # original 3 x 6 approach. Never filter by material across a building.
+        paving = {}
+        if "approach_inset" in building:
+            for u in range(9, 12):
+                for v in range(15, 21):
+                    pos = rotate_pos((u, 0, v), building["size"], building["rotation"])
+                    paving[pos] = "minecraft:stone_bricks" if (u, v) == (10, 20) else "minecraft:stone"
         if list(map(int, root["size"])) != (building["size"] if building["rotation"] % 180 == 0
                                             else building["size"][::-1]):
             raise ValueError(f"template size mismatch: {building['template_id']}")
         for (x, y, z), state, entity in rotated_blocks(root, building["palette_index"],
                                                        building["rotation"], safe_lava):
+            if (x, y, z) in paving:
+                if state != paving.pop((x, y, z)) or entity is not None:
+                    raise ValueError("unexpected granary paving block")
+                continue
             wx, wy, wz = pos = (x0 + x, y0 + y, z0 + z)
             self.grid[wx-self.origin[0], wy, wz-self.origin[2]] = self.index(state)
             if entity is None:
                 self.entities.pop(pos, None)
             else:
                 self.entities[pos] = world_entity(entity, pos)
+        if paving:
+            raise ValueError("missing granary paving blocks")
 
 
 def build_canvas(spec, buildings, roads, records):

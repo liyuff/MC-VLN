@@ -9,6 +9,7 @@ from pathlib import Path
 import numpy as np
 
 from utils.nbt import read_root
+from frontage import checked_frontage
 from obstacles import CLEARANCE, obstacle_blocks, verify_obstacles
 from .anvil_exporter import DATA_VERSION, decode_region_blocks
 from .canvas import GRASS
@@ -205,7 +206,10 @@ def _buildings(manifest, by_id, segments):
                 and all(a <= c <= d <= e for a, c, d, e in zip(lo, low, high, hi))
                 and box == dict(min=[low[0], low[2]], max=[high[0], high[2]])
                 and low[1] == y+1-b["placement_ground_y"], f"{bid}: invalid building bounds")
+        frontage = checked_frontage(b, segments)
         for s in segments.values():
+            if s is frontage:
+                continue  # _roads also verified the paving and two blocks of headroom.
             if overlaps(box, s["bbox_xz"]):
                 require(s["axis"] == "diag" and not any(
                     low[0] <= x <= high[0] and low[2] <= z <= high[2] for x, z in s["cells_xz"]
@@ -224,7 +228,7 @@ def _buildings(manifest, by_id, segments):
             require(all(len(p) == 3 and all(a <= v <= z for a, v, z in zip(low, p, high)) for p in points),
                     f"{bid}: entrance anchor outside building")
         ref = (e["connector_world_positions"] or [e["world_pos"]])[0]
-        pos = approach(box, ref, e["outdoor_facing"], y+1)
+        pos = frontage["centerline"][1] if frontage else approach(box, ref, e["outdoor_facing"], y+1)
         require(pos is not None and pos == e["approach_world_pos"], f"{bid}: invalid entrance approach")
         s = segments[e["connected_road_segment_id"]]
         require(s["kind"] == "spur" and s["target_building_id"] == bid and s["centerline"][1] == pos,
@@ -271,7 +275,7 @@ def _outdoor_space(manifest, grid, ids):
         return (np.count_nonzero((ground != grass) & (ground != road))
                 + np.count_nonzero(volume[:, y+1:y+3, :]))
 
-    # _buildings has proved that footprints are disjoint and do not touch roads.
+    # The only permitted road inside a footprint is an unobstructed entrance.
     # _roads and _obstacle_voxels have already matched every declared block.
     unexplained = exceptions(grid)
     for building in manifest["buildings"]:

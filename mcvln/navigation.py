@@ -1,8 +1,10 @@
 """Geometry of the verified superflat world, queried in local (x, z) coordinates."""
 
 if __package__:
+    from .world_generation.frontage import checked_frontage
     from .world_generation.obstacles import verify_obstacles
 else:
+    from world_generation.frontage import checked_frontage
     from world_generation.obstacles import verify_obstacles
 
 
@@ -22,6 +24,9 @@ class NavigationGeometry:
         ox, _, oz = low
         self.origin = (ox, y, oz)
         self.width, _, self.length = size
+        roads = manifest["road_network"]
+        segments = roads.get("segments", [])
+        by_id = segments if isinstance(segments, dict) else {s.get("segment_id"): s for s in segments}
         buildings = manifest.get("buildings", [])
         self.footprints = []
         for building in buildings.values() if isinstance(buildings, dict) else buildings:
@@ -35,13 +40,24 @@ class NavigationGeometry:
                     or any(type(v) is not int for v in (*lo, *hi))
                     or lo[0] > hi[0] or lo[-1] > hi[-1]):
                 raise ValueError("Invalid building footprint")
-            self.footprints.append((lo[0]-ox, lo[-1]-oz, hi[0]-ox, hi[-1]-oz))
+            x0, z0, x1, z1 = lo[0]-ox, lo[-1]-oz, hi[0]-ox, hi[-1]-oz
+            spur = checked_frontage(building, by_id)
+            if spur is None:
+                self.footprints.append((x0, z0, x1, z1))
+                continue
+            # Subtract only the owner's validated two-wide entrance. A different
+            # footprint at the same coordinates would still block navigation.
+            a, b = spur["bbox_xz"]["min"], spur["bbox_xz"]["max"]
+            left, top = max(x0, a[0]-ox), max(z0, a[1]-oz)
+            right, bottom = min(x1, b[0]-ox), min(z1, b[1]-oz)
+            for rect in ((x0, z0, left-1, z1), (right+1, z0, x1, z1),
+                         (left, z0, right, top-1), (left, bottom+1, right, z1)):
+                if rect[0] <= rect[2] and rect[1] <= rect[3]:
+                    self.footprints.append(rect)
 
-        roads = manifest["road_network"]
         if roads.get("surface_y", y-1) != y-1:
             raise ValueError("Road and world elevation disagree")
         self.diagonals = {}
-        segments = roads.get("segments", [])
         for segment in segments.values() if isinstance(segments, dict) else segments:
             if segment.get("axis") == "diag":
                 self.diagonals[segment["segment_id"]] = segment

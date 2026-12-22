@@ -4,6 +4,7 @@ from collections import Counter
 from dataclasses import dataclass
 from math import ceil, inf, sqrt
 
+from frontage import GRANARY, INSET, granary_approach
 from .geometry import (DIRECTIONS, approach, overlaps, road_box, rotate_direction, rotate_pos,
                        rotated_size, rotation_to)
 from .sampler import district
@@ -152,6 +153,23 @@ def _network(streets, spurs, spawn, spec):
         entry["connected_road_segment_id"] = segment(a, b, axis, "spur", 2, building["instance_id"])
     return dict(road_block=spec.road_block, surface_y=spec.surface_y, main_width=3, spur_width=2,
                 nodes=list(nodes.values()), segments=segments)
+
+
+def connect_frontages(buildings, roads):
+    """Finish the public path inside a reserved lot without moving any lot."""
+    nodes = {n["node_id"]: n for n in roads["nodes"]}
+    segments = {s["segment_id"]: s for s in roads["segments"]}
+    for building in buildings:
+        if building["template_id"] != GRANARY:
+            continue
+        entry, = building["entrances"]
+        spur = segments[entry["connected_road_segment_id"]]
+        _, end, _, _, _ = granary_approach(building)
+        building["approach_inset"] = INSET
+        entry["approach_world_pos"] = end
+        nodes[spur["to_node"]]["world_pos"] = end
+        spur["centerline"][1] = end
+        spur["bbox_xz"] = road_box(spur["centerline"][0][::2], end[::2], spur["axis"], spur["width"])
 
 
 def _grid_streets(ring, blocks, spacing, rng):
@@ -438,7 +456,9 @@ def _place(spec, topology, picks, rng, grid=None):
                     s.lo = 0
                 elif s.hi == -edge:
                     s.hi = 0
-    return buildings, _network(streets, spurs, spawn, spec), [spawn[0], feet, spawn[1]]
+    roads = _network(streets, spurs, spawn, spec)
+    connect_frontages(buildings, roads)
+    return buildings, roads, [spawn[0], feet, spawn[1]]
 
 
 def layout(spec, topology, picks, rng):

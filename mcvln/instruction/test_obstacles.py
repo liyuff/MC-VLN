@@ -8,7 +8,8 @@ import unittest
 
 from . import (InstructionConfig, InstructionGenerationError, generate_from_data,
                generate_instructions, verify_instructions)
-from .obstacles import check_obstacle_hints
+from .events import extract_events
+from .obstacles import _NAMES, check_obstacle_hints
 from .return_to_start import RETURN_CUE, return_route
 
 
@@ -57,6 +58,33 @@ class ObstacleInstructions(unittest.TestCase):
                     for sentence in (first, last):
                         self.assertEqual(sentence["text"], variant["text"][slice(*sentence["char_span"])])
 
+    def test_template_cues_and_hidden_variants(self):
+        from ..world_generation.obstacles import TEMPLATES, template_fields
+
+        self.assertEqual(set(_NAMES), set(TEMPLATES["bypass"]) | set(TEMPLATES["jump"]))
+        for post, bar in zip(TEMPLATES["bypass"], TEMPLATES["jump"], strict=True):
+            with self.subTest(post=post, bar=bar):
+                for i, name in enumerate((post, bar)):
+                    site = self.manifest["road_network"]["obstacles"][i]
+                    fields = template_fields(site["center"], site["axis"], site["kind"], name)
+                    site.update(fields)
+                    self.route["obstacles"][i].update(fields)
+                for mode in ("on", "off"):
+                    config = replace(self.config, obstacle_hint=mode, return_to_start=True)
+                    result = generate_from_data(self.manifest, self.route, config)
+                    reference = return_route(self.route, result.routes[0])
+                    self.assertEqual([o["template_id"] for o in reference["obstacles"]], [post, bar, bar, post])
+                    for variant in result.instructions:
+                        check_obstacle_hints(reference, variant)
+                        text = variant["text"].lower()
+                        self.assertEqual(text.count("pass to the right of the " + _NAMES[post]), int(mode == "on"))
+                        self.assertEqual(text.count("jump over the " + _NAMES[bar]), int(mode == "on"))
+                bad = deepcopy(variant)
+                bad["sentences"][0]["text"] += " Go around the " + _NAMES[post] + "."
+                bad["text"] = " ".join(s["text"] for s in bad["sentences"])
+                with self.assertRaisesRegex(ValueError, "Wrong obstacle hint"):
+                    check_obstacle_hints(reference, bad)
+
     def test_landmark_order_matches_route(self):
         self.manifest["buildings"] = [
             dict(instance_id="farm", subcategory="farm", center=[9, 5, -2]),
@@ -68,6 +96,48 @@ class ObstacleInstructions(unittest.TestCase):
                 text = variant["text"]
                 self.assertLess(text.index("the farm"), text.index("wooden post"))
                 self.assertLess(text.index("wooden barrier"), text.index("the animal pen"))
+
+    def test_obstacle_events_are_outbound_and_independent_of_hint_visibility(self):
+        old = extract_events(self.route, self.manifest)
+        self.assertFalse(any(e.type in ("BYPASS", "JUMP") for e in old))
+        for granularity in ("anchor", "decision"):
+            config = replace(self.config, granularity=granularity, return_to_start=True)
+            shown, hidden = [generate_from_data(self.manifest, self.route, replace(config, obstacle_hint=mode))
+                             .routes[0] for mode in ("on", "off")]
+            events = shown["events"]
+            self.assertEqual(events, hidden["events"])
+            self.assertEqual([e["type"] for e in events], [
+                "FOLLOW", "BYPASS", "FOLLOW", "JUNCTION", "FOLLOW", "JUMP", "FOLLOW",
+                "WAYPOINT", "RETURN_TO_START"])
+            self.assertEqual([events[i]["path_span"] for i in (1, 5)], [[16, 16], [48, 48]])
+            self.assertEqual(events[1]["slots"], {"side": "right"})
+            variant = hidden["instructions"][0]
+            self.assertNotIn("wooden", variant["text"])
+            self.assertEqual([s["event_span"] for s in variant["sentences"]], [[0, 4], [4, 8], [8, 9]])
+            reference = return_route(self.route, hidden)
+            check_obstacle_hints(reference, variant, events=events)
+            bad = deepcopy(events)
+            bad[1]["slots"]["side"] = "left"
+            with self.assertRaisesRegex(ValueError, "Obstacle events"):
+                check_obstacle_hints(reference, variant, events=bad)
+
+    def test_simultaneous_landmark_and_obstacle_share_one_action(self):
+        self.manifest["buildings"] = [
+            dict(instance_id="farm", subcategory="farm", center=[16, 5, -3]),
+        ]
+        record = generate_from_data(self.manifest, self.route, self.config).routes[0]
+        events = record["events"]
+        self.assertEqual([e["type"] for e in events if e["route_index"] == 16],
+                         ["BYPASS", "PASS_BUILDING", "FOLLOW"])
+        for variant in record["instructions"]:
+            first = variant["sentences"][0]
+            self.assertIn("wooden post as you go by the farm on your left, then ", first["text"])
+            bad = deepcopy(variant)
+            sentence = bad["sentences"][0]
+            sentence["text"] = sentence["text"].replace(" as you go by ", ", then go past ")
+            bad["text"] = " ".join(s["text"] for s in bad["sentences"])
+            with self.assertRaisesRegex(ValueError, "landmark and obstacle"):
+                check_obstacle_hints(self.route, bad, events=events)
 
     def test_mixed_is_stable_per_route_and_does_not_change_hidden_text(self):
         routes = [dict(self.route, route_id=str(i)) for i in range(16)]

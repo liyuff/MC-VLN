@@ -12,6 +12,35 @@ import numpy as np
 from utils.config import DEFAULT_OUTPUT, PROJECT_ROOT
 from generation import WorldSpec, generate_world, verify_generated_map
 from generation.anvil_exporter import pack_values, unpack_values
+from generation.geometry import layout_chunk_bounds
+
+
+class WorldBoundsTests(unittest.TestCase):
+    def test_automatic_seed_per_request_and_explicit_zero(self):
+        with patch("generation.spec.secrets.randbits", side_effect=[123, 456]) as draw:
+            first, second, fixed = WorldSpec(), WorldSpec(), WorldSpec(seed=0)
+        self.assertEqual(draw.call_count, 2)
+        self.assertEqual((first.seed, second.seed, fixed.seed), (123, 456, 0))
+        self.assertEqual(first.output_dir.name, "map_123")
+        self.assertEqual(second.output_dir.name, "map_456")
+
+    def test_margin_limits(self):
+        self.assertEqual(WorldSpec().border_margin, 4)
+        for margin in (4, 5, 8, 16):
+            self.assertEqual(WorldSpec(border_margin=margin).border_margin, margin)
+        for margin in (3, 0, -1, 4.0, True):
+            with self.subTest(margin=margin), self.assertRaisesRegex(ValueError, "border_margin"):
+                WorldSpec(border_margin=margin)
+
+    def test_inclusive_chunk_edges_and_road_width(self):
+        buildings = [{"footprint_xz": {"min": [-28, 5], "max": [-23, 11]}}]
+        segments = [{"bbox_xz": {"min": [-10, -12], "max": [43, -10]}}]
+        roads = {"segments": segments}
+        # The four padded edges land exactly at -32, -16, 47, 15.
+        self.assertEqual(layout_chunk_bounds(buildings, roads, 4), ([-2, -1], [2, 0]))
+        segments[0]["bbox_xz"]["min"][1] -= 1
+        buildings[0]["footprint_xz"]["max"][1] += 1
+        self.assertEqual(layout_chunk_bounds(buildings, roads, 4), ([-2, -2], [2, 1]))
 
 
 class PackingTests(unittest.TestCase):
@@ -43,6 +72,52 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual(proc.stdout, "")
         return proc.stderr
 
+    def test_smooth_stone_roads_grass_ground_and_legacy_overrides(self):
+        for block, options in (("minecraft:smooth_stone", []),
+                               ("minecraft:stone_bricks", ["--road-block", "minecraft:stone_bricks"]),
+                               ("minecraft:grass_path", ["--road-block", "minecraft:grass_path"])):
+            with self.subTest(block=block):
+                target = self.root / block.split(":")[1]
+                self.cli("generate", "--seed", "42", "--building-count", "3", "--output-dir", target,
+                         "--json-stdout", *options)
+                roads = json.loads((target / "manifest.json").read_bytes())["road_network"]
+                self.assertEqual(roads["road_block"], block)
+                self.assertEqual({s["kind"] for s in roads["segments"]}, {"main", "spur"})
+                with np.load(target / "voxels.npz") as vox:
+                    # The padded map corner is outside roads and building footprints.
+                    corner = vox["grid"][0, roads["surface_y"], 0]
+                    self.assertEqual(vox["palette"][corner], "minecraft:grass_block[snowy=false]")
+                self.assertEqual(verify_generated_map(target)["status"], "ok")
+
+    def test_plains_and_legacy_style_use_the_same_pool(self):
+        first, second = self.root / "plains", self.root / "alias"
+        args = ["generate", "--seed", "42", "--building-count", "12", "--json-stdout"]
+        for style, folder in (("plains", first), ("savanna", second)):
+            receipt = self.cli(*args, "--style", style, "--output-dir", folder)
+            self.assertEqual(receipt["building_styles"], {"plains": 12})
+            manifest = json.loads((folder / "manifest.json").read_bytes())
+            self.assertEqual(manifest["spec"]["style"], "plains")
+            self.assertEqual({b["style"] for b in manifest["buildings"]}, {"plains"})
+            self.assertEqual(verify_generated_map(folder)["status"], "ok")
+        self.assertEqual((first / "manifest.json").read_bytes(), (second / "manifest.json").read_bytes())
+        with np.load(first / "voxels.npz") as a, np.load(second / "voxels.npz") as b:
+            for key in a.files:
+                np.testing.assert_array_equal(a[key], b[key])
+
+    def test_cli_replay_random_single_style_world(self):
+        first, second = self.root / "random", self.root / "replay"
+        args = ["generate", "--json-stdout", "--building-count", "8", "--output-dir"]
+        receipt = self.cli(*args, first)
+        manifest = json.loads((first / "manifest.json").read_bytes())
+        self.assertEqual(receipt["seed"], manifest["seed"])
+        self.assertEqual(manifest["theme"], "single_style")
+        style = manifest["spec"]["style"]
+        self.assertIsNotNone(style)
+        self.assertEqual(receipt["building_styles"], {style: 8})
+        self.assertEqual({b["style"] for b in manifest["buildings"]}, {style})
+        self.cli(*args, second, "--seed", receipt["seed"], "--style", style)
+        self.assertEqual((first / "manifest.json").read_bytes(), (second / "manifest.json").read_bytes())
+
     def test_cli_replay_and_verify(self):
         spec = self.root / "request.json"
         first, second = self.root / "one", self.root / "two"
@@ -67,6 +142,46 @@ class PipelineTests(unittest.TestCase):
         np.savez_compressed(second / "voxels.npz", **changed)
         with self.assertRaisesRegex(ValueError, "voxel mismatch"):
             verify_generated_map(second)
+
+    def test_reject_undeclared_obstacle_or_hole_outside_roads(self):
+        folder = self.root / "outdoors"
+        generate_world(WorldSpec(folder, seed=42, building_count=4))
+        with np.load(folder / "voxels.npz") as vox:
+            data = dict(vox)
+        y = int(data["surface_y"])
+        for height, block in ((y, 0), (y+1, 1), (y+2, 1)):
+            # The outer border is declared open by the superflat generator.
+            original = data["grid"][0, height, 0]
+            data["grid"][0, height, 0] = block
+            np.savez_compressed(folder / "voxels.npz", **data)
+            with self.subTest(height=height), self.assertRaisesRegex(ValueError, "outdoor ground"):
+                verify_generated_map(folder)
+            data["grid"][0, height, 0] = original
+
+    def test_adaptive_border_preserves_world_coordinates(self):
+        small, old = self.root / "small", self.root / "old"
+        args = ["generate", "--seed", "90", "--topology", "plaza_hub", "--building-count", "4",
+                "--json-stdout", "--output-dir"]
+        self.cli(*args, small)
+        self.cli(*args, old, "--border-margin", "16")
+        path = small / "manifest.json"
+        current = json.loads(path.read_bytes())
+        previous = json.loads((old / "manifest.json").read_bytes())
+        self.assertEqual(current["spec"]["border_margin"], 4)
+        for key in ("buildings", "road_network"):
+            self.assertEqual(current[key], previous[key])
+        self.assertEqual(current["world"]["spawn_pos"], previous["world"]["spawn_pos"])
+        with np.load(small / "voxels.npz") as a, np.load(old / "voxels.npz") as b:
+            x, _, z = a["origin"] - b["origin"]
+            grid, original = a["grid"], b["grid"]
+            self.assertLess(grid.size, original.size)
+            np.testing.assert_array_equal(a["palette"], b["palette"])
+            np.testing.assert_array_equal(grid, original[x:x+grid.shape[0], :, z:z+grid.shape[2]])
+        for margin in (3, 32):
+            current["spec"]["border_margin"] = margin
+            path.write_text(json.dumps(current), encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "border_margin"):
+                verify_generated_map(small)
 
     def test_legacy_and_custom_quotas(self):
         folder = self.root / "quotas"
@@ -139,7 +254,7 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual(marker.read_bytes(), b"original")
         self.assertEqual(list(self.root.iterdir()), [target])
 
-    def test_package_invocation_and_walkable_map_contract(self):
+    def test_package_invocation_and_voxel_contract(self):
         out_dir = self.root / "world_0001"
         proc = subprocess.run(
             [sys.executable, "-m", "generation", "generate",

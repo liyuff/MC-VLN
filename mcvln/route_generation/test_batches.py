@@ -24,12 +24,10 @@ class RouteBatchTests(unittest.TestCase):
                          bbox_xz=dict(min=[2*i, 1], max=[2*i+2, 2])) for i in range(2)]
         manifest = dict(world=dict(feet_y=5, bounds=dict(min=[0, 0, 0], size=[5, 16, 3])),
                         road_network=dict(nodes=nodes, segments=segments))
-        grid = dict(world_id=self.map.name, origin=[0, 5, 0], width=5, length=3,
-                    grid=[[1] * 5 for _ in range(3)])
         (self.map / "manifest.json").write_text(json.dumps(manifest))
-        (self.map / "walkable_map.json").write_text(json.dumps(grid))
-        self.config = RouteConfig.from_map_dir(self.map, num_routes=1, min_steps=4, max_steps=4,
-                                               min_landmark_decisions=0, min_landmark_dependent_junctions=0)
+        self.config = RouteConfig.from_map_dir(
+            self.map, num_routes=1, min_steps=4, max_steps=4,
+            min_landmark_decisions=0, min_landmark_dependent_junctions=0)
 
     def assert_selection(self, routes, instructions, **options):
         for returning, filename in [(False, "instructions.json"), (True, "return_to_start.json")]:
@@ -73,6 +71,16 @@ class RouteBatchTests(unittest.TestCase):
         self.assertFalse((partial.routes_path.parent / ".complete").exists())
         self.assert_selection(first.routes_path, first.routes_path.parent / "instructions")
 
+    def test_missing_landmarks_do_not_replace_the_default_batch(self):
+        first = generate_routes(self.config)
+        self.assertEqual(len(first.routes), 1)
+        rejected = generate_routes(RouteConfig.from_map_dir(
+            self.map, num_routes=1, min_steps=4, max_steps=4, max_sampling_attempts=30))
+        self.assertEqual(rejected.routes, [])
+        self.assertEqual(rejected.report["failed_routes"], 1)
+        self.assertFalse((rejected.routes_path.parent / ".complete").exists())
+        self.assert_selection(first.routes_path, first.routes_path.parent / "instructions")
+
     def test_concurrent_batches_reserve_different_folders(self):
         with ThreadPoolExecutor(max_workers=4) as pool:
             results = list(pool.map(generate_routes, [self.config] * 4))
@@ -96,8 +104,9 @@ class RouteBatchTests(unittest.TestCase):
 
     def test_custom_output_never_overwrites_either_file(self):
         custom = self.map / "custom"
-        config = RouteConfig.from_map_dir(self.map, output_dir=custom, num_routes=1, min_steps=4,
-                                          min_landmark_decisions=0, min_landmark_dependent_junctions=0)
+        config = RouteConfig.from_map_dir(
+            self.map, output_dir=custom, num_routes=1, min_steps=4,
+            min_landmark_decisions=0, min_landmark_dependent_junctions=0)
         result = generate_routes(config)
         self.assertEqual(result.routes_path, custom / "routes.json")
         self.assertEqual(result.report_path, custom / "generation_report.json")
