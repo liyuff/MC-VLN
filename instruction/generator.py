@@ -1,0 +1,399 @@
+"""串联场景、路线、导航事件与英文指令生成。
+
+常用入口::
+
+    config = InstructionConfig.from_map_dir(
+        "dataset/.staging/maps/map_42",
+        seed=42, num_variants=3,
+    )
+    result = generate_instructions(config)
+    print(result.num_instructions, result.output_path)
+
+generate_instructions 读取 manifest.json、选定批次的路线和模板，
+完成全部路线后写入对应的指令文件。实际路径由配置决定。
+generate_from_data 接收已加载的数据，只返回结果；可随后调用 result.save()。
+每条路线及全部语言版本在保存前做一致性校验。体素模式估计视线，画面辨识度需另行检查。
+
+路线输入明确支持三种外层形式：
+* [route, ...] 或内存中的路线迭代器；
+* {"routes": [route, ...], "world_id": "demo", "anchors": ...}；
+* 单条包含 route_id 的路线字典。
+封装中的 world_id 和 anchors 均可省略。这些是本模块的读取约定。
+每条路线完整传给事件模块，保留其 anchor_visits、segment_visits 等字段。
+world_id 优先使用路线字段，其次封装字段，最后使用 config.map_dir.name。
+
+输出的 routes 中，每条路线保存一份 events 和多个 instructions。
+事件 ID 是路线局部编号，需结合 world_id、route_id 解释。instruction_id
+采用 URL 转义后的 world_id/route_id/v000 格式，标识本批次内的语言版本；
+它不是英文内容的指纹，改变种子或模板后同一版本编号可以对应不同文本。
+"""
+
+from __future__ import annotations
+
+import json
+import os
+from copy import deepcopy
+from dataclasses import dataclass
+from functools import partial
+from os import PathLike
+from pathlib import Path
+from tempfile import NamedTemporaryFile
+from typing import Any, Dict, Iterable, List, Mapping, Optional, Tuple, Union
+from urllib.parse import quote
+
+from .config import InstructionConfig
+from .decisions import LandmarkDecisions, unmet_requirement
+from .events import build_scene_context, extract_events
+from .language import load_templates, render_variants
+from .obstacles import ObstacleIndex, _spoken, add_obstacle_hints, validate_obstacles
+from .return_to_start import add_return_cue
+from .planner import build_planner, merge_straights
+from .landmarks import sentence_mentions
+from .road_choices import plan_road_choices
+from .validation import check_record, check_route
+
+from common.interactions import validate_interactions
+
+
+__all__ = [
+    "GenerationResult", "InstructionGenerationError",
+    "generate_from_data", "generate_instructions",
+]
+
+PathInput = Union[str, PathLike[str]]
+Record = Mapping[str, Any]
+RouteInput = Union[Record, Iterable[Record]]
+
+
+@dataclass
+class GenerationResult:
+    """一批路线的生成结果；构造本对象不会创建目录或保存文件。"""
+
+    config: Dict[str, Any]
+    template_version: str
+    language: str
+    routes: List[Dict[str, Any]]
+    output_path: Path
+
+    @property
+    def num_routes(self) -> int:
+        return len(self.routes)
+
+    @property
+    def num_instructions(self) -> int:
+        return sum(len(route["instructions"]) for route in self.routes)
+
+    @property
+    def instructions(self) -> List[Dict[str, Any]]:
+        """按输入路线顺序、variant_id 顺序返回扁平指令列表。"""
+        return [instruction for route in self.routes for instruction in route["instructions"]]
+
+    def to_dict(self) -> Dict[str, Any]:
+        """返回 JSON 友好的独立副本；事件不会随语言版本重复保存。"""
+        return {
+            "schema_version": 1,
+            "template_version": self.template_version,
+            "language": self.language,
+            "config": deepcopy(self.config),
+            "num_routes": self.num_routes,
+            "num_instructions": self.num_instructions,
+            "routes": deepcopy(self.routes),
+        }
+
+    def save(self, path: Optional[PathInput] = None) -> Path:
+        """保存完整 JSON 并返回绝对路径，已有文件在写入完成后替换。
+
+        path=None 时使用 output_path；显式相对路径按当前工作目录解析。
+        另存不会改变本对象的默认 output_path 或生成配置。序列化成功后
+        才创建输出目录；临时文件与目标文件位于同一目录，避免部分覆盖。
+        """
+        destination = Path(self.output_path if path is None else path).expanduser().resolve()
+        payload = json.dumps(self.to_dict(), ensure_ascii=False, indent=2, allow_nan=False) + "\n"
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        temporary_path: Optional[Path] = None
+        try:
+            with NamedTemporaryFile(
+                mode="w", encoding="utf-8", newline="\n",
+                dir=str(destination.parent), prefix="." + destination.name + ".",
+                suffix=".tmp", delete=False,
+            ) as stream:
+                temporary_path = Path(stream.name)
+                stream.write(payload)
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.replace(str(temporary_path), str(destination))
+        finally:
+            if temporary_path is not None:
+                try:
+                    temporary_path.unlink()
+                except FileNotFoundError:
+                    pass
+        return destination
+
+
+class InstructionGenerationError(RuntimeError):
+    """事件提取或语言生成失败，保留路线信息与原始异常原因。"""
+
+    def __init__(self, world_id: str, route_id: str, cause: Exception) -> None:
+        self.world_id = world_id
+        self.route_id = route_id
+        super().__init__(
+            "Instruction generation failed for world_id={!r}, route_id={!r}: {}"
+            .format(world_id, route_id, cause)
+        )
+
+
+class _LandmarkShortfall(InstructionGenerationError):
+    """A route failed destination or landmark requirements and can be resampled."""
+
+    def __init__(self, world_id, route_id, reason, variant_id, counts=None):
+        self.reason = reason
+        self.variant_id = variant_id
+        detail = f"{reason} in variant {variant_id}"
+        if counts is not None:
+            detail += (f": {counts['landmark_decisions']} decisions, "
+                       f"{counts['landmark_dependent_junctions']} dependent junctions")
+        super().__init__(world_id, route_id, ValueError(detail))
+
+
+def _read_json(path: PathInput) -> Any:
+    with Path(path).open("r", encoding="utf-8") as stream:
+        return json.load(stream)
+
+
+def _unpack_routes(data: RouteInput) -> Tuple[List[Record], Optional[str], Any]:
+    """处理已声明的三种外层形式，不改写单条路线内容。"""
+    world_id = None
+    anchors = None
+    if isinstance(data, Mapping):
+        if "routes" in data:
+            source = data["routes"]
+            world_id = data.get("world_id")
+            anchors = data.get("anchors")
+        elif "route_id" in data:
+            source = [data]
+        else:
+            raise TypeError("Route input must be a route object, a route iterable, or an object with 'routes'.")
+    else:
+        source = data
+    if isinstance(source, (Mapping, str, bytes)):
+        raise TypeError("The routes collection must contain route objects, not keys or text.")
+    routes: List[Record] = []
+    for route in source:
+        if not isinstance(route, Mapping):
+            raise TypeError("Each route must be a mapping containing route_id and path_world.")
+        routes.append(dict(route))
+    return routes, str(world_id) if world_id is not None else None, anchors
+
+
+def _shared_anchors(anchors: Any) -> Any:
+    # 一次性物化共享迭代器；路线内的访问下标仍由 extract_events 合并处理。
+    if anchors is None or isinstance(anchors, Mapping):
+        return anchors
+    return list(anchors)
+
+
+def _instruction_id(world_id: str, route_id: str, variant_id: int) -> str:
+    return "{}/{}/v{:03d}".format(quote(world_id, safe=""), quote(route_id, safe=""), variant_id)
+
+
+def generate_from_data(
+    manifest: Record, routes: RouteInput, config: InstructionConfig, *,
+    anchors: Any = None, templates: Optional[Record] = None, legacy: bool = False,
+    cache_ratios: bool = True,
+) -> GenerationResult:
+    """从内存数据生成全部指令，不写输出文件。
+
+    templates 省略时读取 config.templates_path；传入模板字典时不读取文件。
+    显式 anchors 优先于路线封装中的 anchors，其余合并规则沿用事件模块：
+    路线内 anchors、anchor_visits、start_anchor/goal_anchor 可补充或覆盖
+    共享表。共享表应保存来源和位置，路线专属 route_index 放在路线内。
+
+    每批构建一次场景索引，每条路线提取一次事件，再调用语言模块生成
+    num_variants 个版本。沿用配置中的实际 seed，不另建路线级基础种子。
+    体素模式默认在本批内复用相同视角的可见比例。独立复验传入 cache_ratios=False。
+    任一路线生成失败时抛出 InstructionGenerationError，并链式保留原因。
+    """
+    batch = _InstructionBatch(manifest, config, templates=templates, legacy=legacy, cache_ratios=cache_ratios)
+    return batch.generate(routes, anchors=anchors)
+
+
+class _InstructionBatch:
+    """One world and instruction configuration; candidate attempts may reuse route IDs."""
+
+    def __init__(self, manifest, config, *, scene=None, obstacles=None, templates=None,
+                 legacy=False, cache_ratios=True):
+        self.manifest = manifest
+        self.config = config
+        self.legacy = legacy
+        self.scene = scene if scene is not None else build_scene_context(manifest)
+        self.obstacles = obstacles
+        self.decisions = None
+        settings = config.to_dict()
+        version = "v2" if settings["landmark_mode"] == "legacy" else None
+        self.library = load_templates(config.templates_path, version=version) if templates is None else templates
+        self.planner = build_planner(self.scene, manifest, settings, legacy, cache_ratios=cache_ratios)
+        self.landmark_mode = settings["landmark_mode"]
+        if config.min_road_relation_decisions and (not self.planner or self.planner.visibility is None):
+            raise ValueError("Nearest-road decisions require a map with voxels.npz and voxel visibility")
+        if (config.road_relation_probability or config.min_road_relation_decisions) and not (
+                self.library.get("edge_templates", {}).get("NEAREST_ROAD")):
+            raise ValueError("Missing NEAREST_ROAD edge templates")
+
+    def _render(self, route, world_id, route_id, *, anchor_records, settings):
+        manifest, config, scene = self.manifest, self.config, self.scene
+        library, planner = self.library, self.planner
+        difficulty = config.instruction_difficulty
+        try:
+            check_route(route, anchor_records, scene)
+            if self.obstacles is None:
+                self.obstacles = ObstacleIndex(manifest)
+            validate_obstacles(route, self.obstacles)
+            if route.get("interactions") or manifest.get("interactions"):
+                validate_interactions(route, manifest)
+                settings["interaction_hint"] = config.interaction_hint
+            planned = planner is not None and bool(
+                route.get("edge_distances") or len(route.get("anchor_ids") or []) >= 2)
+            events = extract_events(route, scene, anchors=anchor_records, legacy=self.legacy, planned=planned,
+                                    turn_relations=library["template_version"] == "v3")
+            if planned:
+                planner.plan(route, events)
+                # The destination is shared by every variant, even with zero turn quotas.
+                goal = events[-1].metadata.get("landmark")
+                if goal and goal["role"] == "destination" and goal["status"] != "selected":
+                    raise _LandmarkShortfall(world_id, route_id, "destination_" + goal["status"], 0)
+            if difficulty:
+                choice_counts = plan_road_choices(
+                    scene, planner, route, events, config, world_id, route_id)
+                if choice_counts["selected"] < config.min_road_relation_decisions:
+                    raise _LandmarkShortfall(world_id, route_id, "too_few_road_relation_decisions", 0)
+            variants = render_variants(
+                events, library,
+                world_id=world_id,
+                route_id=route_id,
+                seed=settings["seed"],
+                num_variants=settings["num_variants"],
+                combine_probability=settings["combine_probability"],
+            )
+        except _LandmarkShortfall:
+            raise
+        except Exception as error:
+            raise InstructionGenerationError(world_id, route_id, error) from error
+
+        record: Dict[str, Any] = {
+            "world_id": world_id,
+            "route_id": route_id,
+            "granularity": config.granularity,
+        }
+        for name in ("start_anchor_id", "goal_anchor_id", "num_steps"):
+            if name in route:
+                record[name] = deepcopy(route[name])
+        record["events"] = [event.to_dict() for event in events]
+        record["instructions"] = [
+            {"instruction_id": _instruction_id(world_id, route_id, variant.variant_id),
+               "granularity": config.granularity, **variant.to_dict()}
+            for variant in variants
+        ]
+        try:
+            if difficulty:
+                for variant in record["instructions"]:
+                    variant["instruction_difficulty"] = difficulty
+                    variant["road_relation_counts"] = dict(choice_counts)
+            if config.return_to_start:
+                add_return_cue(route, record)
+            add_obstacle_hints(route, record, config, planned=planned)
+            if config.granularity == "decision":
+                merge_straights(route, record)
+            if planned:
+                for variant in record["instructions"]:
+                    variant["landmark_planning"] = dict(
+                        mode=settings["landmark_mode"], **settings["visibility"])
+                    for sentence in variant["sentences"]:
+                        window = record["events"][slice(*sentence["event_span"])]
+                        sentence["landmark_mentions"] = sentence_mentions(window)
+            check_record(route, record, config)
+            if "landmark_requirements" in route:
+                if not planned:
+                    raise ValueError("Landmark requirements need planned instructions")
+                if self.decisions is None:
+                    self.decisions = LandmarkDecisions(scene, planner)
+                for variant in record["instructions"]:
+                    crossings = _spoken(route, variant.get("obstacle_hint"), variant.get("interaction_hint", "off"))
+                    counts = self.decisions.measure(route, events, variant["sentences"], crossings=crossings)
+                    reason = unmet_requirement(counts, route["landmark_requirements"])
+                    if reason:
+                        raise _LandmarkShortfall(world_id, route_id, reason, variant["variant_id"], counts)
+                    variant["landmark_counts"] = counts
+        except (KeyError, ValueError, IndexError, TypeError) as error:
+            raise InstructionGenerationError(world_id, route_id, error) from error
+        return record
+
+    def generate(self, routes, *, anchors=None, repair=None):
+        # A rejected candidate must not reserve any ID or carry annotations into a retry.
+        route_records, batch_world_id, batch_anchors = _unpack_routes(routes)
+        if not route_records:
+            raise ValueError("Cannot publish instructions for an empty route batch.")
+        default_world_id = batch_world_id if batch_world_id is not None else self.config.map_dir.name
+        anchor_records = _shared_anchors(anchors if anchors is not None else batch_anchors)
+        settings = self.config.to_dict()
+        settings["landmark_mode"] = self.landmark_mode
+        render = partial(self._render, anchor_records=anchor_records, settings=settings)
+        generated_routes: List[Dict[str, Any]] = []
+        seen = set()
+        for route in route_records:
+            route_id = str(route["route_id"])
+            route_world_id = route.get("world_id")
+            world_id = str(route_world_id) if route_world_id is not None else default_world_id
+            try:
+                if not world_id.strip() or route["route_id"] is None or not route_id.strip():
+                    raise ValueError("Missing world_id or route_id")
+                if (world_id, route_id) in seen:
+                    raise ValueError("Duplicate route_id in the same world")
+                seen.add((world_id, route_id))
+            except ValueError as error:
+                raise InstructionGenerationError(world_id, route_id, error) from error
+            try:
+                record = render(route, world_id, route_id)
+            except _LandmarkShortfall as error:
+                if repair is None:
+                    raise
+                record = repair(route, error, render)
+            generated_routes.append(record)
+
+        return GenerationResult(
+            config=settings,
+            template_version=self.library["template_version"],
+            language=self.library["language"],
+            routes=generated_routes,
+            output_path=self.config.output_path,
+        )
+
+
+def generate_instructions(
+    config: InstructionConfig, *, anchors: Any = None,
+) -> GenerationResult:
+    """按配置读取输入并生成整批指令。补采成功后另存配套批次。
+
+    实际输出以 result.output_path 和 result.config["routes_path"] 为准。
+
+    自动创建输出目录。读取或生成失败时，异常向调用方传播，已有输出
+    保持不变；不会跳过失败路线并写出一个被当成完整结果的子集。
+    """
+    manifest = _read_json(config.manifest_path)
+    routes = _read_json(config.routes_path)
+    sampler = None
+
+    def repair(route, error, render):
+        nonlocal sampler
+        if sampler is None:
+            from route_generation.resample import BatchResampler
+            sampler = BatchResampler(config, manifest, routes, error)
+        return sampler.replace(route, error, render)
+
+    batch = _InstructionBatch(manifest, config)
+    result = batch.generate(routes, anchors=anchors, repair=repair if anchors is None else None)
+    if sampler is None:
+        result.save()
+    else:
+        sampler.publish(result)
+    return result

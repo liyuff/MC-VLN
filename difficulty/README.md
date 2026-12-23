@@ -1,0 +1,61 @@
+# MC-VLN 五维难度
+
+在项目根目录运行，沿用世界生成依赖。此入口默认 Medium。路线、指令、环境、障碍、记忆各有三档，可组合成 243 种配置。分档描述生成约束，尚未用模型成功率校准。原有分步命令仍沿用各自的默认值。
+
+## 先看参数
+
+```bash
+python -m difficulty --difficulty easy --instruction-difficulty hard --memory-difficulty hard --plan-only
+```
+
+## 生成短路线，练习按建筑选路和记忆回程
+
+```bash
+python -m difficulty --difficulty easy --instruction-difficulty hard --memory-difficulty hard --seed 620100 --route-seed 73 --instruction-seed 42 --num-routes 2 --num-variants 2 --map-dir dataset/.staging/profiles/easy
+```
+
+这里会新建无障碍世界，筛出符合条件的两条路线，各写两份英文指令。使用新的空目录。复现实例时保留目录末级名称 `easy`，随机措辞会使用世界名和路线编号。省略种子会记录本次随机世界种子，路线和指令种子默认跟随该值。
+
+## 独立控制
+
+`--difficulty` 同时给五项设初值。下表的开关可分别覆盖，全部接受 `easy`、`medium`、`hard`。
+
+| 开关 | Easy | Medium | Hard |
+|---|---|---|---|
+| `--route-difficulty` | 去程 60–100 步，1–3 转，无斜路 | 110–180 步，2–5 转，0–1 斜段 | 200–300 步，至少 4 转，1–2 斜段 |
+| `--instruction-difficulty` | 0% 按建筑选路，按锚点分句 | 30%，至少 1 次选路、1 次地标转弯，按锚点分句 | 70%，至少 2 次选路，其中至少 1 次转弯，按决策合并直行段 |
+| `--environment-difficulty` | 36 栋，最小间距 4 格，目标重复 0%，沿途复杂路口占比至多一半 | 50 栋，最小间距 4 格，目标重复 15%，至少 1 处可选路口 | 60 栋，最小间距 4 格，目标重复 30%，至少 1 处四岔及以上路口 |
+| `--obstacle-difficulty` | 不放障碍 | 去程 1–2 个，有提示，允许两侧绕行 | 2–4 个，跳跃和绕行都要出现，参考侧随机，默认不提示 |
+| `--memory-difficulty` | 单程，无最低决策密度 | 单程，存在一段 64 格内至少 2 次选路 | 至少 3 次选路集中在 64 格内，终点只给一句原路返回指令 |
+
+- 去程按中心线计步。斜段的进入和退出各计一次 45° 转弯。另检查实际水平距离不超上限。障碍绕行的小幅修正不计转弯。
+- 记忆难度看去程里最密集的一段。只要有一段沿路线走不超过 64 格，经过至少两个需要选路的路口，就满足 Medium 的条件。例如第 20 格和第 50 格各有一个岔路口，相隔 30 格，即使其他路段没有岔路也合格。刚好相隔 64 格也算。经过岔路时选择直行算一次，只有唯一出口的弯道不算。这里衡量的是路口密集程度，模型实际记忆能力还需另行评测。
+- 三档主体建筑占地之间至少留 4 格，实际可以更宽。道具的间隔仍按世界生成器原有规则处理。
+- 选路概率只作用于可见、可区分、距离合格的候选路口。使用建筑轮廓和各条候选道路路面的最短距离，计入道路宽度和实际端点。最优距离最多 12 格，比第二近至少近 3 格。先按概率抽取，再补至最低次数。用 `--road-relation-probability`、`--min-road-relation-decisions`、`--min-road-relation-turns` 覆盖。最低转弯次数不能高于最低选路次数。可用 `--granularity anchor|decision` 切换粒度。
+- 环境的目标重复率表示同模板建筑的额外实例占比。新模板优先选用不同的审核后名称。受整数取整和可用模板数量影响，实际重复率可能更高。报告分别记录模板与名称重复数。每张地图只用一种风格，`--style` 可选 `plains`、`desert`、`snowy`、`taiga`。
+- 单独运行 `python -m instruction` 时，`--instruction-difficulty` 只控制[按建筑选路](../instruction/README.md)的概率与最低次数。若希望同时筛选地标转弯、路线长度和记忆等条件，请使用本页的生成入口。
+- 障碍开启后可选 `--bypass-side left|right|random|either` 和 `--obstacle-hint on|off|mixed`。未提示时侧别控制参考演示，模型允许从可行的另一侧绕行。指定左右侧时至少有一个绕行障碍。
+
+## 输出与复用
+
+在同一次联合生成中，路线搜索和候选指令共用场景与障碍索引。第一条候选路线通过前置筛选后，程序才读取英文模板和体素，建立可见性索引。相同相机参数下，同一建筑、位置、朝向和俯仰角的可见比例最多缓存 8192 条，超出时先淘汰最久未使用的记录。连续可见距离、房屋序数和路线验收仍逐条计算。
+
+批次结束后释放缓存。最终复验从磁盘重新读取输入、建立索引并逐次计算可见比例。下一批即使使用 `--reuse-world` 也会重新建立索引。命令行参数、种子规则和输出格式保持不变。
+
+`--map-dir` 下的 `difficulty_world.json` 记录世界参数和文件校验值。用相同世界参数加 `--reuse-world` 复用，增加一个路线批次。改变道路几何、障碍布置、建筑配置等需换新目录。
+
+以下命令复用前面的地图，选择单程路线。复用地图不会锁定轨迹，比较同一条路线的不同指令时需核对 `path_world`。
+
+```bash
+python -m difficulty --difficulty easy --reuse-world --map-dir dataset/.staging/profiles/easy --route-seed 42 --instruction-seed 42
+```
+
+每批位于 `routes/batch_XXXXXX/`。查看 `generation_report.json` 中的 `difficulty.plan`、`difficulty.environment` 和 `difficulty.routes`。去程路径存放在 `routes.json`，指令位于 `instructions/instructions.json` 或 `instructions/return_to_start.json`。往返仅在执行时展开。默认每条最多尝试 3000 次，可调 `--max-sampling-attempts`。若采样不足，保留拒绝原因，整批不发布。只有完成且回读一致的批次有 `.complete`。
+
+## 接采集
+
+生成阶段只产出世界、路线和指令。已配置真实采集后端时，以上述首次生成的批次为例，使用下面的命令。单程去掉 `--return-to-start`。更换批次时显式指定路线文件。
+
+```bash
+python -m capture --map-dir dataset/.staging/profiles/easy --routes-path routes/batch_000001/routes.json --return-to-start --variant-id 0 --output-dir dataset/profile_capture
+```

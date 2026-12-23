@@ -1,16 +1,12 @@
-"""Compatibility entry point for the reviewed MC-VLN template library."""
+"""Short form of python -m world_generation generate."""
 
 import sys
-from pathlib import Path
+from world_generation.__main__ import main as world_main
 
 
 def main():
-    sys.path.insert(0, str(Path(__file__).resolve().parent / "mcvln" / "world_generation"))
-    from generation.cli import main as cli
-
-    # WorldSpec loads the reviewed list in both the CLI and Python API.
     sys.argv.insert(1, "generate")
-    cli()
+    world_main()
 
 
 if __name__ == "__main__":

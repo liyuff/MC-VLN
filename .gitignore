@@ -180,7 +180,7 @@ cython_debug/
 .cursorignore
 .cursorindexingignore
 
-# Generated MC-VLN data at the repository root, never the Python package.
+# Generated data only. The Python package lives in dataset_tools/.
 /dataset/
 
 # Local evaluation outputs, working copies and provider settings.
