@@ -6,9 +6,10 @@ from itertools import combinations, product
 from frontage import checked_frontage
 from utils.config import DEFAULT_OUTPUT
 from mc_template.classifier import worldgen_templates
+from generation.canvas import build_canvas
 from generation.geometry import overlaps
 from generation.layout import layout
-from generation.sampler import sample, templates_for_generation
+from generation.sampler import Pick, sample, templates_for_generation
 from generation.spec import DISTRICT_LAYOUTS, STYLES, TOPOLOGIES, WorldSpec
 
 
@@ -167,6 +168,36 @@ class LayoutTests(unittest.TestCase):
         self.assertEqual(len({b["rotation"] for b in buildings if "igloo" in b["keywords"]}), 3)
         with self.assertRaisesRegex(ValueError, "missing-keyword"):
             self.draw(seed=1, quota={"missing-keyword": 1})
+
+    def test_doorless_entrances_face_the_road_in_all_rotations(self):
+        # Check the actual opening, independently of the declared facing.
+        records = {r["template_id"]: r for r in templates_for_generation(self.records)}
+        for tid in ("minecraft:igloo/top", "minecraft:pillager_outpost/watchtower",
+                    "minecraft:pillager_outpost/watchtower_overgrown"):
+            seen = set()
+            record = records[tid]
+            for seed in range(32):
+                spec = WorldSpec("unused", seed=seed, topology="plaza_grid", building_count=1)
+                buildings, roads, _ = layout(spec, spec.topology, [Pick(record, 0)], random.Random(seed))
+                building, = buildings
+                angle = building["rotation"]
+                if angle in seen:
+                    continue
+                seen.add(angle)
+                with self.subTest(template=tid, rotation=angle):
+                    canvas = build_canvas(spec, buildings, roads, [record])
+                    ox, _, oz = canvas.origin
+                    spur, = [s for s in roads["segments"] if s["kind"] == "spur"]
+                    (sx, _, sz), (x, y, z) = spur["centerline"]
+                    dx = (x > sx) - (x < sx)
+                    dz = (z > sz) - (z < sz)
+                    self.assertEqual(abs(dx) + abs(dz), 1)
+                    for i in (1, 2, 3):
+                        column = canvas.grid[x+i*dx-ox, y:y+2, z+i*dz-oz]
+                        self.assertFalse(column.any(), "road faces a blocked doorway")
+                if len(seen) == 4:
+                    break
+            self.assertEqual(seen, {0, 90, 180, 270}, tid)
 
     def test_expanded_library(self):
         templates = json.loads((DEFAULT_OUTPUT / "templates.json").read_bytes())

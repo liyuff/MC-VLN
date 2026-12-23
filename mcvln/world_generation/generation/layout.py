@@ -4,7 +4,8 @@ from collections import Counter
 from dataclasses import dataclass
 from math import ceil, inf, sqrt
 
-from frontage import DOOR_PATHS, FRONTAGES, door_spur_cells, frontage_approach, inset, orient_spur
+from frontage import (CENTERED_DOORS, DOOR_PATHS, FRONTAGES, door_spur_cells,
+                      frontage_approach, inset, orient_spur)
 from .geometry import (DIRECTIONS, approach, overlaps, road_box, rotate_direction, rotate_pos,
                        rotated_size, rotation_to)
 from .sampler import district
@@ -49,10 +50,20 @@ def local_entrances(pick):
     for role in ("street_entrance", "street_connection", "exterior_candidate"):
         for i, entry in enumerate(entries):
             if entry["role"] == role and entry["outdoor_facing"] in DIRECTIONS:
+                if role == "street_entrance" and r["template_id"] in CENTERED_DOORS:
+                    door, = entry["door_positions"]
+                    connector, = entry["connector_positions"]
+                    aligned = list(connector)
+                    across = 0 if entry["outdoor_facing"] in ("north", "south") else 2
+                    aligned[across] = door[across]
+                    entries[i] = dict(entry, connector_positions=[aligned])
                 return entries, i
     sx, _, sz = r["size"]
-    entries.append(dict(role="virtual_front", pos=[sx // 2, r["placement_ground_y"], sz - 1],
-                        outdoor_facing="south", door_facing=None, connector_positions=[], door_positions=[]))
+    # The vanilla igloo has no door block or street marker. Its open tunnel
+    # starts on the north edge, opposite the generic south-facing fallback.
+    facing, z = ("north", 0) if r["template_id"] == "minecraft:igloo/top" else ("south", sz - 1)
+    entries.append(dict(role="virtual_front", pos=[sx // 2, r["placement_ground_y"], z],
+                        outdoor_facing=facing, door_facing=None, connector_positions=[], door_positions=[]))
     return entries, len(entries) - 1
 
 

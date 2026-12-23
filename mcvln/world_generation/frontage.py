@@ -135,6 +135,41 @@ for _house in ("taiga_cartographer_house_1", "plains_fletcher_house_1", "taiga_l
         DOOR_PATHS[f"minecraft:village/{_village}/houses/{_house}"])
 
 
+# These single-door entrances have a street marker one block off the door
+# axis. Retain the marker's depth and height, including raised thresholds.
+CENTERED_DOORS = {
+    "minecraft:village/desert/houses/desert_armorer_1",
+    "minecraft:village/desert/houses/desert_butcher_shop_1",
+    "minecraft:village/desert/houses/desert_library_1",
+    "minecraft:village/desert/houses/desert_shepherd_house_1",
+    "minecraft:village/desert/houses/desert_small_house_4",
+    "minecraft:village/desert/houses/desert_small_house_8",
+    "minecraft:village/desert/zombie/houses/desert_small_house_4",
+    "minecraft:village/desert/zombie/houses/desert_small_house_8",
+    "minecraft:village/plains/houses/plains_medium_house_1",
+    "minecraft:village/plains/houses/plains_stable_2",
+    "minecraft:village/plains/zombie/houses/plains_medium_house_1",
+    "minecraft:village/savanna/houses/savanna_small_house_2",
+    "minecraft:village/savanna/houses/savanna_small_house_4",
+    "minecraft:village/savanna/houses/savanna_small_house_7",
+    "minecraft:village/savanna/houses/savanna_tool_smith_1",
+    "minecraft:village/savanna/zombie/houses/savanna_small_house_2",
+    "minecraft:village/savanna/zombie/houses/savanna_small_house_4",
+    "minecraft:village/savanna/zombie/houses/savanna_small_house_7",
+    "minecraft:village/snowy/houses/snowy_medium_house_3",
+    "minecraft:village/snowy/houses/snowy_shepherds_house_1",
+    "minecraft:village/snowy/houses/snowy_small_house_5",
+    "minecraft:village/snowy/zombie/houses/snowy_medium_house_3",
+    "minecraft:village/snowy/zombie/houses/snowy_small_house_5",
+    "minecraft:village/taiga/houses/taiga_butcher_shop_1",
+    "minecraft:village/taiga/houses/taiga_medium_house_2",
+    "minecraft:village/taiga/houses/taiga_medium_house_4",
+    "minecraft:village/taiga/houses/taiga_tannery_1",
+    "minecraft:village/taiga/zombie/houses/taiga_medium_house_2",
+    "minecraft:village/taiga/zombie/houses/taiga_medium_house_4",
+}
+
+
 def inset(template_id):
     if template_id in DOOR_PATHS:
         return DOOR_PATHS[template_id].depth
