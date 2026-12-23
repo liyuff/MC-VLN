@@ -29,7 +29,8 @@ def make_plan(difficulty="medium", *, overrides=None, seed=None, route_seed=None
               min_road_relation_turns=None, interaction_mode=None, interaction_types=None,
               button_side="random", min_interactions=None, max_interactions=None,
               required_interactions=(), interaction_hint="explicit",
-              max_trigger_distance=DEFAULT_MAX_TRIGGER_DISTANCE):
+              max_trigger_distance=DEFAULT_MAX_TRIGGER_DISTANCE,
+              ordinal_mode="off", ordinal_template=None, ordinal_count=None):
     """Return a serializable plan, including effective defaults and actual seeds."""
     if difficulty not in LEVELS or set(overrides or {}) - set(AXES):
         raise ValueError("Invalid difficulty or unknown axis")
@@ -71,6 +72,20 @@ def make_plan(difficulty="medium", *, overrides=None, seed=None, route_seed=None
                  **environment_options(environment), **world_obs)
     if style is not None:
         world["style"] = style
+    if ordinal_mode not in ("on", "off"):
+        raise ValueError("ordinal_mode must be on or off")
+    world["ordinal_mode"] = ordinal_mode
+    if ordinal_mode == "on":
+        if ordinal_template is not None:
+            if not isinstance(ordinal_template, str) or not ordinal_template.strip():
+                raise ValueError("ordinal_template must be a template ID or a reviewed name")
+            world["ordinal_template"] = ordinal_template
+        if ordinal_count is not None:
+            if type(ordinal_count) is not int or not 2 <= ordinal_count <= world["building_count"]:
+                raise ValueError("ordinal_count must be between 2 and building_count")
+            world["ordinal_count"] = ordinal_count
+    elif ordinal_template is not None or ordinal_count is not None:
+        raise ValueError("ordinal_template and ordinal_count require ordinal_mode=on")
     paths = dict(seed=seed if route_seed is None else route_seed, num_routes=num_routes,
                  max_sampling_attempts=max_sampling_attempts,
                  min_landmark_decisions=turns, min_landmark_dependent_junctions=0,

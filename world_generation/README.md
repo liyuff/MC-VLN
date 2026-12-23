@@ -141,7 +141,7 @@ python -m route_generation --map-dir dataset/.staging/maps/map_42 --num-routes 1
 
 | 文件 | 用途 |
 | --- | --- |
-| [recognizable.json](recognizable.json) | 允许生成的模板 ID 及其导航名称 |
+| [recognizable.json](recognizable.json) | 审核模板 ID、导航名称、导航资格、视觉字段和入口修正 |
 | [templates/worldgen_templates.json](templates/worldgen_templates.json) | 结构路径、尺寸、入口、风格和生成参数 |
 | [templates/structures/](templates/structures/) | 与清单一一对应的 301 个 NBT 文件 |
 | [templates/metadata.json](templates/metadata.json) | 游戏版本、模板统计和文件校验值 |
@@ -149,6 +149,18 @@ python -m route_generation --map-dir dataset/.staging/maps/map_42 --num-routes 1
 默认使用上述清单与索引。`--template-selection` 可指定子集和名称，`--all-templates` 只跳过命名清单，仍使用当前库。缺少对应结构的模板 ID 或配额会被拒绝。地图清单中的 `source_building_ref` 保存原始名称。
 
 在仓库根目录可直接运行 `python -m world_generation generate` 和 `python -m world_generation verify-map --map-dir <地图目录>`。
+
+### 建筑审核与同模板计数
+
+[catalog.py](catalog.py) 按 `template_id` 将 `recognizable.json` 中的 `keep`、`names`、`attributes` 与结构索引合并。类别、原始风格、尺寸和原始门坐标由结构索引提供。更换英文名称不会改变已审核的资格。旧的自定义 `keep` 和 `names` 清单可继续使用，缺少属性时按原名称补兼容值。新建子集时请同步裁剪三份 ID 集合。
+
+- `navigation` 记录 `ordinary_house`、`can_be_landmark`、`can_be_destination`、`can_be_ordinal` 和 `entrance_type`。终点资格仍需通过可通行性和指令验收。装饰物不能作为终点或序数目标。
+- `visual` 保留辨识度、主色、特征列表及可选的 `required_marker` 方块和数量。未人工评级的字段使用 `null` 或空列表。场景保留当次采用的属性，可脱离命名清单复验。
+- 内置库中可选的 `frontage` 由 [frontage.py](frontage.py) 统一读取，描述固定结构的铺装、门口路径、居中修正和冰屋出口。自定义命名清单和 `--all-templates` 不改变实体结构的入口几何。
+
+`--ordinal-mode on` 使用 125 个非普通房屋模板组成场景池，其中 15 个装饰物和 3 个无固定风格的通用地标不参加默认主体抽样。固定风格的主体中，复数描述和双向均未通过默认体素试验的候选不作为计数目标，目前可自动选择 95 个。每条实际路线仍要独立验证。此模式需要带名称的清单，与 `--all-templates` 不兼容。
+
+指定 `--ordinal-template windmill --ordinal-count 4` 可把四个同一模板的风车安排在同一直路一侧。`ordinal_member` 标记为该任务预留的位置，`spec.ordinal_template` 记录实际模板 ID。地图内的排列顺序不决定路线中的序号。普通模式保留默认布局。序数模式下，原先 3×3 的网格会用 4×4 的等分街区来容纳整排建筑，给走近第一座建筑留出观察距离。
 
 ### 调整地图
 

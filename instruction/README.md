@@ -1,6 +1,13 @@
 # MC-VLN Instruction
 
-启用审核清单后，只有标记了 `ordinal_house` 的房屋参与序数计数。`house_ordinals.py` 按直行段和左右侧确定顺序，支持正交及 45 度道路。`landmarks.py` 在体素模式逐栋检查计数所需的可见区间。用法和例子见[根目录说明](../README.md)。
+新地图继承 `manifest.json` 中的 `spec.ordinal_mode`，默认关闭。可传 `--ordinal-mode on` 或 `off` 检查与地图是否一致。开启时必须使用体素校验，`semantic` 和缺少体素的地图不能生成序数任务。生成命令见[根目录说明](../README.md)。
+
+`house_ordinals.py` 根据实际行进方向、建筑占地和临街入口计算左右两侧的顺序。每条直行段的每侧只保留最后一个合格序数，前面没有被说出的建筑也必须通过逐座可见性检查。最近道路提示不会覆盖该提示。选中的 `PASS_BUILDING` 事件在 `metadata` 中保存以下证据。
+
+- `building_ordinal`、`ordinal_side`、`ordinal_template_id`、`ordinal_name` 记录序号、方位、同一模板和名词。
+- `count_from_index`、`counted_building_ids`、`counted_building_indices` 给出计数起点，以及所有被计入的实例和经过位置。最后一项是本次目标。
+- `counted_visible_spans` 按同一顺序记录逐座可见区间。复验重新读取地图和路线，重新计算可见性和文本。
+- 旧地图没有开关时可复验原来的房屋序号。使用旧图新建普通批次时，联合生成自动关闭建筑序号，分步生成指令可以显式传入 `--ordinal-mode off`。
 
 每条路线生成完整英文导航指令 `text`，`sentences` 记录每句话覆盖的路线与事件区间。
 

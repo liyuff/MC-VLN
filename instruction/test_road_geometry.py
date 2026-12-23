@@ -20,6 +20,18 @@ def event(target="out"):
 
 
 class RoadDistanceTests(TestCase):
+    def test_geometry_shared_by_approach_and_separate_across_maps(self):
+        ends = {"in": (0, -8), "out": (-10, 0), "east": (10, 0)}
+        scene = graph(ends)
+        box = (-6, 2, -5, 3)
+        expected = road_distances(scene, event(), box)
+        self.assertEqual(len(scene.road_measures), 1)
+        self.assertEqual(road_distances(scene, event(), box), expected)
+        self.assertEqual(len(scene.road_measures), 1)
+        road_distances(scene, event("east"), box)
+        self.assertEqual(len(scene.road_measures), 2)
+        self.assertFalse(graph(ends).road_measures)
+
     def test_opposite_exits_are_finite_and_use_the_whole_footprint(self):
         scene = graph({"in": (0, -8), "out": (-10, 0), "east": (10, 0)})
         # An infinite line would assign equal distances. The foot of the

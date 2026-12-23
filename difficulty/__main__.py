@@ -28,6 +28,10 @@ def main(argv=None):
     parser.add_argument("--style", choices=("plains", "desert", "snowy", "taiga"))
     parser.add_argument("--bypass-side", choices=("left", "right", "either", "random"))
     parser.add_argument("--obstacle-hint", choices=("on", "off", "mixed"))
+    parser.add_argument("--ordinal-mode", choices=("on", "off"), default="off",
+                        help="Require a visible, repeated-template ordinal on each route (default off).")
+    parser.add_argument("--ordinal-template", help="Template ID or reviewed name, e.g. windmill.")
+    parser.add_argument("--ordinal-count", type=int, help="Require this exact ordinal (minimum 2).")
     parser.add_argument("--interaction-mode", choices=("on", "off"),
                         help="Enable all door types by default, or ignore all interaction settings with off. "
                              "If omitted, only --interaction-types enables doors.")

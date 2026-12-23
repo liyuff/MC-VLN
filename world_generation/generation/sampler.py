@@ -1,11 +1,10 @@
 """Seeded selection of reviewed or raw templates within one architectural style."""
 
-import json
 import random
-import re
 from collections import defaultdict
 from dataclasses import dataclass
 
+from catalog import reviewed_records as _selected
 from .spec import STYLES, THEMES, TOPOLOGIES, canonical_style
 
 
@@ -43,35 +42,11 @@ def district(record):
 class Pick:
     record: dict
     palette_index: int
+    ordinal: bool = False
 
     @property
     def prop(self):
         return self.record["worldgen_tier"] == "prop"
-
-
-def _selected(records, path):
-    """Validate the complete review before sampling, including IDs outside this map's style."""
-    data = json.loads(path.read_text(encoding="utf-8-sig"))
-    keep = data.get("keep") if isinstance(data, dict) else None
-    if not isinstance(keep, list) or not keep or not all(isinstance(t, str) and t.strip() for t in keep):
-        raise ValueError("template selection requires a nonempty keep list of template IDs")
-    ids = set(keep)
-    if len(ids) != len(keep):
-        raise ValueError("duplicate template IDs in selection keep list")
-    unknown = ids.difference(r["template_id"] for r in records)
-    if unknown:
-        raise ValueError(f"unknown template IDs in selection: {sorted(unknown)}")
-    selected = [r for r in records if r["template_id"] in ids]
-    if "names" not in data:
-        return selected
-    names = data["names"]
-    if not isinstance(names, dict) or set(names) != ids:
-        raise ValueError("names must contain exactly the template IDs in keep")
-    for tid, ref in names.items():
-        if (not isinstance(ref, str) or len(ref) > 80
-                or not re.fullmatch(r"the [A-Za-z]+(?:[ -][A-Za-z]+)*", ref)):
-            raise ValueError(f"invalid navigation name for {tid}: {ref!r}")
-    return [dict(r, navigation_ref=names[r["template_id"]]) for r in selected]
 
 
 def _styles(pool):
@@ -108,12 +83,30 @@ def _reuse_pool(core, used, distinct):
     return [r for r in fresh if ref(r) not in names] or fresh
 
 
+def _ordinal_candidates(spec, records):
+    """Resolve the requested name before drawing a style, then pin one physical ID."""
+    query = (spec.ordinal_template or "").strip()
+    name = query.casefold().removeprefix("the ")
+    pool = [r for r in records if r["navigation"]["can_be_ordinal"]
+            and (not query or query == r["template_id"]
+                 or name == r["navigation_ref"].casefold().removeprefix("the "))]
+    if not pool:
+        raise ValueError(f"no eligible ordinal template for {query!r}")
+    return pool
+
+
 def sample(spec, records, rng):
     records = [r for r in records if r["template_id"] not in DOUBLE_HOUSES]
     reviewed = spec.template_selection is not None
     if reviewed:
         records = _selected(records, spec.template_selection)
     records = sorted(templates_for_generation(records), key=lambda r: r["template_id"])
+    ordinal = spec.ordinal_mode == "on"
+    if ordinal:
+        if any("navigation" not in r for r in records):
+            raise ValueError("ordinal_mode=on requires a reviewed template selection with names")
+        records = [r for r in records if not r["navigation"]["ordinary_house"]
+                   and r["navigation_ref"].casefold() != "the house"]
     # In the expanded library, keep legacy special structures available on
     # request without changing ordinary quotas or the automatic landmark pool.
     regular = records
@@ -156,6 +149,11 @@ def sample(spec, records, rng):
             raise ValueError(f"frontier_abandoned requires abandoned templates for style {spec.style!r}")
     elif theme == "landmark_expedition":
         choices = core_styles
+    if ordinal:
+        candidates = _ordinal_candidates(spec, single_pool if theme in ("auto", "single_style") else cores)
+        choices = [s for s in choices if s in _styles(candidates)]
+        if spec.style is not None and spec.style not in choices:
+            raise ValueError(f"no ordinal template {spec.ordinal_template!r} for style {spec.style!r}")
     choices = _single_styles(spec, choices, quotas)
     if not choices:
         raise ValueError(f"{theme} has no eligible templates for style={spec.style!r}")
@@ -174,12 +172,25 @@ def sample(spec, records, rng):
     frontier = theme == "frontier_abandoned"
     picks = []
     used = defaultdict(list)
+    target = None
+    if ordinal:
+        eligible = [r for r in candidates if r["style"] == style]
+        # A keyword quota can already request the repeated object. Do not draw
+        # a second model with the same spoken name to fill that quota.
+        if not spec.ordinal_template:
+            repeated = [r for r in eligible if any(count >= 2 and r in pool
+                        for _, _, count, pool in quotas)]
+            eligible = repeated or eligible
+        target = random.Random(f"ordinal:{spec.seed}").choice(eligible)
+        target_ref = target["navigation_ref"].casefold()
 
     def choose(pool):
         # Explicit quotas may include a special structure without a style.
         pool = [r for r in pool if r["style"] in (style, None)]
+        if target is not None:
+            pool = [r for r in pool if r is target or r["navigation_ref"].casefold() != target_ref]
         if not pool:
-            raise ValueError("template library lacks candidates for requested theme/style")
+            raise ValueError("template library lacks candidates for requested theme/style or ordinal target")
         def priority(r):
             return (len(used[r["template_id"]]), r["style"] is None,
                     r["abandoned"] and theme != "frontier_abandoned")
@@ -200,11 +211,28 @@ def sample(spec, records, rng):
                 choose(compatible)
                 count -= 1
         for _ in range(count):
-            choose(pool)
+            if target is not None and target in pool and len(used[target["template_id"]]) < (spec.ordinal_count or 4):
+                choose([target])
+            else:
+                choose(pool)
 
     slots = spec.building_count - sum(not p.prop for p in picks)
+    if target is not None:
+        matching = [p for p in picks if p.record is target]
+        count = spec.ordinal_count or min(4, len(matching) + slots)
+        if count < 2 or count > slots + len(matching):
+            raise ValueError("ordinal group and template quotas exceed the available building slots")
+        for _ in range(count - len(matching)):
+            choose([target])
+            matching.append(picks[-1])
+            slots -= 1
+        for pick in matching[:count]:
+            pick.ordinal = True
+            pick.palette_index = matching[0].palette_index
     main_pool = single_pool if theme == "single_style" else cores
     core = [r for r in main_pool if r["style"] == style]
+    if target is not None:
+        core = [r for r in core if r is target or r["navigation_ref"].casefold() != target_ref]
     if slots and theme == "single_style" and topology == "plaza_grid" and not any(
         p.record["subcategory"] == "town_center" for p in picks
     ):

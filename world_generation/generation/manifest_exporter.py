@@ -28,6 +28,12 @@ def write_manifest(path, spec, digest, topology, theme, buildings, roads, spawn,
     if len(styles) > 1 or (spec.style and styles and spec.style not in styles):
         raise ValueError("all buildings and props must match the selected architectural style")
     manifest["spec"]["style"] = next(iter(styles), spec.style)
+    manifest["spec"]["ordinal_mode"] = spec.ordinal_mode
+    if spec.ordinal_mode == "on":
+        target = next(b for b in buildings if b.get("ordinal_member"))
+        manifest["spec"]["ordinal_template"] = target["template_id"]
+        if spec.ordinal_count is not None:
+            manifest["spec"]["ordinal_count"] = spec.ordinal_count
     if spec.template_reuse is not None:
         manifest["spec"]["template_reuse"] = spec.template_reuse
     if interactions:

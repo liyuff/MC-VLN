@@ -7,13 +7,13 @@ from pathlib import Path
 import subprocess
 import sys
 
-from instruction import InstructionConfig, build_scene_context, verify_instructions
+from instruction import InstructionConfig, verify_instructions
 from instruction.generator import _InstructionBatch, _LandmarkShortfall
-from common.obstacle_labels import ObstacleIndex
+from common.world_context import WorldContext
 from common.route_batches import reserve_output
 from route_generation.config import RouteConfig
-from route_generation.long_route import _load_inputs, _plan_routes, write_batch
-from .environment import environment_stats, route_environment
+from route_generation.long_route import _plan_routes, write_batch
+from .environment import route_environment
 from .obstacles import obstacle_stats
 from .path_levels import path_stats
 
@@ -33,6 +33,10 @@ def _world(root, options, reuse):
     record = root / "difficulty_world.json"
     if reuse:
         previous = json.loads(record.read_bytes())
+        # Pre-switch worlds used the full pool. They can accept new off batches,
+        # but never acquire a fabricated ordinal row by changing a flag.
+        if "ordinal_mode" in options:
+            previous["options"].setdefault("ordinal_mode", "off")
         if previous["options"] != options or previous["files"] != _map_fingerprint(root):
             raise ValueError("World settings or files changed. Choose a new map directory.")
         return
@@ -58,6 +62,11 @@ def _instruction_stats(record):
     nearest = [e for e in record["events"] if "road_relation" in e["metadata"]]
     return dict(granularity=first["granularity"], sentences=len(first["sentences"]),
                 variants=len(record["instructions"]), eligible=counts["eligible"],
+                ordinals=[dict(rank=e["metadata"]["building_ordinal"],
+                               template_id=e["metadata"]["ordinal_template_id"],
+                               side=e["metadata"]["ordinal_side"], route_index=e["route_index"])
+                          for e in record["events"] if "building_ordinal" in e["metadata"]
+                          and e["metadata"]["landmark"]["status"] == "selected"],
                 nearest=counts["selected"], nearest_turns=sum(e["slots"]["direction"] != "straight"
                                                              for e in nearest),
                 landmark_decisions=landmark.get("landmark_decisions"),
@@ -70,15 +79,19 @@ def generate(map_dir, plan, *, reuse_world=False):
     if root.is_symlink():
         raise ValueError("A symlink cannot be a generation target")
     _world(root, plan["world"], reuse_world)
-    cfg = RouteConfig.from_map_dir(root, **plan["route"])
-    geometry, manifest = _load_inputs(cfg)
+    world = WorldContext.load(root)
+    cfg = RouteConfig.from_world(world, **plan["route"])
+    manifest = world.manifest
+    if manifest.get("spec", {}).get("ordinal_mode", "off") != plan["world"].get("ordinal_mode", "off"):
+        raise ValueError("World ordinal mode does not match the requested plan.")
     if bool(plan["world"].get("interaction_types")) != bool(manifest.get("interactions")):
         raise ValueError("World interaction mode does not match the requested plan.")
-    scene = build_scene_context(manifest)
-    obstacles = ObstacleIndex(manifest, geometry)
+    scene = world.scene
     levels = plan["levels"]
     folder, _ = reserve_output(root, cfg.output_dir)
-    instructions = InstructionConfig(root, routes_path=folder / "routes.json", **plan["instruction"])
+    instructions = InstructionConfig(root, routes_path=folder / "routes.json",
+                                     ordinal_mode=plan["world"].get("ordinal_mode", "off"),
+                                     **plan["instruction"])
     accepted = []
     combined = None
     trajectories = set()
@@ -102,7 +115,7 @@ def generate(map_dir, plan, *, reuse_world=False):
             min_landmark_dependent_junctions=cfg.min_landmark_dependent_junctions)
         # Don't open the voxel file until a candidate passes the cheap filters.
         if batch is None:
-            batch = _InstructionBatch(manifest, instructions, scene=scene, obstacles=obstacles)
+            batch = _InstructionBatch(world, instructions)
         try:
             output = batch.generate(candidate)
         except _LandmarkShortfall as exc:
@@ -124,10 +137,11 @@ def generate(map_dir, plan, *, reuse_world=False):
             combined.routes.append(record)
         return None
 
-    routes, report = _plan_routes(cfg, geometry, manifest, accept=accept, scene=scene, obstacles=obstacles)
+    routes, report = _plan_routes(cfg, world.geometry, manifest, accept=accept, world=world)
     # Release the voxel grid and cached views before independent on-disk replay.
     batch = None
-    report["difficulty"] = dict(plan=plan, environment=environment_stats(manifest, scene=scene), routes=accepted)
+    world.release_visibility()
+    report["difficulty"] = dict(plan=plan, environment=world.environment, routes=accepted)
     if report["failed_routes"]:
         # Deliberately leave no routes.json, instructions or .complete in this folder.
         _save(folder/"generation_report.json", report)

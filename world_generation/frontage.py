@@ -4,6 +4,8 @@ Only the owning spur may enter the lot. This module is also used by navigation
 on archived manifests, without importing the generator or the NBT library.
 """
 
+import json
+from pathlib import Path
 from typing import NamedTuple
 
 
@@ -24,53 +26,8 @@ GRANARY = "mcvln:agriculture/granary/savanna_triple_granary"
 STONE_MILL = "mcvln:agriculture/mill/plains_stone_mill"
 CHIMNEY = "mcvln:industrial/chimney/plains_brick_chimney"
 
-# Local +Z is the street side. Keep this list explicit: other templates use
-# the same blocks for floors, courtyards, bridges and decorative footpaths.
-FRONTAGES = {
-    "mcvln:agriculture/granary/plains_twin_granary": Frontage((21, 15, 15), 6),
-    GRANARY: Frontage((21, 17, 21), 6),
-    STONE_MILL: Frontage((15, 14, 15), 2, door=True),
-    "mcvln:agriculture/mill/taiga_tower_mill": Frontage((19, 16, 17), 2, door=True),
-    "mcvln:agriculture/watermill/plains_timber_watermill": Frontage((19, 15, 15), 2, ground=2, door=True),
-    "mcvln:agriculture/watermill/taiga_tower_watermill": Frontage((19, 17, 19), 2, ground=2, door=True),
-    "mcvln:chinese/gate_tower/plains_single_gate_tower": Frontage((17, 19, 15), 3),
-    "mcvln:chinese/gate_tower/savanna_double_gate_tower": Frontage((23, 19, 17), 4),
-    "mcvln:commercial/bakery/plains_brick_oven_bakery": Frontage((15, 11, 15), 5),
-    "mcvln:commercial/bakery/taiga_twin_chimney_bakery": Frontage((19, 15, 17), 5),
-    "mcvln:commercial/cafe/plains_rooftop_cafe": Frontage((15, 9, 15), 5),
-    "mcvln:commercial/cafe/taiga_green_roofed_cafe": Frontage((17, 12, 17), 5),
-    "mcvln:education/dormitory/desert_stepped_dormitory": Frontage((25, 21, 19), 5),
-    "mcvln:education/dormitory/plains_gabled_dormitory": Frontage((21, 16, 15), 5),
-    "mcvln:education/kindergarten/plains_battlement_kindergarten": Frontage((17, 10, 15), 5),
-    "mcvln:education/kindergarten/savanna_twin_turret_kindergarten": Frontage((19, 11, 17), 5),
-    "mcvln:entertainment/amusement_park/plains_striped_carousel_amusement_park": Frontage((17, 14, 19), 2),
-    "mcvln:entertainment/amusement_park/savanna_golden_carousel_amusement_park": Frontage((21, 16, 21), 2),
-    CHIMNEY: Frontage((13, 23, 15), 3),
-    "mcvln:industrial/chimney/snowy_striped_double_chimney": Frontage((17, 27, 15), 6),
-    "mcvln:industrial/power_plant/plains_single_tower_power_plant": Frontage((23, 18, 23), 6),
-    "mcvln:industrial/power_plant/taiga_twin_tower_power_plant": Frontage((25, 15, 21), 6),
-    "mcvln:industrial/warehouse/desert_gabled_warehouse": Frontage((21, 14, 19), 4),
-    "mcvln:industrial/warehouse/plains_arched_warehouse": Frontage((19, 14, 17), 4),
-    "mcvln:landmark/ferris_wheel/plains_eight_cabin_ferris_wheel": Frontage((13, 21, 21), 6),
-    "mcvln:landmark/ferris_wheel/savanna_twelve_cabin_ferris_wheel": Frontage((15, 25, 25), 6),
-    "mcvln:public/police_station/plains_blue_roofed_police_station": Frontage((19, 12, 17), 6),
-    "mcvln:public/police_station/snowy_radio_tower_police_station": Frontage((21, 16, 19), 6),
-    "mcvln:residential/apartment/plains_brick_apartment": Frontage((17, 15, 15), 3),
-    "mcvln:residential/apartment/snowy_stepped_apartment": Frontage((19, 20, 17), 3),
-    "mcvln:residential/courtyard_house/plains_single_storey_courtyard_house": Frontage((21, 9, 23), 2),
-    "mcvln:residential/courtyard_house/taiga_double_storey_courtyard_house": Frontage((25, 13, 25), 2),
-    "mcvln:residential/high_rise/plains_glass_fronted_high_rise": Frontage((13, 31, 13), 3),
-    "mcvln:residential/high_rise/snowy_stepped_high_rise": Frontage((15, 36, 15), 3),
-    "mcvln:residential/townhouse/desert_triple_townhouse": Frontage((21, 12, 15), 4, side_paths=(3, 17)),
-    "mcvln:residential/townhouse/plains_twin_townhouse": Frontage((18, 13, 13), 3, anchor_x=4, side_paths=(13,)),
-    "mcvln:residential/villa/plains_terraced_villa": Frontage((17, 9, 15), 4),
-    "mcvln:residential/villa/taiga_double_gabled_villa": Frontage((19, 13, 17), 4),
-}
-
-
 _NORMAL = {"north": (0, -1), "east": (1, 0), "south": (0, 1), "west": (-1, 0)}
 _PATH = "minecraft:grass_path"
-_SANDSTONE = "minecraft:smooth_sandstone"
 
 
 class DoorPath(NamedTuple):
@@ -97,77 +54,34 @@ class DoorPath(NamedTuple):
 # These doors are narrower than the street spur. Project the door itself to
 # the lot boundary: several vanilla connectors point at a fence or a gap.
 _TANNERY = "minecraft:village/savanna/houses/savanna_tannery_1"
-DOOR_PATHS = {
-    "minecraft:village/plains/houses/plains_cartographer_1":
-        DoorPath((10, 8, 7), (2, 1, 3), "west"),
-    "minecraft:village/taiga/houses/taiga_cartographer_house_1":
-        DoorPath((7, 10, 8), (3, 1, 2), "north"),
-    "minecraft:village/plains/houses/plains_fletcher_house_1":
-        DoorPath((9, 7, 11), (2, 1, 5), "west"),
-    "minecraft:village/savanna/houses/savanna_fletcher_house_1":
-        DoorPath((11, 7, 9), (3, 1, 5), "south", extra=((7, 6), (7, 7), (7, 8))),
-    _TANNERY:
-        DoorPath((8, 6, 9), (4, 1, 4), "east", extra=tuple((7, z) for z in (0, 1, 2, 5, 6, 7, 8))),
-    "minecraft:village/plains/houses/plains_library_2":
-        DoorPath((8, 10, 9), (2, 1, 3), "west", extra=((0, 5), (1, 5))),
-    "minecraft:village/taiga/houses/taiga_library_1":
-        DoorPath((11, 10, 8), (5, 1, 2), "north"),
-    "minecraft:village/desert/houses/desert_tool_smith_1":
-        DoorPath((9, 9, 9), (3, 3, 6), "west", _SANDSTONE),
-    "minecraft:village/savanna/houses/savanna_weaponsmith_1":
-        DoorPath((8, 6, 9), (4, 1, 4), "east"),
-    "minecraft:village/taiga/houses/taiga_weaponsmith_1":
-        DoorPath((7, 9, 7), (3, 1, 2), "north", extra=((1, 0), (1, 1), (2, 0), (4, 0), (5, 0), (5, 1))),
-    "minecraft:village/desert/houses/desert_fisher_1":
-        DoorPath((8, 6, 11), (3, 1, 7), "west", _SANDSTONE),
-    "minecraft:village/taiga/houses/taiga_fisher_cottage_1":
-        DoorPath((10, 8, 12), (4, 2, 9), "south"),
-    "minecraft:village/plains/houses/plains_shepherds_house_1":
-        DoorPath((9, 6, 13), (2, 1, 6), "west"),
-    "minecraft:village/plains/houses/plains_stable_1":
-        DoorPath((9, 7, 16), (2, 1, 7), "west"),
-}
-# Only these six abandoned variants have the same reviewed path and door.
-for _house in ("taiga_cartographer_house_1", "plains_fletcher_house_1", "taiga_library_1",
-               "taiga_fisher_cottage_1", "plains_shepherds_house_1", "plains_stable_1"):
-    _village = _house.split("_")[0]
-    DOOR_PATHS[f"minecraft:village/{_village}/zombie/houses/{_house}"] = (
-        DOOR_PATHS[f"minecraft:village/{_village}/houses/{_house}"])
+def _load_frontages():
+    """Geometry belongs to the physical structure even on raw and archived maps."""
+    path = Path(__file__).with_name("recognizable.json")
+    paved, doors, centered, tunnels = {}, {}, set(), set()
+    for tid, review in json.loads(path.read_bytes())["attributes"].items():
+        if "frontage" not in review:
+            continue
+        spec = dict(review["frontage"])
+        kind = spec.pop("kind")
+        if kind == "paved":
+            spec["size"] = tuple(spec["size"])
+            spec["side_paths"] = tuple(spec["side_paths"])
+            paved[tid] = Frontage(**spec)
+        elif kind == "door_path":
+            spec["size"] = tuple(spec["size"])
+            spec["pos"] = tuple(spec["pos"])
+            spec["extra"] = tuple(map(tuple, spec["extra"]))
+            doors[tid] = DoorPath(**spec)
+        elif kind == "centered_door":
+            centered.add(tid)
+        elif kind == "north_tunnel":
+            tunnels.add(tid)
+        else:
+            raise ValueError(f"{tid}: invalid frontage kind {kind!r}")
+    return paved, doors, centered, tunnels
 
 
-# These single-door entrances have a street marker one block off the door
-# axis. Retain the marker's depth and height, including raised thresholds.
-CENTERED_DOORS = {
-    "minecraft:village/desert/houses/desert_armorer_1",
-    "minecraft:village/desert/houses/desert_butcher_shop_1",
-    "minecraft:village/desert/houses/desert_library_1",
-    "minecraft:village/desert/houses/desert_shepherd_house_1",
-    "minecraft:village/desert/houses/desert_small_house_4",
-    "minecraft:village/desert/houses/desert_small_house_8",
-    "minecraft:village/desert/zombie/houses/desert_small_house_4",
-    "minecraft:village/desert/zombie/houses/desert_small_house_8",
-    "minecraft:village/plains/houses/plains_medium_house_1",
-    "minecraft:village/plains/houses/plains_stable_2",
-    "minecraft:village/plains/zombie/houses/plains_medium_house_1",
-    "minecraft:village/savanna/houses/savanna_small_house_2",
-    "minecraft:village/savanna/houses/savanna_small_house_4",
-    "minecraft:village/savanna/houses/savanna_small_house_7",
-    "minecraft:village/savanna/houses/savanna_tool_smith_1",
-    "minecraft:village/savanna/zombie/houses/savanna_small_house_2",
-    "minecraft:village/savanna/zombie/houses/savanna_small_house_4",
-    "minecraft:village/savanna/zombie/houses/savanna_small_house_7",
-    "minecraft:village/snowy/houses/snowy_medium_house_3",
-    "minecraft:village/snowy/houses/snowy_shepherds_house_1",
-    "minecraft:village/snowy/houses/snowy_small_house_5",
-    "minecraft:village/snowy/zombie/houses/snowy_medium_house_3",
-    "minecraft:village/snowy/zombie/houses/snowy_small_house_5",
-    "minecraft:village/taiga/houses/taiga_butcher_shop_1",
-    "minecraft:village/taiga/houses/taiga_medium_house_2",
-    "minecraft:village/taiga/houses/taiga_medium_house_4",
-    "minecraft:village/taiga/houses/taiga_tannery_1",
-    "minecraft:village/taiga/zombie/houses/taiga_medium_house_2",
-    "minecraft:village/taiga/zombie/houses/taiga_medium_house_4",
-}
+FRONTAGES, DOOR_PATHS, CENTERED_DOORS, NORTH_TUNNELS = _load_frontages()
 
 
 def inset(template_id):

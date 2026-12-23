@@ -10,8 +10,8 @@ import re
 import subprocess
 import sys
 
-from common.navigation import NavigationGeometry
-from common.obstacle_labels import ObstacleIndex, validate_obstacles
+from common.world_context import WorldContext
+from common.obstacle_labels import validate_obstacles
 from common.interactions import validate_interactions
 
 SPLITS = ("train", "val_seen", "val_unseen", "test")
@@ -53,8 +53,8 @@ def verify_world(folder, world_id):
 
 def world_geometry(manifest):
     """Reuse the verified world geometry and obstacle lanes across all its routes."""
-    geometry = NavigationGeometry(manifest)
-    return geometry, ObstacleIndex(manifest, geometry)
+    world = manifest if isinstance(manifest, WorldContext) else WorldContext(manifest)
+    return world.geometry, world.obstacles
 
 
 def _diagonal_steps(geometry, route):

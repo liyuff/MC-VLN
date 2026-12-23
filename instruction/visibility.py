@@ -127,12 +127,16 @@ class VisibilityIndex:
             self.buildings[key] = lo, hi, list(_facades(self.grid, lo, hi))
             # In this template only the four clock-hand blocks use gray concrete.
             # Locate them in the placed grid so all rotations share the same check.
-            if (building.get("template_id") == "mcvln:transport/train_station/plains_central_clock_train_station"
+            feature = building.get("visual", {}).get("required_marker")
+            if ("visual" not in building
+                    and building.get("template_id") == "mcvln:transport/train_station/plains_central_clock_train_station"
                     and "clock" in building["building_ref"].casefold()):
+                feature = dict(block="minecraft:gray_concrete", count=4)  # archived maps
+            if feature:
                 region = grid[tuple(slice(a, b) for a, b in zip(lo, hi))]
-                marker = names.index("minecraft:gray_concrete") if "minecraft:gray_concrete" in names else -1
-                hands = np.argwhere(region == marker) + lo
-                self.required_features[key] = (hands + 0.5).tolist() if len(hands) == 4 else []
+                marker = names.index(feature["block"]) if feature["block"] in names else -1
+                points = np.argwhere(region == marker) + lo
+                self.required_features[key] = (points + 0.5).tolist() if len(points) == feature["count"] else []
 
     def visible_ratio(self, building_id, position, yaw, pitch=None):
         """Fraction of camera-facing samples in range, in frame and unobstructed."""

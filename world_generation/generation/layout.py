@@ -1,10 +1,10 @@
 """Orthogonal streets and frontage placement. All boxes use inclusive coordinates."""
 
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from math import ceil, inf, sqrt
 
-from frontage import (CENTERED_DOORS, DOOR_PATHS, FRONTAGES, door_spur_cells,
+from frontage import (CENTERED_DOORS, DOOR_PATHS, FRONTAGES, NORTH_TUNNELS, door_spur_cells,
                       frontage_approach, inset, orient_spur)
 from .geometry import (DIRECTIONS, approach, overlaps, road_box, rotate_direction, rotate_pos,
                        rotated_size, rotation_to)
@@ -13,6 +13,7 @@ from .diagonal import add_diagonals
 
 # Leave the dividing street and its verges free of building footprints.
 DISTRICT_SETBACK = 4
+ORDINAL_LEAD = 16  # Give a full default visibility window before the first frontage.
 BUILDING_SETBACK = 5  # From the street centerline to the nearest row of the footprint.
 
 INSTANCE_FIELDS = ("template_id", "worldgen_tier", "structure_kind", "category", "subcategory",
@@ -61,7 +62,7 @@ def local_entrances(pick):
     sx, _, sz = r["size"]
     # The vanilla igloo has no door block or street marker. Its open tunnel
     # starts on the north edge, opposite the generic south-facing fallback.
-    facing, z = ("north", 0) if r["template_id"] == "minecraft:igloo/top" else ("south", sz - 1)
+    facing, z = ("north", 0) if r["template_id"] in NORTH_TUNNELS else ("south", sz - 1)
     entries.append(dict(role="virtual_front", pos=[sx // 2, r["placement_ground_y"], z],
                         outdoor_facing=facing, door_facing=None, connector_positions=[], door_positions=[]))
     return entries, len(entries) - 1
@@ -74,7 +75,8 @@ def _navigation_fields(record):
         ref = record["navigation_ref"]
         fields.update(source_building_ref=record.get("building_ref"),
                       name_en=ref[4:], building_ref=ref,
-                      ordinal_house=ref.casefold() == "the house" and record["worldgen_tier"] != "prop")
+                      navigation=record["navigation"], visual=record["visual"],
+                      ordinal_house=record["navigation"]["ordinary_house"])
     return fields
 
 
@@ -304,7 +306,7 @@ def _lanes(streets, group, ring_count, prefer_ring, template_id, loads, directio
 
 
 def _find_lot(s, facing, sign, pick, anchor, setback, reach, reserved, buildings, feet, radius, limits,
-              *, building_gap, plaza_spurs=None):
+              *, building_gap, plaza_spurs=None, pack=False, lead=0):
     along = 0 if s.axis == "x" else 1
     angle = rotation_to(anchor["outdoor_facing"], facing)
     sx, _, sz = rotated_size(pick.record["size"], angle)
@@ -318,9 +320,11 @@ def _find_lot(s, facing, sign, pick, anchor, setback, reach, reserved, buildings
     movable = s.grow_lo if sign < 0 else s.grow_hi
     if movable:
         # Start at the original street junction, then scan outward past occupied lots.
-        candidates = range(s.pivot, s.pivot + sign * reach, sign)
+        candidates = range(s.pivot + sign * lead, s.pivot + sign * reach, sign)
     else:
-        candidates = sorted(range(s.lo, s.hi + 1), key=lambda q: min(q - s.lo, s.hi - q))
+        candidates = range(s.lo + lead, s.hi + 1)
+        if not pack:
+            candidates = sorted(candidates, key=lambda q: min(q - s.lo, s.hi - q))
     for q in candidates:
         x, z = (q - offset, near) if along == 0 else (near, q - offset)
         box = {"min": [x, z], "max": [x + sx - 1, z + sz - 1]}
@@ -418,6 +422,56 @@ def _frontages(remaining, streets, groups, grid, mode, buildings):
             yield pick, clusters[i * len(clusters) // len(side)], limits
 
 
+def _ordinal_row(pick, count, streets, lanes, ring_count, limits, radius, reserved, buildings,
+                 feet, reach, gap):
+    """Reserve a complete aligned row atomically, including across straight junctions."""
+    entries, primary = local_entrances(pick)
+    lines = {}
+    for j, facing, sign in lanes:
+        if j < ring_count:
+            continue
+        street = streets[j]
+        lines.setdefault((street.axis, street.fixed, facing, sign), []).append(j)
+    best = best_score = None
+    for ((axis, _, facing, sign), indices) in lines.items():
+        trial = []
+        boxes = list(reserved)
+        occupied = list(buildings)
+        for j in sorted(indices, key=lambda i: streets[i].lo):
+            street = replace(streets[j])  # Cluster streets may grow during a trial.
+            while len(trial) < count:
+                lot = _find_lot(street, facing, sign, pick, entries[primary], BUILDING_SETBACK,
+                                reach, boxes, occupied, feet, radius, limits, building_gap=gap,
+                                pack=True, lead=0 if trial else ORDINAL_LEAD)
+                if lot is None:
+                    break
+                x, z, junction, end, spur_axis, box = lot
+                building = instance(pick, entries, primary, facing, x, z, feet, len(occupied) + 1)
+                building["ordinal_member"] = True
+                trial.append(((j, facing, sign), street, (junction, end, spur_axis, building), box))
+                occupied.append(building)
+                boxes.append(box)
+            if len(trial) == count:
+                if radius is None:
+                    last = trial[-1][2][0][0 if axis == "x" else 1]
+                    street.lo, street.hi = min(street.lo, last - ORDINAL_LEAD), max(street.hi, last + ORDINAL_LEAD)
+                    return trial
+                # A row can straddle several grid blocks. Prefer the street that
+                # gives the shortest complete approaches from both directions,
+                # leaving enough road before the first passing point.
+                pos = sorted(spur[0][0 if axis == "x" else 1] for _, _, spur, _ in trial)
+                cuts = [x for k in indices for x in (streets[k].lo, streets[k].hi)]
+                before = min((pos[0] - x for x in cuts if x <= pos[0] - 6), default=inf)
+                after = min((x - pos[-1] for x in cuts if x >= pos[-1] + 6), default=inf)
+                span = pos[-1] - pos[0]
+                score = (min(before, after) < ORDINAL_LEAD,
+                         span + max(before, after), span + min(before, after), span)
+                if best_score is None or score < best_score:
+                    best, best_score = trial, score
+                break
+    return best
+
+
 def _place(spec, picks, rng, grid=None):
     feet = spec.surface_y + 1
     remaining = list(picks)
@@ -435,7 +489,29 @@ def _place(spec, picks, rng, grid=None):
         reserved.append({"min": [-edge, -edge], "max": [edge, edge]})
     loads, directions = Counter(), Counter()
     mode = spec.district_layout if mixed else None
+    remaining.sort(key=lambda p: not p.ordinal)
+    row_size = sum(p.ordinal for p in remaining)
     for index, (pick, group, limits) in enumerate(_frontages(remaining, streets, groups, grid, mode, buildings)):
+        if pick.ordinal:
+            if not row_size:
+                continue
+            tid = pick.record["template_id"]
+            lanes = _lanes(streets, group, ring_count, False, tid, loads, directions, rng, radius)
+            row = _ordinal_row(pick, row_size, streets, lanes, ring_count, limits, radius,
+                               reserved + spur_boxes, buildings, feet, reach, spec.building_gap)
+            if row is None:
+                if grid:
+                    return None
+                raise ValueError(f"no available street for {row_size} copies of {tid}")
+            for lane, street, spur, box in row:
+                streets[lane[0]] = street
+                buildings.append(spur[-1])
+                spurs.append(spur)
+                spur_boxes.append(box)
+                loads[lane] += 1
+                directions[tid, lane[1]] += 1
+            row_size = 0
+            continue
         entries, primary = local_entrances(pick)
         # Keep one two-way draw per lot so subsequent seeded lane choices stay in sync.
         prop_setback = rng.randint(2, 3)
@@ -484,6 +560,11 @@ def layout(spec, topology, picks, rng):
         raise ValueError(f"invalid topology: {topology!r}")
     count = spec.building_count
     blocks = 1 if count <= 10 else 2 if count <= 25 else 3 if count <= 45 else 4
+    row = [p for p in picks if p.ordinal]
+    if row and blocks == 3:
+        # An odd grid splits its middle block twice at the plaza. Equal-size
+        # blocks let two copies fit on each side of a single crossing.
+        blocks = 4
     # Estimate occupied area including access and spacing. Increase both axes
     # together on failure, rebuilding the street reservation and all lots.
     area = sum(map(_lot_area, picks))
@@ -495,6 +576,12 @@ def layout(spec, topology, picks, rng):
     if spec.district_layout.endswith("_center") and len({district(p.record) for p in picks}) > 1:
         # A one-block grid needs two full depths of lots between plaza and perimeter.
         growth *= 2
+    if row:
+        # Even a small grid needs enough unbroken frontage for the requested copies.
+        width = max(row[0].record["size"][::2]) + spec.building_gap
+        if len(row) >= 3:
+            spacing = max(spacing, width + ceil(width / 2) + ORDINAL_LEAD + 2)
+        growth = max(growth, 2 * ceil(width * len(row) / blocks) + 24)
     for extra in range(0, growth + 1, 4):
         result = _place(spec, picks, rng, (blocks, spacing + extra))
         if result is not None:

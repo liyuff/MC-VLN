@@ -11,6 +11,8 @@ from .relations import _axis, _cross, _delta
 
 
 def _is_building(item):
+    if not item.get("navigation", {}).get("can_be_landmark", True):
+        return False
     if "structure_kind" in item:
         return item["structure_kind"] == "complete_building"
     return item.get("worldgen_tier") in ("core_building", "abandoned_building")
@@ -64,7 +66,7 @@ class LandmarkDecisions:
     def __init__(self, scene, planner):
         self.scene = scene
         self.planner = planner
-        self.links = _straight_links(scene)
+        self.links = scene.straight_links
         self.building_count = sum(_is_building(b) for b in scene.buildings.values())
 
     @classmethod
@@ -75,7 +77,12 @@ class LandmarkDecisions:
     def preview(self, route):
         events = extract_events(route, self.scene, planned=True)
         self.planner.plan(route, events)
-        return self.measure(route, events)
+        counts = self.measure(route, events)
+        if self.scene.ordinal_mode == "on":
+            counts["ordinal_landmarks"] = sum(
+                bool(e.metadata.get("building_ordinal"))
+                and e.metadata.get("landmark", {}).get("status") == "selected" for e in events)
+        return counts
 
     def _alternative(self, junction, building, path, at, numbered=False):
         sources = junction.source_ids
@@ -94,7 +101,7 @@ class LandmarkDecisions:
                 or (-heading[0], -heading[1]) not in exits):
             return None
         ref = self.scene.buildings[building]["building_ref"]
-        boxes = self.planner.names[_key(ref)]
+        boxes = self.planner.names.get(_key(ref), {})
         if building not in boxes or _distance(boxes[building], path[at]) > PASS_DISTANCE:
             return None
 
@@ -184,7 +191,7 @@ class LandmarkDecisions:
             alternative = None
             if cues is None or relation or _direction_only(cue, direction, crossings, event):
                 alternative = self._alternative(junction, building, path, at,
-                                                numbered=bool(event.metadata.get("house_ordinal")))
+                                                numbered=bool(event.metadata.get("house_ordinal") or event.metadata.get("building_ordinal")))
             decisions.append(dict(route_index=at, node_id=node, building_id=building,
                                   direction=direction, alternative_node_id=alternative))
         return dict(landmark_decisions=len(decisions),

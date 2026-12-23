@@ -68,6 +68,17 @@ class RouteConfig:
         directory = Path(map_dir).resolve()
         manifest = directory / "manifest.json"
         world = json.loads(manifest.read_text(encoding="utf-8"))["world"]
+        return cls._from_metadata(directory, world, options)
+
+    @classmethod
+    def from_world(cls, context, **options):
+        if context.map_dir is None:
+            raise ValueError("Route generation requires a map directory")
+        return cls._from_metadata(context.map_dir, context.manifest["world"], options)
+
+    @classmethod
+    def _from_metadata(cls, directory, world, options):
+        manifest = directory / "manifest.json"
         x, _, z = world["bounds"]["min"]
         feet_y = world["feet_y"]
         options.setdefault("output_dir", directory / "routes")

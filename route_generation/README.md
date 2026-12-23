@@ -2,7 +2,7 @@
 
 ## 1. 模块目标
 
-`route_generation` 只读取经过世界生成器验收的 `manifest.json`，生成具有明确导航语义的长距离路线。
+`route_generation` 从地图清单构建导航路线。普通模式只需 `manifest.json`。开启建筑序数时还需要同目录的 `voxels.npz` 检查沿途可见性。
 
 第一版采用**特征锚点图 + 随机图遍历 + 实际路径展开**的方案：
 
@@ -440,7 +440,7 @@ demo/
 
 每个去程路口最多计一次。地标必须由指令规划器选中、能唯一指称，且对应有选择的左转或右转。沿途确认、终点、强制弯道和返程均不计。建筑选路是这些决策的子集。沿当前道路继续直行还要有能同向转弯的其他路口，目标建筑距当前路口不超过 6 格，其他候选路口旁 6 格内不能有同名建筑。道路发生弯折或中断时停止查找。建筑按清单的 `complete_building` 分类识别，车辆、雕塑等道具不能满足建筑下限。
 
-路线生成只读取 `manifest.json`。`routes.json` 中的 `landmark_requirements` 保存下限，`landmark_preview` 保存预估次数及各转向位置、建筑 ID 和备选路口 ID。`generation_report.json` 汇总下限和拒绝原因。找不到足够的路线时保留未完成批次，不自动降低要求。两项同时设为 `0` 可关闭筛选，命令行参数为 `--min-landmark-decisions 0 --min-landmark-dependent-junctions 0`。
+序数模式根据地图指定的模板和入口位置，优先尝试从两个方向经过整排建筑的路线，同时保留从其他路段转入的候选。所有候选受相同路径约束。普通模式不加载体素。`routes.json` 中的 `landmark_requirements` 保存下限，`landmark_preview` 保存预估次数及各转向位置、建筑 ID 和备选路口 ID。`generation_report.json` 汇总下限和拒绝原因。找不到足够的路线时保留未完成批次，不自动降低要求。两项同时设为 `0` 可关闭这两项决策下限，开启序数时仍需满足计数和可见性要求，命令行参数为 `--min-landmark-decisions 0 --min-landmark-dependent-junctions 0`。
 
 报告中的 `sampling_config` 记录长度、锚点、障碍、采样上限、地标下限等实际参数。`sampling_digest` 用于核对清单、采样参数和路线是否仍然配套。请将 `routes.json` 和 `generation_report.json` 一起保留。
 

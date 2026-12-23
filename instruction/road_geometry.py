@@ -59,12 +59,11 @@ def _exits(scene, node, preferred):
     """Coalesce node aliases and exclude decorative spurs, as in build_scene_context."""
     here = _position(scene.nodes[node])
     directions = scene.exits[node]
-    aliases = {k for k, n in scene.nodes.items() if _position(n) == here}
+    aliases = scene.nodes_at[here]
     choices = {}
-    for sid, seg in scene.segments.items():
+    for sid in scene.roads_at.get(here, ()):
+        seg = scene.segments[sid]
         a, b = str(seg["from_node"]), str(seg["to_node"])
-        if a not in aliases and b not in aliases:
-            continue
         if b not in scene.adjacency.get(a, ()):
             continue
         end = b if a in aliases else a
@@ -156,11 +155,17 @@ def _prepare(scene, ids):
 
 
 def road_options(scene, junction):
-    """Prepare once per junction; call the result with each (xmin,zmin,xmax,zmax)."""
+    """Reuse the finite exit geometry across routes with the same physical approach."""
+    options = {}
     try:
-        options = _prepare(scene, junction.source_ids) if junction.type == "JUNCTION" else {}
+        if junction.type == "JUNCTION":
+            ids = junction.source_ids
+            key = (ids["node_id"], ids["incoming_segment_id"], ids["outgoing_segment_id"])
+            if key not in scene.road_measures:
+                scene.road_measures[key] = _prepare(scene, ids)
+            options = scene.road_measures[key]
     except (KeyError, IndexError, TypeError, ValueError):
-        options = {}
+        pass
 
     def distances(box):
         if (not box or len(box) != 4 or not all(isinstance(v, (int, float)) and isfinite(v) for v in box)

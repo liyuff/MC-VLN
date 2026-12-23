@@ -99,6 +99,8 @@ def _build_parser() -> argparse.ArgumentParser:
                        help="Minimum distance advantage over the second closest road in blocks.")
     roads.add_argument("--road-max-landmark-distance", type=float, default=ROAD_DEFAULTS["road_max_landmark_distance"],
                        help="Maximum gap between the nearest road and the building footprint in blocks.")
+    parser.add_argument("--ordinal-mode", choices=("off", "on"),
+                        help="Check the map's ordinal setting. Defaults to inheriting the map.")
     parser.add_argument("--landmark-mode", choices=("auto", "voxel", "semantic"), default="auto",
                         help="Use voxels.npz when present, require it, or check semantics alone.")
     for key, default in VISIBILITY_DEFAULTS.items():
@@ -151,7 +153,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             interaction_hint=args.interaction_hint,
             hint_probability=args.hint_probability,
             granularity=args.granularity,
-            landmark_mode=args.landmark_mode,
+            landmark_mode=args.landmark_mode, ordinal_mode=args.ordinal_mode,
             visibility={key: getattr(args, key) for key in VISIBILITY_DEFAULTS},
             **{key: getattr(args, key) for key in ROAD_DEFAULTS},
         )

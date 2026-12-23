@@ -49,7 +49,10 @@ def verify_instructions(config: InstructionConfig, *, anchors=None) -> dict:
 
     # Do not take file names from an untrusted instruction document. Use the
     # paths already resolved for this map/batch, including any CLI overrides.
+    if config.ordinal_mode is not None and config.ordinal_mode != settings.get("ordinal_mode"):
+        raise ValueError("Ordinal mode does not match the saved instructions")
     replay = replace(config, seed=seed, num_variants=count, combine_probability=probability,
+                     ordinal_mode=settings.get("ordinal_mode"),
                      landmark_mode=settings.get("landmark_mode", "legacy"),
                      visibility=settings.get("visibility"),
                      granularity=settings.get("granularity", "anchor"),
@@ -72,6 +75,8 @@ def verify_instructions(config: InstructionConfig, *, anchors=None) -> dict:
     except (InstructionGenerationError, KeyError, TypeError, IndexError) as exc:
         raise ValueError(f"Invalid source data: {exc}") from exc
 
+    if "ordinal_mode" in result.config or "ordinal_mode" in settings:
+        _compare(result.config.get("ordinal_mode"), settings.get("ordinal_mode"), "ordinal_mode")
     for key, value in (("schema_version", 1), ("language", result.language),
                        ("template_version", result.template_version), ("num_routes", result.num_routes),
                        ("num_instructions", result.num_instructions)):

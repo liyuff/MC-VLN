@@ -7,7 +7,8 @@ import secrets
 from dataclasses import dataclass, field, fields
 from pathlib import Path
 
-from utils.config import DATASET_ROOT, DEFAULT_OUTPUT, PROJECT_ROOT
+from catalog import DEFAULT_REVIEW
+from utils.config import DATASET_ROOT, DEFAULT_OUTPUT
 from obstacles import MODES, DEFAULT_NODE_GAP, DEFAULT_SPACING, validate_settings
 from trigger_limits import DEFAULT_MAX_TRIGGER_DISTANCE, MIN_TRIGGER_DISTANCE
 from .block_registry import blocks_motion
@@ -16,7 +17,7 @@ from .interactions import KINDS, REMOTE, SIDES, parse_types
 from .rotator import FORBIDDEN, format_block_state, parse_block_state
 
 MIN_BORDER_MARGIN = 4
-DEFAULT_SELECTION = PROJECT_ROOT / "recognizable.json"
+DEFAULT_SELECTION = DEFAULT_REVIEW
 STYLES = ("desert", "plains", "snowy", "taiga")
 THEMES = ("single_style", "frontier_abandoned", "landmark_expedition")
 MAX_DIAGONAL_ROADS = 12
@@ -60,6 +61,9 @@ class WorldSpec:
     interaction_mode: str | None = None
     max_trigger_distance: int = DEFAULT_MAX_TRIGGER_DISTANCE
     environment: str = "auto"
+    ordinal_mode: str = "off"
+    ordinal_template: str | None = None
+    ordinal_count: int | None = None
 
     def __post_init__(self):
         self.style = canonical_style(self.style)
@@ -93,6 +97,16 @@ class WorldSpec:
         elif not self.all_templates and self.library == DEFAULT_OUTPUT.resolve():
             # An external library has its own IDs and cannot inherit this project's selection.
             self.template_selection = DEFAULT_SELECTION
+        if self.ordinal_mode not in ("on", "off"):
+            raise ValueError("ordinal_mode must be on or off")
+        if self.ordinal_mode == "off":
+            if self.ordinal_template is not None or self.ordinal_count is not None:
+                raise ValueError("ordinal_template and ordinal_count require ordinal_mode=on")
+        elif self.template_selection is None:
+            raise ValueError("ordinal_mode=on requires a reviewed template selection with names")
+        if self.ordinal_template is not None and (
+                not isinstance(self.ordinal_template, str) or not self.ordinal_template.strip()):
+            raise ValueError("ordinal_template must be a template ID or a reviewed name")
         if self.seed is None:
             self.seed = secrets.randbits(63)
         for key, low, high in (("seed", -(2**63), 2**63 - 1), ("building_count", 1, 60),
@@ -127,6 +141,10 @@ class WorldSpec:
             self.quota["plains"] = self.quota.get("plains", 0) + self.quota.pop("savanna")
             self.quota = dict(sorted(self.quota.items()))
         self.building_count = max(self.building_count, sum(self.quota.values()))
+        if self.ordinal_mode == "on" and (
+                self.building_count < 2 or (self.ordinal_count is not None and (
+                    type(self.ordinal_count) is not int or not 2 <= self.ordinal_count <= self.building_count))):
+            raise ValueError("ordinal_count must be between 2 and building_count")
         if self.building_count > 60:
             raise ValueError("quota exceeds the 60-building limit")
         if type(self.safe_lava) is not bool or type(self.overwrite) is not bool:
@@ -145,6 +163,12 @@ class WorldSpec:
 
 def add_generate_args(parser):
     opts = parser.add_argument_group("世界生成参数")
+    opts.add_argument("--ordinal-mode", choices=("on", "off"), default=argparse.SUPPRESS,
+                      help="建筑序数开关，默认 off。on 排除普通房屋，并沿同一街道布置同模板建筑")
+    opts.add_argument("--ordinal-template", default=argparse.SUPPRESS,
+                      help="可选，指定重复的模板 ID 或英文名称，如 windmill")
+    opts.add_argument("--ordinal-count", type=int, default=argparse.SUPPRESS,
+                      help="可选，指定指令必须出现的序号，如 4 表示第四个。至少为 2")
     opts.add_argument("--environment", choices=("auto", "legacy", *SOIL), default=argparse.SUPPRESS,
                       help="地表和自然装饰默认跟随建筑风格，savanna 单独选砂土草丛，legacy 恢复旧草地")
     opts.add_argument("--seed", type=int, default=argparse.SUPPRESS,

@@ -33,7 +33,7 @@ from __future__ import annotations
 import json
 import os
 from copy import deepcopy
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import partial
 from os import PathLike
 from pathlib import Path
@@ -43,9 +43,9 @@ from urllib.parse import quote
 
 from .config import InstructionConfig
 from .decisions import LandmarkDecisions, unmet_requirement
-from .events import build_scene_context, extract_events
+from .events import extract_events
 from .language import load_templates, render_variants
-from .obstacles import ObstacleIndex, _spoken, add_obstacle_hints, validate_obstacles
+from .obstacles import _spoken, add_obstacle_hints, validate_obstacles
 from .return_to_start import add_return_cue
 from .planner import build_planner, merge_straights
 from .landmarks import sentence_mentions
@@ -53,6 +53,7 @@ from .road_choices import plan_road_choices
 from .validation import check_record, check_route
 
 from common.interactions import validate_interactions
+from common.world_context import WorldContext
 
 
 __all__ = [
@@ -198,7 +199,7 @@ def _instruction_id(world_id: str, route_id: str, variant_id: int) -> str:
 
 
 def generate_from_data(
-    manifest: Record, routes: RouteInput, config: InstructionConfig, *,
+    manifest: Record | WorldContext, routes: RouteInput, config: InstructionConfig, *,
     anchors: Any = None, templates: Optional[Record] = None, legacy: bool = False,
     cache_ratios: bool = True,
 ) -> GenerationResult:
@@ -218,21 +219,46 @@ def generate_from_data(
     return batch.generate(routes, anchors=anchors)
 
 
+def _spoken_ordinal(events, variant):
+    """Check the final utterance after nearest-road substitution and merging."""
+    for sentence in variant["sentences"]:
+        for event in events[slice(*sentence["event_span"])]:
+            meta = event["metadata"]
+            if (meta.get("building_ordinal") and meta["landmark"]["status"] == "selected"
+                    and event["slots"]["building_ref"].partition(" on your ")[0].casefold()
+                    in sentence["text"].casefold()):
+                return True
+    return False
+
+
 class _InstructionBatch:
     """One world and instruction configuration; candidate attempts may reuse route IDs."""
 
     def __init__(self, manifest, config, *, scene=None, obstacles=None, templates=None,
                  legacy=False, cache_ratios=True):
-        self.manifest = manifest
+        if isinstance(manifest, WorldContext):
+            self.world = manifest
+            if self.world.map_dir != config.map_dir.resolve():
+                raise ValueError("Instruction configuration belongs to a different map")
+        else:
+            self.world = WorldContext(manifest, config.map_dir, scene=scene, obstacles=obstacles)
+        self.manifest = self.world.manifest
         self.config = config
         self.legacy = legacy
-        self.scene = scene if scene is not None else build_scene_context(manifest)
-        self.obstacles = obstacles
+        self.scene = self.world.scene
+        if config.ordinal_mode == "off" and self.scene.ordinal_mode == "legacy":
+            # Keep archived evidence reproducible and never mutate the caller's context.
+            self.scene = replace(self.scene, ordinal_mode="off")
+        elif config.ordinal_mode is not None and config.ordinal_mode != self.scene.ordinal_mode:
+            raise ValueError("Ordinal mode does not match this map. Generate a matching world first.")
         self.decisions = None
         settings = config.to_dict()
         version = "v2" if settings["landmark_mode"] == "legacy" else None
         self.library = load_templates(config.templates_path, version=version) if templates is None else templates
-        self.planner = build_planner(self.scene, manifest, settings, legacy, cache_ratios=cache_ratios)
+        self.planner = build_planner(self.scene, self.manifest, settings, legacy,
+                                     cache_ratios=cache_ratios, world=self.world)
+        if self.scene.ordinal_mode == "on" and (not self.planner or self.planner.visibility is None):
+            raise ValueError("ordinal_mode=on requires voxel visibility and voxels.npz")
         self.landmark_mode = settings["landmark_mode"]
         if config.min_road_relation_decisions and (not self.planner or self.planner.visibility is None):
             raise ValueError("Nearest-road decisions require a map with voxels.npz and voxel visibility")
@@ -246,9 +272,7 @@ class _InstructionBatch:
         difficulty = config.instruction_difficulty
         try:
             check_route(route, anchor_records, scene)
-            if self.obstacles is None:
-                self.obstacles = ObstacleIndex(manifest)
-            validate_obstacles(route, self.obstacles)
+            validate_obstacles(route, self.world.obstacles)
             if route.get("interactions") or manifest.get("interactions"):
                 validate_interactions(route, manifest)
                 settings["interaction_hint"] = config.interaction_hint
@@ -256,8 +280,14 @@ class _InstructionBatch:
                 route.get("edge_distances") or len(route.get("anchor_ids") or []) >= 2)
             events = extract_events(route, scene, anchors=anchor_records, legacy=self.legacy, planned=planned,
                                     turn_relations=library["template_version"] == "v3")
+            if scene.ordinal_mode == "on" and not planned:
+                raise ValueError("ordinal_mode=on requires a planned route with anchor edges")
             if planned:
                 planner.plan(route, events)
+                if scene.ordinal_mode == "on" and not any(
+                        e.metadata.get("building_ordinal") and e.metadata["landmark"]["status"] == "selected"
+                        for e in events):
+                    raise _LandmarkShortfall(world_id, route_id, "no_visible_ordinal", 0)
                 # The destination is shared by every variant, even with zero turn quotas.
                 goal = events[-1].metadata.get("landmark")
                 if goal and goal["role"] == "destination" and goal["status"] != "selected":
@@ -312,6 +342,10 @@ class _InstructionBatch:
                         window = record["events"][slice(*sentence["event_span"])]
                         sentence["landmark_mentions"] = sentence_mentions(window)
             check_record(route, record, config)
+            if scene.ordinal_mode == "on":
+                for variant in record["instructions"]:
+                    if not _spoken_ordinal(record["events"], variant):
+                        raise _LandmarkShortfall(world_id, route_id, "missing_spoken_ordinal", variant["variant_id"])
             if "landmark_requirements" in route:
                 if not planned:
                     raise ValueError("Landmark requirements need planned instructions")
@@ -337,6 +371,8 @@ class _InstructionBatch:
         anchor_records = _shared_anchors(anchors if anchors is not None else batch_anchors)
         settings = self.config.to_dict()
         settings["landmark_mode"] = self.landmark_mode
+        if self.scene.ordinal_mode != "legacy":
+            settings["ordinal_mode"] = self.scene.ordinal_mode
         render = partial(self._render, anchor_records=anchor_records, settings=settings)
         generated_routes: List[Dict[str, Any]] = []
         seen = set()
@@ -370,7 +406,7 @@ class _InstructionBatch:
 
 
 def generate_instructions(
-    config: InstructionConfig, *, anchors: Any = None,
+    config: InstructionConfig, *, anchors: Any = None, world: Optional[WorldContext] = None,
 ) -> GenerationResult:
     """按配置读取输入并生成整批指令。补采成功后另存配套批次。
 
@@ -379,7 +415,9 @@ def generate_instructions(
     自动创建输出目录。读取或生成失败时，异常向调用方传播，已有输出
     保持不变；不会跳过失败路线并写出一个被当成完整结果的子集。
     """
-    manifest = _read_json(config.manifest_path)
+    if world is not None and config.manifest_path != config.map_dir / "manifest.json":
+        raise ValueError("Cannot use a shared world with a manifest override")
+    manifest = _read_json(config.manifest_path) if world is None else world.manifest
     routes = _read_json(config.routes_path)
     sampler = None
 
@@ -387,10 +425,10 @@ def generate_instructions(
         nonlocal sampler
         if sampler is None:
             from route_generation.resample import BatchResampler
-            sampler = BatchResampler(config, manifest, routes, error)
+            sampler = BatchResampler(config, manifest, routes, error, world=batch.world)
         return sampler.replace(route, error, render)
 
-    batch = _InstructionBatch(manifest, config)
+    batch = _InstructionBatch(world or manifest, config)
     result = batch.generate(routes, anchors=anchors, repair=repair if anchors is None else None)
     if sampler is None:
         result.save()

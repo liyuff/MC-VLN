@@ -89,6 +89,7 @@ class InstructionConfig:
     road_min_distance_gap: float = ROAD_DEFAULTS["road_min_distance_gap"]
     road_max_landmark_distance: float = ROAD_DEFAULTS["road_max_landmark_distance"]
     interaction_hint: str = "explicit"
+    ordinal_mode: Optional[str] = None  # Inherit the world plan unless explicitly checked.
 
     def __post_init__(self) -> None:
         map_dir = Path(self.map_dir).expanduser().resolve()
@@ -114,6 +115,8 @@ class InstructionConfig:
             raise ValueError("hint_probability must be between 0 and 1")
         if self.granularity not in ("anchor", "decision"):
             raise ValueError("granularity must be anchor or decision")
+        if self.ordinal_mode not in (None, "off", "on"):
+            raise ValueError("ordinal_mode must be on or off")
         if self.landmark_mode not in ("auto", "voxel", "semantic", "legacy"):
             raise ValueError("invalid landmark_mode")
         self._resolve_road_options()
@@ -194,6 +197,7 @@ class InstructionConfig:
             "combine_probability": self.combine_probability,
             "granularity": self.granularity,
             "landmark_mode": self.landmark_mode,
+            **({"ordinal_mode": self.ordinal_mode} if self.ordinal_mode is not None else {}),
             "visibility": dict(self.visibility),
             **{key: getattr(self, key) for key, default in ROAD_DEFAULTS.items()
                if self.instruction_difficulty is not None or getattr(self, key) != default},

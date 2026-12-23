@@ -33,6 +33,7 @@ def _best(scene, planner, config, junction, path, start, previous_ref):
         ref = item["building_ref"]
         # Bare "the house" cannot replace the verified ordinal and side.
         if (not _is_building(item) or _numbered(item) or ref.casefold() in _GENERIC
+                or (scene.ordinal_mode == "on" and bid in scene.ordinal_candidates)
                 or _key(ref) == previous_ref):
             continue
         _, box = _building_geometry(bid, scene)
@@ -84,6 +85,9 @@ def plan_road_choices(scene, planner, route, events, config, world_id, route_id)
         junctions = [e for e in edge if e.type == "JUNCTION"]
         if "edge_index" not in edge[0].metadata or len(junctions) != 1:
             continue
+        if any(e.metadata.get("building_ordinal")
+               and e.metadata.get("landmark", {}).get("status") == "selected" for e in edge):
+            continue  # Preserve the verified ordinal when drawing NEAREST_ROAD cues.
         if referenced and any(e.metadata.get("house_ordinal")
                               and e.source_ids.get("building_id") in referenced
                               and e.metadata.get("landmark", {}).get("status") == "selected"

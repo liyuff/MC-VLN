@@ -38,11 +38,12 @@ from __future__ import annotations
 
 from collections import defaultdict
 from dataclasses import asdict, dataclass, field, is_dataclass
+from functools import cached_property
 from itertools import accumulate
 from math import atan2, degrees
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple, Union
 
-from .house_ordinals import count_houses
+from .house_ordinals import count_houses, count_templates
 from .relations import junction_slots, landmark_side, road_exits, turn_landmark_relation
 
 
@@ -92,6 +93,78 @@ class SceneContext:
     building_entrances: Dict[str, List[Dict[str, Any]]]
     adjacency: Dict[str, Tuple[str, ...]]
     exits: Dict[str, frozenset] = field(default_factory=dict)
+    ordinal_mode: str = "legacy"
+    ordinal_template: Optional[str] = None
+    ordinal_count: Optional[int] = None
+
+    @cached_property
+    def nodes_at(self):
+        result = defaultdict(list)
+        for nid, node in self.nodes.items():
+            result[_position(node)].append(nid)
+        return dict(result)
+
+    @cached_property
+    def entrances_at(self):
+        result = defaultdict(list)
+        for bid, entries in self.building_entrances.items():
+            for entry in entries:
+                result[_entrance_position(entry)].append((bid, entry))
+        return dict(result)
+
+    @cached_property
+    def roads_at(self):
+        # Index physical junctions, including aliases that share one position.
+        result = defaultdict(list)
+        for sid, seg in self.segments.items():
+            points = {_position(self.nodes.get(str(seg[key]), {})) for key in ("from_node", "to_node")}
+            for point in points:
+                result[point].append(sid)
+        return dict(result)
+
+    @cached_property
+    def road_measures(self):
+        # Geometry only. The nearest building and the turn still depend on the path.
+        return {}
+
+    @cached_property
+    def spatial(self):
+        return {bid: _geometry(bid, self) for bid in self.buildings}
+
+    @cached_property
+    def frontages(self):
+        return {s["target_building_id"]: _position(self.nodes.get(str(s["from_node"]), {}))
+                for s in self.segments.values()
+                if s.get("kind") == "spur" and s.get("target_building_id") in self.buildings}
+
+    @cached_property
+    def junctions(self):
+        # Aliases share one position. Decorative spurs were removed when exits were built.
+        return {_position(self.nodes[k]): len(exits) for k, exits in self.exits.items() if len(exits) >= 3}
+
+    @cached_property
+    def ordinal_candidates(self):
+        if self.ordinal_mode != "on":
+            return {}
+        # Include all namesakes, even ineligible ones. They can invalidate a prefix.
+        names = {b["building_ref"].casefold() for b in self.buildings.values()
+                 if b.get("template_id") == self.ordinal_template}
+        return {bid: self.spatial[bid] for bid, b in self.buildings.items()
+                if b["building_ref"].casefold() in names}
+
+    @cached_property
+    def named_boxes(self):
+        from .landmarks import _key
+        names = defaultdict(dict)
+        for key, (center, box) in self.spatial.items():
+            if center is not None:
+                names[_key(self.buildings[key]["building_ref"])][key] = box or (*center, *center)
+        return dict(names)
+
+    @cached_property
+    def straight_links(self):
+        from .decisions import _straight_links
+        return _straight_links(self)
 
 
 def _record(value: Any) -> Dict[str, Any]:
@@ -196,7 +269,20 @@ def build_scene_context(manifest: Record) -> SceneContext:
                 entrance_anchors[str(entrance["anchor_id"])].append((building_id, entrance))
         building_entrances[building_id] = items
 
+    spec = manifest.get("spec", {})
+    mode = spec.get("ordinal_mode", "legacy")
+    if mode not in ("legacy", "on", "off"):
+        raise ValueError("invalid ordinal_mode")
+    if mode == "on":
+        if (not spec.get("ordinal_template") or type(spec.get("ordinal_count", 2)) is not int
+                or spec.get("ordinal_count", 2) < 2):
+            raise ValueError("invalid ordinal target")
+        if any(b["building_ref"].casefold() == "the house"
+               or b.get("navigation", {}).get("ordinary_house") for b in buildings.values()):
+            raise ValueError("ordinary houses are excluded from ordinal maps")
     return SceneContext(
+        ordinal_mode=mode, ordinal_template=spec.get("ordinal_template"),
+        ordinal_count=spec.get("ordinal_count"),
         nodes=nodes, segments=segments, buildings=buildings,
         entrances=dict(entrances), entrance_anchors=dict(entrance_anchors),
         building_entrances=building_entrances,
@@ -289,15 +375,10 @@ def _resolve_target(
         return {"node_id": anchor_id}
 
     # 局部 entrance_id 与道路/锚点 ID 不共享命名空间。无绑定时只用精确位置。
-    entries = [
-        (building_id, entrance)
-        for building_id in sorted(scene.building_entrances)
-        for entrance in scene.building_entrances[building_id]
-        if _entrance_position(entrance) == position
-    ]
+    entries = scene.entrances_at.get(position, ())
     if len(entries) == 1:
         return {"building_id": entries[0][0], "entrance": entries[0][1], "goal_kind": "building_entrance"}
-    nodes = [node_id for node_id, node in scene.nodes.items() if _position(node) == position]
+    nodes = scene.nodes_at.get(position, ())
     return {"node_id": nodes[0]} if len(nodes) == 1 else {}
 
 
@@ -340,11 +421,10 @@ def _node_visits(
             if node_id in scene.nodes:
                 visits[node_id].append(int(current["start_index"]))
                 overridden.add(node_id)
-    for node_id, node in scene.nodes.items():
-        if node_id not in overridden:
-            point = _position(node)
-            if point is not None:
-                visits[node_id].extend(positions.get(point, []))
+    for point, indices in positions.items():
+        for node_id in scene.nodes_at.get(point, ()):
+            if node_id not in overridden:
+                visits[node_id].extend(indices)
     return {key: sorted(set(value)) for key, value in visits.items()}
 
 
@@ -518,6 +598,10 @@ def _box(value: Any) -> Box2:
 
 
 def _building_geometry(building_id: str, scene: SceneContext) -> Tuple[Optional[Point2], Optional[Box2]]:
+    return scene.spatial[building_id]
+
+
+def _geometry(building_id, scene):
     building = scene.buildings[building_id]
     footprint = building.get("footprint_xz") or building.get("bbox_xz")
     box = _box(footprint) if footprint else None
@@ -540,26 +624,26 @@ def _numbered(building):
 
 def _house_events(path, scene, junctions, start_id, goal_id, pass_distance):
     """Supply candidates to the normal landmark planner, including turns into a driveway."""
-    houses = {bid: _building_geometry(bid, scene)
-              for bid, b in scene.buildings.items() if _numbered(b)}
-    if not houses:
+    if scene.ordinal_mode == "off":
         return
-    frontages = {}
-    for segment in scene.segments.values():
-        bid = segment.get("target_building_id")
-        if bid in houses and segment.get("kind") == "spur":
-            frontages[bid] = _position(scene.nodes.get(str(segment["from_node"]), {}))
-    turns = {e.route_index: e for e in junctions if e.slots["direction"] != "straight"}
     points = [_xz(p) for p in path]
-    for at, bid, phrase, evidence in count_houses(points, houses, frontages, pass_distance):
+    if scene.ordinal_mode == "on":
+        hits = count_templates(points, scene, pass_distance)
+    else:
+        houses = {bid: scene.spatial[bid] for bid, b in scene.buildings.items() if _numbered(b)}
+        if not houses:
+            return
+        hits = count_houses(points, houses, scene.frontages, pass_distance)
+    turns = {e.route_index: e for e in junctions if e.slots["direction"] != "straight"}
+    for at, bid, phrase, evidence in hits:
         if at == len(path) - 1 or bid == start_id:
             continue
-        side = evidence["house_side"]
+        side = evidence.get("ordinal_side") or evidence["house_side"]
         turn = turns.get(at)
         if turn:
             # Match the incoming side to the actual frontage. A house opposite
             # the turn or across a bend must not become its destination.
-            if (side != turn.slots["direction"] or evidence["house_reference"] != "frontage"
+            if (side != turn.slots["direction"] or evidence.get("ordinal_reference", evidence.get("house_reference")) != "frontage"
                     or turn.slots.get("junction_kind") == "bend"):
                 continue
             outgoing = scene.segments.get(turn.source_ids.get("outgoing_segment_id"), {})
@@ -577,7 +661,10 @@ def _pass_events(
 ) -> List[NavigationEvent]:
     events = []
     for building_id in sorted(scene.buildings):
-        if building_id in excluded or (not legacy and _numbered(scene.buildings[building_id])):
+        item = scene.buildings[building_id]
+        if (building_id in excluded or not item.get("navigation", {}).get("can_be_landmark", True)
+                or (not legacy and scene.ordinal_mode == "legacy" and _numbered(item))
+                or (scene.ordinal_mode == "on" and building_id in scene.ordinal_candidates)):
             continue
         center, box = _building_geometry(building_id, scene)
         if center is None:

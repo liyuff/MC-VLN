@@ -252,7 +252,7 @@ def _road_feature(slots: Record, fallback: str) -> str:
 
 
 def _with_side(ref, side):
-    """A numbered house already carries its side in the approach frame."""
+    """A numbered building already carries its side in the approach frame."""
     if not side or ref.casefold().endswith((" on your left", " on your right")):
         return ref
     return f"{ref} on your {side}"

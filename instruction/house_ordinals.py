@@ -1,4 +1,4 @@
-"""Number houses on each side of a straight approach, before choosing wording.
+"""Order identical buildings on each side of a straight approach.
 
 This module orders physical footprints. Visibility is checked by the planner.
 """
@@ -48,8 +48,8 @@ def _extent(axis, box):
     return x0 * dx + z0 * dz, x1 * dx + z1 * dz
 
 
-def count_houses(points, houses, frontages, radius):
-    """Yield (path index, instance ID, phrase, evidence) for each ranked house.
+def _prefixes(points, houses, frontages, radius):
+    """Yield ordered prefixes, independently of spelling and template type.
 
     Points and frontage nodes are XZ pairs. Houses map IDs to (center, bounds).
     Prefer a street-facing entrance's spur over the center projection. Count
@@ -100,8 +100,39 @@ def count_houses(points, houses, frontages, radius):
                         break
                 ids.append(bid)
                 indices_passed.append(indices[pos])
-                phrase = f"the {ordinal(len(ids))} house on your {side}"
-                evidence = dict(house_ordinal=len(ids), house_side=side, count_from_index=indices[0],
-                                counted_house_ids=list(ids), counted_house_indices=list(indices_passed),
-                                house_reference="frontage" if on_street else "center")
-                yield indices[pos], bid, phrase, evidence
+                yield (list(ids), list(indices_passed), side, indices[0],
+                       "frontage" if on_street else "center")
+
+
+def count_houses(points, houses, frontages, radius):
+    """Replay the exact evidence and wording of pre-switch house manifests."""
+    for ids, steps, side, start, ref in _prefixes(points, houses, frontages, radius):
+        phrase = f"the {ordinal(len(ids))} house on your {side}"
+        evidence = dict(house_ordinal=len(ids), house_side=side, count_from_index=start,
+                        counted_house_ids=ids, counted_house_indices=steps, house_reference=ref)
+        yield steps[-1], ids[-1], phrase, evidence
+
+
+def count_templates(points, scene, radius):
+    """A namesake of another design must never be silently skipped while counting."""
+    for ids, steps, side, start, ref in _prefixes(points, scene.ordinal_candidates, scene.frontages, radius):
+        n = len(ids)
+        if n < 2 or (scene.ordinal_count is not None and n != scene.ordinal_count):
+            continue
+        buildings = [scene.buildings[k] for k in ids]
+        target = buildings[-1]
+        label = target["building_ref"]
+        palette = target.get("palette_index", 0)
+        if any(b.get("template_id") != scene.ordinal_template
+               or b.get("palette_index", 0) != palette
+               or b["building_ref"].casefold() != label.casefold()
+               or not b.get("navigation", {}).get("can_be_ordinal")
+               or not b["navigation"].get("can_be_landmark")
+               or b.get("worldgen_tier") == "prop" for b in buildings):
+            continue
+        noun = label.removeprefix("the ")
+        phrase = f"the {ordinal(n)} {noun} on your {side}"
+        evidence = dict(building_ordinal=n, ordinal_template_id=scene.ordinal_template,
+                        ordinal_name=noun, ordinal_side=side, ordinal_reference=ref,
+                        count_from_index=start, counted_building_ids=ids, counted_building_indices=steps)
+        yield steps[-1], ids[-1], phrase, evidence

@@ -10,13 +10,16 @@ from pathlib import Path
 import random
 from typing import Any
 
-from .anchors import Anchor, extract_and_validate_anchors
+from .anchors import Anchor
+from .ordinals import approach_prefixes
 from .config import RouteConfig
-from .road_graph import RoadEdge, RoadGraph, build_road_graph
+from .road_graph import RoadEdge, RoadGraph
 
 from common.interactions import annotate, limits
 from instruction.decisions import LandmarkDecisions, unmet_requirement
-from instruction.events import build_scene_context
+from instruction.config import VISIBILITY_DEFAULTS
+from instruction.landmarks import LandmarkPlanner
+from common.world_context import WorldContext
 from common.navigation import NavigationGeometry
 from common.obstacle_labels import ObstacleIndex
 from common.route_batches import reserve_output
@@ -153,6 +156,17 @@ class _RoadIndex:
     def __init__(self, graph: RoadGraph, geometry: NavigationGeometry,
                  obstacles: ObstacleIndex | None = None, config: RouteConfig | None = None,
                  scene=None):
+        self.ordinal = bool(scene and scene.ordinal_mode == "on")
+        self.approaches = approach_prefixes(scene, graph) if self.ordinal else ()
+        self.blocked_goals = set()
+        if scene:
+            blocked = {bid for bid, b in scene.buildings.items()
+                       if not b.get("navigation", {}).get("can_be_destination", True)}
+            for aid, anchor in graph.anchors.items():
+                bid = (anchor.source_id if anchor.source_kind == "building"
+                       else scene.nodes.get(anchor.source_id, {}).get("building_id"))
+                if bid in blocked:
+                    self.blocked_goals.add(aid)
         self.exits = {a.grid_pos: scene.exits[a.source_id] for a in graph.anchors.values()
                       if a.source_kind == "road_node" and a.source_id in scene.exits} if scene else {}
         self.obstacles = obstacles
@@ -245,6 +259,7 @@ def _search_anchor_path(
     rng: random.Random,
     max_states: int,
     index: _RoadIndex | None = None,
+    prefix_anchors: tuple[str, ...] = (),
 ) -> tuple[list[str], list[RoadEdge], list[tuple[Point, ...]]] | None:
     """通过随机 DFS + 反向最短距离剪枝寻找满足预算的锚点路径。"""
     start_pos = graph.anchors[start].grid_pos
@@ -306,6 +321,8 @@ def _search_anchor_path(
 
         options = []
         for next_id, edge, segment in index.adj[current]:
+            if len(visits) < len(prefix_anchors) and next_id != prefix_anchors[len(visits)]:
+                continue
             if config.no_revisit_anchors and next_id in used_anchors:
                 continue
             if config.no_revisit_grid and not used_grid.isdisjoint(segment[1:]):
@@ -629,6 +646,21 @@ def _generate_one_route(
 
     for attempt in range(config.max_sampling_attempts):
         start, goal = rng.sample(anchor_ids, 2)
+        prefix = ()
+        if index.approaches and attempt % 4 != 3:
+            # Leave some ordinary draws for routes that reach the row after a turn.
+            prefix = rng.choice(index.approaches)
+            start = prefix[0]
+            if attempt % 4 == 0:
+                # A turn into the final entrance is an especially useful ordinal cue.
+                goals = [k for k, edge, _ in index.adj[prefix[-1]]
+                         if graph.anchors[k].anchor_type in ("building_approach", "building_entrance")
+                         and k not in prefix]
+                if goals:
+                    goal = rng.choice(goals)
+        if start == goal or goal in index.blocked_goals or goal in prefix:
+            failures["ineligible_goal"] += 1
+            continue
         route_seed = rng.randrange(0, 2**32)
         route_rng = random.Random(route_seed)
 
@@ -641,6 +673,7 @@ def _generate_one_route(
             route_rng,
             max_states,
             index,
+            prefix,
         )
 
         if search_result is None:
@@ -671,6 +704,9 @@ def _generate_one_route(
 
         if landmarks is not None:
             counts = landmarks.preview(route)
+            if index.ordinal and not counts.get("ordinal_landmarks"):
+                failures["no_visible_ordinal"] += 1
+                continue
             reason = unmet_requirement(counts, requirements)
             if reason:
                 failures[reason] += 1
@@ -692,32 +728,21 @@ def _generate_one_route(
     return None, failures
 
 
-def _sampling_context(config, geometry, manifest, *, scene=None, obstacles=None, preview=True):
-    anchor_result = extract_and_validate_anchors(
-        manifest=manifest,
-        geometry=geometry,
-        origin=config.origin,
-        feet_y=config.feet_y,
-    )
-
-    if obstacles is None:
-        obstacles = ObstacleIndex(manifest, geometry)
-    graph = build_road_graph(
-        manifest=manifest,
-        anchors=anchor_result.anchors,
-        geometry=geometry,
-        origin=config.origin,
-        feet_y=config.feet_y,
-        max_connector_distance=getattr(config, "max_connector_distance", 3),
-    )
-
+def _sampling_context(config, geometry, manifest, *, scene=None, obstacles=None, preview=True, world=None):
+    if world is None:
+        world = WorldContext(manifest, config.manifest_path.parent, geometry=geometry,
+                             scene=scene, obstacles=obstacles)
+    if world.manifest is not manifest or world.geometry is not geometry:
+        raise ValueError("Cannot mix indexes from different worlds")
+    index = world.road_index(config)
     requirements = dict(min_landmark_decisions=config.min_landmark_decisions,
                         min_landmark_dependent_junctions=config.min_landmark_dependent_junctions)
-    landmarks = LandmarkDecisions.from_manifest(manifest) if preview and any(requirements.values()) else None
-    if scene is None:
-        scene = landmarks.scene if landmarks else build_scene_context(manifest)
-    index = _RoadIndex(graph, geometry, obstacles, config, scene)
-    return anchor_result, graph, obstacles, index, requirements, landmarks
+    landmarks = None
+    if preview and (index.ordinal or any(requirements.values())):
+        views = world.visibility(VISIBILITY_DEFAULTS) if index.ordinal else None
+        planner = LandmarkPlanner(world.scene, VISIBILITY_DEFAULTS["landmark_max_distance"], views)
+        landmarks = LandmarkDecisions(world.scene, planner)
+    return world.anchors, world.graph(config.max_connector_distance), world.obstacles, index, requirements, landmarks
 
 
 def sampling_options(config):
@@ -731,11 +756,11 @@ def sampling_digest(manifest, options, routes):
     return hashlib.sha256(data.encode()).hexdigest()
 
 
-def _plan_routes(config, geometry, manifest, *, accept=None, scene=None, obstacles=None):
+def _plan_routes(config, geometry, manifest, *, accept=None, scene=None, obstacles=None, world=None):
     # The paired generator checks rendered turns, including NEAREST_ROAD cues.
     # Only standalone sampling needs a separate geometry-only preview.
     anchor_result, graph, obstacles, index, requirements, landmarks = _sampling_context(
-        config, geometry, manifest, scene=scene, obstacles=obstacles, preview=accept is None)
+        config, geometry, manifest, scene=scene, obstacles=obstacles, preview=accept is None, world=world)
     rng = random.Random(config.seed)
     routes = []
     seen_routes: set[tuple] = set()
@@ -841,7 +866,7 @@ def write_batch(folder, routes_data, report):
     return routes_path, report_path
 
 
-def generate_routes(config: RouteConfig) -> RouteGenerationResult:
+def generate_routes(config: RouteConfig, *, world=None) -> RouteGenerationResult:
     """读取 manifest，构建锚点图并批量生成长路线。
 
     输出：
@@ -851,9 +876,10 @@ def generate_routes(config: RouteConfig) -> RouteGenerationResult:
     if not isinstance(config, RouteConfig):
         raise TypeError("config must be a RouteConfig")
 
-    geometry, manifest = _load_inputs(config)
-
-    routes_data, report = _plan_routes(config, geometry, manifest)
+    if world is None:
+        geometry, manifest = _load_inputs(config)
+        world = WorldContext(manifest, config.manifest_path.parent, geometry=geometry)
+    routes_data, report = _plan_routes(config, world.geometry, world.manifest, world=world)
     folder, managed = reserve_output(config.manifest_path.parent, config.output_dir)
     routes_path, report_path = write_batch(folder, routes_data, report)
     if managed and not report["failed_routes"]:

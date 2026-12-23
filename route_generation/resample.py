@@ -15,7 +15,7 @@ from .long_route import (
 )
 
 
-def _restore(map_dir, manifest, data, report):
+def _restore(map_dir, manifest, data, report, world=None):
     """Use recorded constraints. For old reports require exact deterministic replay."""
     defaults = RouteConfig.from_map_dir(map_dir)
     keys = sampling_options(defaults).keys()
@@ -36,12 +36,17 @@ def _restore(map_dir, manifest, data, report):
           or sampling_digest(manifest, options, data) != report.get("sampling_digest")):
         raise ValueError("Sampling settings, manifest or routes changed. Regenerate the route batch.")
     config = RouteConfig.from_map_dir(map_dir, **options)
-    geometry, current = _load_inputs(config)
+    if world is None:
+        geometry, current = _load_inputs(config)
+    else:
+        world.check_route_config(config)
+        geometry = world.geometry
+        current = json.loads(config.manifest_path.read_bytes())
     if (current != manifest or data["world_id"] != config.world_id
             or len(data["routes"]) != config.num_routes):
         raise ValueError("Resampling requires the original map and a complete route batch")
     if legacy:
-        original, replay = _plan_routes(config, geometry, manifest)
+        original, replay = _plan_routes(config, geometry, manifest, world=world)
         if original != data or any(replay.get(k) != v for k, v in report.items()):
             raise ValueError("Cannot reproduce old sampling settings. Regenerate routes with the original options.")
         report.update(replay)
@@ -52,7 +57,7 @@ def _restore(map_dir, manifest, data, report):
 class BatchResampler:
     """Created lazily on the first recoverable rejection, once per instruction job."""
 
-    def __init__(self, instruction, manifest, data, error):
+    def __init__(self, instruction, manifest, data, error, *, world=None):
         source = instruction.routes_path
         report_path = source.with_name("generation_report.json")
         if (source.name != "routes.json" or not report_path.is_file()
@@ -69,12 +74,12 @@ class BatchResampler:
                 or report.get("seed") != data.get("seed")
                 or report.get("requested_routes") != len(data["routes"])):
             raise error
-        self.config, geometry = _restore(instruction.map_dir, manifest, data, report)
+        self.config, geometry = _restore(instruction.map_dir, manifest, data, report, world)
         if any(r.get("world_id") != self.config.world_id or r.get("route_id") != f"route_{i:06d}"
                for i, r in enumerate(data["routes"], 1)):
             raise ValueError("Unexpected route identities in sampling batch")
         _, self.graph, _, self.index, self.requirements, self.landmarks = _sampling_context(
-            self.config, geometry, manifest)
+            self.config, geometry, manifest, world=world)
         self.geometry = geometry
         self.instruction = instruction
         self.manifest = manifest

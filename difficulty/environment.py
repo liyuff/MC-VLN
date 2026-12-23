@@ -2,7 +2,7 @@
 
 from collections import Counter
 
-from instruction.events import _position, _xz, build_scene_context
+from instruction.events import _xz, build_scene_context
 
 
 # Keep the same minimum separation between building footprints at every level.
@@ -30,13 +30,6 @@ def environment_limits(level):
     }[level]
 
 
-def _junctions(scene):
-    # Aliases can share one point. Decorative connections are already filtered
-    # out in build_scene_context, including those belonging to old maps.
-    return {_position(scene.nodes[k]): len(directions)
-            for k, directions in scene.exits.items() if len(directions) >= 3}
-
-
 def _counts(degrees):
     degrees = list(degrees)
     total = len(degrees)
@@ -48,7 +41,7 @@ def _counts(degrees):
 
 def route_environment(scene, route, level):
     """Filter on distinct junctions encountered strictly inside the outbound path."""
-    degrees = _junctions(scene)
+    degrees = scene.junctions
     path = route["path_world"]
     end = route.get("turnaround_index", len(path) - 1)
     passed = {_xz(p) for p in path[1:end]}
@@ -83,4 +76,4 @@ def environment_stats(manifest, *, scene=None):
                 template_reuse_actual=round(duplicates / total, 6) if total else 0.0,
                 distinct_names=len(names), repeated_names=total - len(names),
                 buildings_with_shared_name=sum(v for v in names.values() if v > 1),
-                **_counts(_junctions(scene).values()))
+                **_counts(scene.junctions.values()))

@@ -1,10 +1,7 @@
 """Select at most one optional landmark per edge, before picking any wording."""
 
-from collections import defaultdict
 from itertools import groupby
 from math import hypot
-
-from .events import _building_geometry
 
 
 _GENERIC = {"the building", "the roadside decoration", "the meeting point"}
@@ -34,22 +31,21 @@ class LandmarkPlanner:
     """Inspect all nearby names, including buildings not passed by the route."""
 
     def __init__(self, scene, max_distance, visibility=None):
-        self.names = defaultdict(dict)
+        self.scene = scene
+        self.names = scene.named_boxes
         self.visibility = visibility
         self.max_distance = max_distance
-        for key, building in scene.buildings.items():
-            center, box = _building_geometry(key, scene)
-            if center is not None:
-                self.names[_key(building["building_ref"])][key] = box or (*center, *center)
 
     def _assess(self, event, role, path, start, views, identified=False):
         at = event.route_index
         target = event.source_ids["building_id"]
         ref = event.slots["building_ref"]
-        rank = event.metadata.get("house_ordinal")
+        building = self.scene.buildings[target]
+        nav = building.get("navigation", {})
+        rank = event.metadata.get("building_ordinal") or event.metadata.get("house_ordinal")
         # Ordinal references are proved by the ordered footprints on this
         # approach. Still check distance against the actual house geometry.
-        nearby = self.names["house" if rank or identified else _key(ref)]
+        nearby = self.names.get(_key(building["building_ref"]), {})
         side = event.slots.get("side")
         unique = identified or bool(rank) or not any(
             other != target and _distance(box, path[at]) <= self.max_distance
@@ -57,7 +53,10 @@ class LandmarkPlanner:
             for other, box in nearby.items()
         )
         span = None
-        if ref in _GENERIC:
+        permission = "can_be_destination" if role == "destination" else "can_be_landmark"
+        if not nav.get(permission, True):
+            reason = "not_permitted"
+        elif ref in _GENERIC:
             reason = "generic"
         elif not unique:
             reason = "ambiguous"
@@ -69,8 +68,8 @@ class LandmarkPlanner:
                 # even when that first house is omitted from the spoken text.
                 origin = event.metadata["count_from_index"]
                 spans = []
-                for bid, index in zip(event.metadata["counted_house_ids"],
-                                      event.metadata["counted_house_indices"]):
+                prefix = "counted_building" if "building_ordinal" in event.metadata else "counted_house"
+                for bid, index in zip(event.metadata[prefix + "_ids"], event.metadata[prefix + "_indices"]):
                     key = (bid, origin, index)
                     if key not in views:
                         views[key] = self.visibility.visible_span(bid, path, origin, index)
@@ -81,7 +80,8 @@ class LandmarkPlanner:
                 span = self.visibility.visible_span(target, path, start, at)
             reason = "eligible" if span else "insufficient_view"
         else:
-            reason = "eligible"
+            # A geometry preview cannot certify a same-template ordinal.
+            reason = "insufficient_view" if event.metadata.get("building_ordinal") else "eligible"
         info = dict(role=role, unique=unique, expected_visible_span=span, status=reason)
         event.metadata["landmark"] = info
         return info
@@ -91,6 +91,7 @@ class LandmarkPlanner:
         last_turn = 0
         views = {}
         identified_house = None
+        last_ordinal = {}
         for _, group in groupby(events, lambda e: e.metadata["edge_index"]):
             edge = list(group)
             end = edge[-1].path_span[1]
@@ -105,7 +106,8 @@ class LandmarkPlanner:
                     if identified:
                         # The player is now facing the entrance, so the previous
                         # left/right qualifier no longer describes the goal.
-                        event.slots["building_ref"] = "that house"
+                        label = self.scene.buildings[identified_house]["building_ref"]
+                        event.slots["building_ref"] = "that " + label.removeprefix("the ")
                     info = self._assess(event, "destination", path, 0, views, identified)
                     if info["status"] == "eligible":
                         info["status"] = "selected"
@@ -120,7 +122,8 @@ class LandmarkPlanner:
                 info["status"] = "alternative"
                 # Prefer exact anchor references, then a sustained view and a known side.
                 lo, hi = info["expected_visible_span"] or (0, 0)
-                score = (at == end, hi - lo, "side" in event.slots, at)
+                score = (bool(event.metadata.get("building_ordinal")), at == end,
+                         hi - lo, "side" in event.slots, at)
                 candidates.append((score, info, event))
             if turns:
                 last_turn = turns[-1]
@@ -128,8 +131,16 @@ class LandmarkPlanner:
             if candidates:
                 _, info, selected = max(candidates, key=lambda item: item[0])
                 info["status"] = "selected"
+                if selected.metadata.get("building_ordinal"):
+                    # Do not give away the running count with second, third, ...
+                    # confirmations before the last verified cue on this approach.
+                    key = (selected.metadata["count_from_index"], selected.metadata["ordinal_side"])
+                    previous = last_ordinal.get(key)
+                    if previous is not None:
+                        previous["status"] = "alternative"
+                    last_ordinal[key] = info
                 if (info["role"] == "decision" and selected.route_index == last_turn
-                        and selected.metadata.get("house_ordinal")):
+                        and (selected.metadata.get("house_ordinal") or selected.metadata.get("building_ordinal"))):
                     identified_house = selected.source_ids["building_id"]
 
 

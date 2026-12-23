@@ -8,6 +8,7 @@ from pathlib import Path
 
 import numpy as np
 
+from catalog import validate_attributes
 from utils.nbt import read_root
 from frontage import DOOR_PATHS, checked_frontage, door_spur_cells, orient_spur
 from obstacles import CLEARANCE, obstacle_blocks, verify_obstacles
@@ -65,8 +66,15 @@ def _manifest(path):
     else:
         require(not {"interaction_types", "button_side", "interaction_mode", "min_trigger_distance", "max_trigger_distance"}.intersection(spec),
                 "missing interaction gates")
-    optional = {"building_gap", "template_reuse", "interaction_mode", "interaction_types", "button_side",
+    if "ordinal_mode" in spec:
+        require(spec["ordinal_mode"] in ("off", "on"), "invalid ordinal_mode")
+    optional = {"ordinal_mode", "building_gap", "template_reuse", "interaction_mode", "interaction_types", "button_side",
                 "min_trigger_distance", "max_trigger_distance"}
+    if spec.get("ordinal_mode") == "on":
+        optional.update(("ordinal_template", "ordinal_count"))
+        require(isinstance(spec.get("ordinal_template"), str), "missing ordinal_template")
+        n = spec.get("ordinal_count", 2)
+        require(type(n) is int and 2 <= n <= spec["building_count"], "invalid ordinal_count")
     require(spec.keys() - optional == {"building_count", "quota", "style", "surface_y", "road_block",
                                        "border_margin", "safe_lava"}, "missing or unexpected spec fields")
     if "template_reuse" in spec:
@@ -261,7 +269,13 @@ def _buildings(manifest, by_id, segments):
             require(b["style"] == canonical_style(b["source_style"]), f"{bid}: inconsistent style")
             if manifest["theme"] == "single_style" and b["style"] is not None:
                 require(b["style"] == spec["style"], f"{bid}: unexpected style in single_style map")
-        if "ordinal_house" in b or "source_building_ref" in b:
+        if "navigation" in b or "visual" in b:
+            validate_attributes(b, b.get("navigation"), b.get("visual"))
+            ref = b["building_ref"]
+            require(ref.startswith("the ") and ref[4:] == b["name_en"]
+                    and b["ordinal_house"] is b["navigation"]["ordinary_house"],
+                    f"{bid}: inconsistent reviewed navigation attributes")
+        elif "ordinal_house" in b or "source_building_ref" in b:
             ref = b["building_ref"]
             require(isinstance(ref, str) and ref.startswith("the ") and ref[4:] == b["name_en"]
                     and b["ordinal_house"] is (ref.casefold() == "the house" and b["worldgen_tier"] != "prop"),
@@ -304,6 +318,26 @@ def _buildings(manifest, by_id, segments):
         direction = {"north": dz < 0 and dx == 0, "east": dx > 0 and dz == 0,
                      "south": dz > 0 and dx == 0, "west": dx < 0 and dz == 0}
         require(direction.get(e["outdoor_facing"]), f"{bid}: spur faces away from entrance")
+    row = [b for b in buildings if b.get("ordinal_member")]
+    if spec.get("ordinal_mode") == "on":
+        target = spec["ordinal_template"]
+        require(len(row) >= 2 and len(row) == spec.get("ordinal_count", len(row)),
+                "wrong ordinal row size")
+        name = row[0]["building_ref"].casefold()
+        require(all(b.get("navigation") and not b["navigation"]["ordinary_house"]
+                    and b["building_ref"].casefold() != "the house"
+                    and (b["building_ref"].casefold() != name or b["template_id"] == target)
+                    for b in buildings), "ordinary house or conflicting ordinal name")
+        require(all(b["template_id"] == target and b["navigation"]["can_be_ordinal"]
+                    and b["building_ref"].casefold() == name for b in row), "invalid ordinal target")
+        require(len({(b["palette_index"], b["rotation"]) for b in row}) == 1,
+                "inconsistent ordinal appearance")
+        spurs = [segments[next(e["connected_road_segment_id"] for e in b["entrances"] if e["is_primary"])]
+                 for b in row]
+        require(len({(s["axis"], s["centerline"][0][0 if s["axis"] == "x" else 2])
+                     for s in spurs}) == 1, "ordinal row is not on one street")
+    else:
+        require(not row, "ordinal row without ordinal_mode")
     # Early maps lack labels. The first labeled maps always put rural lots in the west.
     if "district_layout" in world or any("district" in b for b in buildings):
         mode = world.get("district_layout", "rural_west")
