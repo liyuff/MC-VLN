@@ -2,7 +2,7 @@
 
 The snapshot groups blocks with identical legal property values, default waterlogging,
 and vanilla MOTION_BLOCKING predicate (evaluated with waterlogged=false when applicable).
-It lets generation and verification run from an exported library without a game JAR.
+The generator and verifier use this snapshot for offline block-state checks.
 """
 
 import json

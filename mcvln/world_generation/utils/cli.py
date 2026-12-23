@@ -1,4 +1,4 @@
-"""两个命令行入口共用的参数解析与错误回报。"""
+"""地图命令的参数解析与错误回报。"""
 
 import argparse
 from zipfile import BadZipFile
@@ -19,4 +19,4 @@ def execute(parser):
     try:
         args.run(args)
     except (OSError, ValueError, BadZipFile, EOFError, ZlibError, RuntimeError) as exc:
-        parser.exit(1, f"{args.command or '试读'} 失败：{exc}\n")
+        parser.exit(1, f"{args.command} 失败：{exc}\n")

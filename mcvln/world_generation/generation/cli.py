@@ -1,4 +1,4 @@
-"""从已导出的模板库生成和校验 Minecraft 1.16.5 地图。"""
+"""使用结构模板生成和校验 Minecraft 1.16.5 地图。"""
 
 import json
 from pathlib import Path

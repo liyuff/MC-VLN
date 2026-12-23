@@ -45,8 +45,4 @@ class ReuseTests(unittest.TestCase):
                              quota={"house": 3}, all_templates=raw)
             self.assertEqual(len(rows), 10)
             self.assertGreaterEqual(sum("house" in r["keywords"] for r in rows), 3)
-            if raw:
-                # Only the full library includes a plains town center.
-                self.assertTrue(any(r["subcategory"] == "town_center" for r in rows))
-            else:
-                self.assertTrue(all("navigation_ref" in r for r in rows))
+            self.assertTrue(all(("navigation_ref" in r) == (not raw) for r in rows))

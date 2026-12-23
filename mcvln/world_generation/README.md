@@ -1,6 +1,6 @@
 # MC-VLN 模板库与世界生成
 
-这个项目用 Minecraft Java 版 1.16.5 的原生结构生成导航实验地图。项目自带 554 个模板，包括 296 个原版结构和 258 个自定义结构。原始索引含 542 个候选和 12 个道路组件。两个并排双屋模板已停用。生成器默认读取同目录的 `recognizable.json`，使用已选的 301 个模板及其导航名称。
+内置库包含 301 个经过审核的结构，分为 202 个普通建筑、55 个废弃建筑、29 个特殊地标和 15 个装饰物。生成器直接读取随项目提供的结构与索引。
 
 平原与草原共用 `plains` 模板池，旧参数 `--style savanna` 仍然有效。另有沙漠、雪地和针叶林三种生成风格。具体用法见[根目录说明](../../README.md)。
 
@@ -16,7 +16,7 @@ python -m generation generate
 
 每张新地图只使用一种建筑风格。未指定风格和配额时，生成器按种子从平原（`plains`）、沙漠（`desert`）、雪地（`snowy`）和针叶林（`taiga`）四类中等概率选一类，再抽取模板。指定 `--style plains` 可固定为平原。
 
-平原共用原平原和热带草原的模板池。原始索引中这两组有 177 和 74 条记录，合并后共 251 条，其中 160 条为主体建筑模板。默认审核清单中平原 98 条、草原 46 条，合计 144 条。两组建筑可以在同一张单风格地图上出现，没有固定配比。配额、废弃建筑和自动装饰也使用合并分类。新地图统一写入 `plains`，原始模板 ID、结构路径和模板库文件保持不变，旧地图仍可读取。
+平原池共 144 个结构，其中原平原 98 个，草原 46 个。两组建筑可以在同一张单风格地图上出现，没有固定配比。配额、废弃建筑和自动装饰也使用合并分类。新地图统一写入 `plains`，原始风格保存在 `source_style`，模板 ID 和结构内容保持不变。
 
 旧参数 `--style savanna` 会按 `plains` 处理。配额中的 `savanna` 同样映射为 `plains`，同时指定两个键时数量相加。由于候选集合已改变，旧种子重新生成的建筑和布局可能变化。复现实验时请保留原地图和生成器版本。
 
@@ -137,46 +137,22 @@ python -m mcvln.route_generation --map-dir dataset/.staging/maps/map_42 --num-ro
 
 指令和采集模块默认使用编号最大的已完成路线批次。坐标约定、批次选择和采样参数见[路线生成 README](../route_generation/README.md)。
 
-## 模板库与世界生成怎样配合
+## 运行时模板库
 
-```text
-Minecraft 1.16.5 JAR
-    ↓ mc_template build
-mc_template/library/       可重复使用的模板库
-    ↓ generation generate
-../../dataset/.staging/maps/map_42/    本次生成的地图
-```
-
-| 目录 | 职责 |
+| 文件 | 用途 |
 | --- | --- |
-| `mc_template/` | 提取结构 NBT，分析材料和入口，构建、筛选和校验模板库。模板相关测试在 `mc_template/tests/`。 |
-| `mc_template/library/` | `structures/` 保存原始 NBT，`templates.json` 是完整索引，`worldgen_templates.json` 是候选索引，`metadata.json` 记录来源和统计。 |
-| `generation/` | 从模板库挑选建筑、旋转并布局、铺设道路、导出和校验地图。地图相关测试在 `generation/tests/`。 |
-| `utils/` | 两个模块共用的 NBT 解码、方块常量、默认路径和命令行辅助代码。 |
+| [recognizable.json](recognizable.json) | 允许生成的模板 ID 及其导航名称 |
+| [templates/worldgen_templates.json](templates/worldgen_templates.json) | 结构路径、尺寸、入口、风格和生成参数 |
+| [templates/structures/](templates/structures/) | 与清单一一对应的 301 个 NBT 文件 |
+| [templates/metadata.json](templates/metadata.json) | 游戏版本、模板统计和文件校验值 |
 
-### 重建或更换模板库
+默认使用上述清单与索引。`--template-selection` 可指定子集和名称，`--all-templates` 只跳过命名清单，仍使用当前库。缺少对应结构的模板 ID 或配额会被拒绝。地图清单中的 `source_building_ref` 保存原始名称。
 
-以下模板命令均在 `mcvln/world_generation/` 目录运行。检查内置模板库是否完整，可以单独运行：
-
-```shell
-python -m mc_template verify
-```
-
-内置扩展库合并了 MC_Template 的自定义结构和原版库的全部 296 个生成候选。同步时请保留其中 85 个废弃建筑、13 个废弃传送门、8 个沉船和 6 个营地组件，确保 `structures/` 与三份 JSON 索引一同更新，再运行上面的校验。地图清单中 `source_building_ref` 记录模板原名，`building_ref` 与 `name_en` 使用审核后的英文名称。仅用 JAR 构建只会得到原版库，请使用单独的输出目录以保留内置扩展库。
-
-如果要从自己的 Minecraft 1.16.5 JAR 重建模板库，可把 JAR 放到 `mc_template/assets/minecraft.jar`，或将下一条命令的 `--jar` 改为实际路径。以下示例把模板导出到新目录，并让地图生成器读取这份库。
-
-```shell
-python -m mc_template build --jar mc_template/assets/minecraft.jar --output ../../dataset/.staging/custom_library
-python -m mc_template verify --output ../../dataset/.staging/custom_library
-python -m generation generate --library ../../dataset/.staging/custom_library --output-dir ../../dataset/.staging/maps/custom_demo --seed 42
-```
-
-修改候选筛选规则后，可用 `python -m mc_template filter --output ../../dataset/.staging/custom_library` 从已有模板库重建候选索引。省略模板命令的 `--output` 或地图命令的 `--library` 时，两边都使用 `mc_template/library/`。
+在仓库根目录可直接运行 `python -m mcvln.world_generation generate` 和 `python -m mcvln.world_generation verify-map --map-dir <地图目录>`。
 
 ### 调整地图
 
-内置库的常规配额优先选择普通模板。可以在对照实验中通过 `--all-templates --quota '{"shipwreck":1,"windmill":1}'` 同时指定沉船和风车。选择 `--theme frontier_abandoned` 时，地图至少包含一栋废弃建筑。如果指定风格缺少废弃模板，或配额占满所有位置且与主题冲突，生成器会说明原因并停止。使用 `auto` 时会避开无法保证废弃建筑的组合。
+例如，`--quota '{"house":2,"windmill":1}'` 要求至少两幢房屋和一座风车。选择 `--theme frontier_abandoned` 时，地图至少包含一栋废弃建筑。如果指定风格缺少废弃模板，或配额占满所有位置且与主题冲突，生成器会说明原因并停止。使用 `auto` 时会避开无法保证废弃建筑的组合。
 
 原版建筑及装饰属于乡村（`rural`），`mcvln:` 建筑及街景属于城市（`urban`）。所有道路拓扑都支持混合布局。默认的 `--district-layout auto` 根据种子随机选择下列六种布局之一，同一种子可复现相同选择。也可以直接指定布局，例如 `--district-layout rural_north`。
 
@@ -186,7 +162,7 @@ python -m generation generate --library ../../dataset/.staging/custom_library --
 | 南北 | `rural_north` 乡村在北，`rural_south` 乡村在南 |
 | 中心与外围 | `rural_center` 乡村居中，`urban_center` 城市居中。以原点为中心，按 `max(abs(x), abs(z))` 划分方形区域 |
 
-两区之间至少留出 7 格无建筑的空间，主干道保持连通。混合地图的中央广场为公共路口，原版村庄中心放在乡村区。只有一类主体建筑时，自动装饰也只从该区选取，显式配额仍优先。`manifest.json` 用每个实例的 `district` 标记所属区域，仅在混合地图中用 `world.district_layout` 记录实际布局。缺少该字段的旧地图仍可校验。
+两区之间至少留出 7 格无建筑的空间，主干道保持连通。混合地图的中央广场为公共路口。只有一类主体建筑时，自动装饰也只从该区选取，显式配额仍优先。`manifest.json` 用每个实例的 `district` 标记所属区域，仅在混合地图中用 `world.district_layout` 记录实际布局。缺少该字段的旧地图仍可校验。
 
 默认的 `--topology plaza_grid` 在中心广场四周布置街区，用方形外环连接四边。按主体建筑数 1–10、11–25、26–45、46–60 分别生成 1×1、2×2、3×3、4×4 街区。道路间距由模板占地估算，地块不足时同时扩大两个方向并重新排布。随机种子决定内部街道偏移、建筑选择和朝向。
 
@@ -208,8 +184,8 @@ python -m generation generate --library ../../dataset/.staging/custom_library --
 
 ## 运行测试
 
-```shell
-python -m unittest discover -v
-```
+从 `mcvln/world_generation/` 目录运行以下命令，检查模板文件、旋转、布局、入口、存档和体素的一致性。
 
-测试覆盖模板导出与校验、候选模板旋转、布局、存档与体素一致性，以及两个包的独立入口。完整原版 JAR 的解析测试会在 `mc_template/assets/minecraft.jar` 存在时运行。
+```shell
+python -B -m unittest discover -s generation/tests -t . -v
+```

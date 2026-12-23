@@ -9,8 +9,7 @@ from dataclasses import dataclass
 from .spec import STYLES, THEMES, TOPOLOGIES, canonical_style
 
 
-# Each of these structures shows two separate homes. Keep the source NBTs
-# for reproducible library rebuilds, but never count or place them as one.
+# An external library can include paired homes that lack separate navigation targets.
 DOUBLE_HOUSES = {
     "minecraft:village/savanna/houses/savanna_medium_house_1",
     "minecraft:village/savanna/zombie/houses/savanna_medium_house_1",

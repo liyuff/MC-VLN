@@ -7,7 +7,7 @@ import shutil
 from pathlib import Path
 from uuid import uuid4
 
-from utils.config import DEFAULT_OUTPUT
+from utils.config import DATASET_ROOT, DEFAULT_OUTPUT
 from obstacles import plan_obstacles
 from .anvil_exporter import write_world
 from .canvas import build_canvas
@@ -24,7 +24,7 @@ __all__ = ["WorldSpec", "generate_world", "verify_generated_map"]
 
 def _check_target(target, spec):
     resolved = target.resolve()
-    dataset = (Path(__file__).resolve().parents[3] / "dataset").resolve()
+    dataset = DATASET_ROOT.resolve()
     protected = (dataset / ".staging" / "legacy", *(dataset / n for n in ("worlds", "routes", "captures", "splits")))
     if (resolved in (dataset, dataset / ".staging", dataset / ".staging" / "maps")
             or (resolved / "index.jsonl").exists() or any(resolved.is_relative_to(p) for p in protected)):

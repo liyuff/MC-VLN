@@ -51,10 +51,6 @@ def structure_size(root: nbtlib.File) -> tuple[int, int, int]:
     return size
 
 
-def read_size(stream: BinaryIO) -> tuple[int, int, int]:
-    return structure_size(read_root(stream))
-
-
 def _palette_states(value, field: str) -> list:
     if not isinstance(value, nbtlib.List):
         raise ValueError(f"{field}: 需要调色板列表")

@@ -1,6 +1,6 @@
 # MC-VLN · 房屋序数与风格合并
 
-房屋版 v5 基于 [MC-VLN 主分支 62ab92b](https://github.com/liyuff/MC-VLN/commit/62ab92b3299d7d0ea158964e976c533bb8e0488b)。内置生成器默认从 `mcvln/world_generation/recognizable.json` 读取 301 个模板和英文名称。176 个模板统一称为 `the house`，其余沿用审核后的名称。两个并排双屋模板不参与地图生成。原始 NBT 与模板 ID 保持不变。
+在 [mcvln/world_generation/templates/](mcvln/world_generation/templates/) 中保留 301 份已审核的结构。生成器按 [recognizable.json](mcvln/world_generation/recognizable.json) 中的模板 ID 和英文名称采样。176 份模板统一使用 `the house`，沿途以左右方位和序号区分。
 
 ## 与主分支的兼容性
 
@@ -8,8 +8,6 @@
 - 起步后首次转弯如果正对丁字路口，需先直行至少 6 格。该限制不适用于所有转弯。
 - API 评测默认使用 `--eval-mode daily`，按与目标的距离变化判断是否提前结束。正式评测可用 `--eval-mode benchmark` 关闭这项早停。
 - 新生成的英文指令使用 v3 语言模板。转弯点可以在建筑之前、之后或与它并排。房屋序数已经包含左右方向时，转弯短语只写一次方向。复验旧文件时按文件记录的模板版本还原句子，支持房屋版 v4 使用的 v2 语言模板。
-- 补丁适用于未合入旧版补丁的 `62ab92b`。完整项目另含 HTML 图鉴、名称对照表及示例地图。已有旧地图保留原指称，建议使用空目录重新生成。
-
 ## 同时生成地图、路线和分档指令
 
 在项目根目录运行，使用新的空目录。`--difficulty` 接受 `easy`、`medium`、`hard`，默认 `medium`。路线、指令、环境、障碍和记忆可分别覆盖。下面先预览“短路线、难指令、记忆回程”的设置，再生成一批中等难度样例。
@@ -64,13 +62,13 @@ python -m mcvln.instruction --map-dir dataset/.staging/maps/map_42 --verify-only
 
 ## 调整模板
 
-完整包内的 HTML 图鉴可以离线筛选和改名。导出清单后替换 `mcvln/world_generation/recognizable.json`，也可以使用 `--template-selection 路径` 单独指定。清单里的 `keep` 存模板 ID，`names` 存基本英文名称。保留 `the house` 就会参与计数，无需手填序号。修改对新生成的地图生效。
+需要指定更小的候选集合时，复制 `mcvln/world_generation/recognizable.json` 并同步调整 `keep` 和 `names`，然后运行 `python -m mcvln.world_generation generate --template-selection <清单路径>`。使用 `the house` 的建筑会参与序数计数。
 
-需要进行对照实验时，`--all-templates` 跳过审核清单并使用原名，仍排除并排双屋。外部 `--library` 需要显式指定与之匹配的清单。废弃建筑可用 `--theme frontier_abandoned`。随机采样不会在单张地图中放置全部 301 个候选。
+`--all-templates` 跳过命名清单，使用当前库中可用的结构和原名。内置库的范围仍为 301 份。自备库可用 `--library` 指定，需要自定义名称时另传与之匹配的清单。废弃建筑可用 `--theme frontier_abandoned`。
 
 ## 检查代码
 
-在根目录运行前六组测试，再进入世界生成目录运行最后两组。最后一组中有一项测试需要 Minecraft 1.16.5 引擎 JAR，缺少时会跳过。
+在仓库根目录运行主模块测试，进入世界生成目录后运行地图测试。
 
 ```bash
 python -m unittest discover -s mcvln/instruction -t .
@@ -81,7 +79,6 @@ python -m unittest mcvln.dataset.test_dataset
 python -m unittest discover -s mcvln/capture -t .
 cd mcvln/world_generation
 python -m unittest discover -s generation/tests
-python -m unittest discover -s mc_template/tests
 ```
 
 主分支已移除旧版可通行图生成器，遗留的 `mcvln/walkable_map/test_road_surface.py` 仍引用已删除的模块。上述测试覆盖当前流程，未包含这项旧测试。

@@ -7,7 +7,7 @@ import secrets
 from dataclasses import dataclass, field, fields
 from pathlib import Path
 
-from utils.config import DEFAULT_OUTPUT, PROJECT_ROOT
+from utils.config import DATASET_ROOT, DEFAULT_OUTPUT, PROJECT_ROOT
 from obstacles import MODES, DEFAULT_NODE_GAP, DEFAULT_SPACING, validate_settings
 from trigger_limits import DEFAULT_MAX_TRIGGER_DISTANCE, MIN_TRIGGER_DISTANCE
 from .block_registry import blocks_motion
@@ -138,9 +138,7 @@ class WorldSpec:
             raise ValueError(f"invalid road_block for a 1.16.5 road: {name}")
         self.road_block = format_block_state(name, props)
         if self.output_dir is None:
-            # This standalone CLI runs from mcvln/world_generation without package imports.
-            root = Path(__file__).resolve().parents[3]
-            self.output_dir = root / "dataset" / ".staging" / "maps" / f"map_{self.seed}"
+            self.output_dir = DATASET_ROOT / ".staging" / "maps" / f"map_{self.seed}"
         else:
             self.output_dir = Path(self.output_dir).expanduser().absolute()
 
@@ -161,7 +159,7 @@ def add_generate_args(parser):
     selection.add_argument("--template-selection", type=Path, default=argparse.SUPPRESS,
                            help="指定含 keep 和可选 names 的 JSON 清单，内置模板库默认使用 recognizable.json")
     selection.add_argument("--all-templates", action="store_true", default=argparse.SUPPRESS,
-                           help="跳过筛选清单并使用原名，仍排除并排双屋")
+                           help="使用当前库的全部可用模板及其原名，不读取自定义名称清单")
     opts.add_argument("--road-geometry", choices=("orthogonal", "diagonal"), default=argparse.SUPPRESS,
                       help="道路布局，默认 orthogonal，diagonal 在 plaza_grid 中加入 45 度连接道路")
     opts.add_argument("--max-diagonal-roads", type=int, default=argparse.SUPPRESS,

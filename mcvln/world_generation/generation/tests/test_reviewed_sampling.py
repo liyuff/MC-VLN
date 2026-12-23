@@ -1,9 +1,12 @@
 """Review lists, merged architectural styles and reproducible sampling."""
 
+import gzip
+import hashlib
 import json
 import random
 import tempfile
 import unittest
+from io import BytesIO
 from pathlib import Path
 
 from generation import WorldSpec, generate_world
@@ -12,9 +15,9 @@ from generation.sampler import _selected, sample, templates_for_generation
 from generation.spec import DEFAULT_SELECTION, STYLES, THEMES, from_args
 from utils.cli import CommandParser
 from utils.config import DEFAULT_OUTPUT
+from utils.nbt import read_root
 
 
-@unittest.skipUnless((DEFAULT_OUTPUT / "worldgen_templates.json").is_file(), "requires template index")
 class ReviewedSamplingTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -51,6 +54,30 @@ class ReviewedSamplingTests(unittest.TestCase):
         self.assertEqual(merged["structure_path"], raw["structure_path"])
         self.assertEqual(json.dumps(raw, sort_keys=True), before)
         self.assertEqual(list(templates_for_generation([merged])), [merged])
+
+    def test_bundled_structures_match_the_review_and_digests(self):
+        meta = json.loads((DEFAULT_OUTPUT / "metadata.json").read_bytes())
+        ids = [r["template_id"] for r in self.records]
+        self.assertEqual(len(ids), 301)
+        self.assertCountEqual(ids, self.names.keys())
+        self.assertCountEqual(ids, meta["structure_sha256"].keys())
+        self.assertEqual(meta["template_count"], len(ids))
+        self.assertEqual(meta["worldgen_template_count"], len(ids))
+        paths = [r["structure_path"] for r in self.records]
+        self.assertEqual(len(set(paths)), len(ids))
+        self.assertCountEqual(paths, [p.relative_to(DEFAULT_OUTPUT).as_posix()
+                                      for p in DEFAULT_OUTPUT.rglob("*.nbt")])
+        for record in self.records:
+            path = DEFAULT_OUTPUT / record["structure_path"]
+            digest = hashlib.sha256(path.read_bytes()).hexdigest()
+            self.assertEqual(digest, meta["structure_sha256"][record["template_id"]], path)
+
+    def test_truncated_structure_is_rejected(self):
+        data = (DEFAULT_OUTPUT / self.records[0]["structure_path"]).read_bytes()
+        damaged = (data[:-1], gzip.compress(gzip.decompress(data)[:-1]))
+        for index, payload in enumerate(damaged):
+            with self.subTest(corruption=index), self.assertRaises(ValueError):
+                read_root(BytesIO(payload))
 
     def test_default_review_applies_before_sampling(self):
         self.assertEqual(self.parse().template_selection, DEFAULT_SELECTION)
@@ -114,17 +141,16 @@ class ReviewedSamplingTests(unittest.TestCase):
 
     def test_explicit_full_library_and_external_library(self):
         self.assertIsNone(self.parse("--all-templates").template_selection)
-        twins = [r["template_id"] for r in self.records if r["template_id"].endswith("/savanna_medium_house_1")]
-        self.path.write_text(json.dumps({"keep": twins}))
+        self.path.write_text(json.dumps({"keep": ["unknown:removed"]}))
         with self.assertRaisesRegex(ValueError, "unknown template"):
             self.draw(template_selection=self.path)
         self.assertIsNone(WorldSpec(library=self.path.parent).template_selection)
         self.assertEqual(self.parse("--template-selection", str(self.path)).template_selection, self.path)
         with self.assertRaisesRegex(ValueError, "mutually exclusive"):
             WorldSpec(template_selection=self.path, all_templates=True)
-        picks = self.draw(building_count=1, all_templates=True, quota={"mast": 1})[2]
+        picks = self.draw(building_count=1, all_templates=True, quota={"watchtower": 1})[2]
         self.assertNotIn("navigation_ref", picks[0].record)
-        self.assertIn("mast", picks[0].record["keywords"])
+        self.assertIn("watchtower", picks[0].record["keywords"])
 
     def test_manifest_preserves_ids_and_original_style(self):
         names = {tid: "the house" for tid in self.houses}

@@ -5,7 +5,6 @@ from itertools import combinations, product
 
 from frontage import checked_frontage
 from utils.config import DEFAULT_OUTPUT
-from mc_template.classifier import worldgen_templates
 from generation.canvas import build_canvas
 from generation.geometry import overlaps
 from generation.layout import layout
@@ -127,8 +126,7 @@ class LayoutTests(unittest.TestCase):
                     self.assertEqual(styles, {spec.style})
 
     def test_single_style_quota_never_borrows_other_styles(self):
-        # The park bench exists only in the full library.
-        spec = WorldSpec(seed=34, quota={"hospital": 2, "windmill": 2, "park_bench": 1},
+        spec = WorldSpec(seed=34, quota={"hospital": 2, "windmill": 2, "fountain": 1},
                          all_templates=True)
         _, _, picks = sample(spec, self.records, random.Random(spec.seed))
         self.assertEqual({p.record["style"] for p in picks}, {"plains"})
@@ -199,12 +197,7 @@ class LayoutTests(unittest.TestCase):
                     break
             self.assertEqual(seen, {0, 90, 180, 270}, tid)
 
-    def test_expanded_library(self):
-        templates = json.loads((DEFAULT_OUTPUT / "templates.json").read_bytes())
-        derived = worldgen_templates(templates)
-        self.assertEqual(len(derived), len(self.records))
-        for expected, stored in zip(derived, self.records):
-            self.assertEqual(expected, stored, stored["template_id"])
+    def test_bundled_library_and_landmark_names(self):
         self.assertEqual(len({frozenset(r) for r in self.records}), 1)
         for theme in ("frontier_abandoned", "landmark_expedition"):
             buildings, _, _ = self.draw(seed=42, building_count=8, theme=theme,
@@ -213,10 +206,9 @@ class LayoutTests(unittest.TestCase):
             self.assertEqual(windmill["name_en"], "windmill")
             self.assertIn("windmill", windmill["building_ref"])
 
-    def test_legacy_quota_and_regular_pool(self):
-        # A single large ship can need more room than a normal one-block grid.
-        buildings, _, _ = self.draw(seed=0, building_count=1, quota={"mast": 1}, all_templates=True)
-        self.assertTrue(any("mast" in b["keywords"] for b in buildings))
+    def test_special_quota_and_regular_pool(self):
+        buildings, _, _ = self.draw(seed=0, building_count=1, quota={"watchtower": 1}, all_templates=True)
+        self.assertTrue(any("watchtower" in b["keywords"] for b in buildings))
         for seed, raw in product(range(10), (False, True)):
             spec = WorldSpec(seed=seed, theme="landmark_expedition", quota={"house": 6}, all_templates=raw)
             _, _, picks = sample(spec, self.records, random.Random(seed))
@@ -277,10 +269,19 @@ class LayoutTests(unittest.TestCase):
             low, high = (rural, urban) if mode in ("rural_west", "rural_north") else (urban, rural)
             self.assertGreaterEqual(min(b["min"][axis] for b in high) - max(b["max"][axis] for b in low), 8)
 
+    def use_town_center(self):
+        # Exercise external libraries with a plaza anchor without bundling an extra structure.
+        house = next(r for r in self.records if r["style"] == "plains" and r["subcategory"] == "house"
+                     and r["worldgen_tier"] == "core_building" and r["template_id"].startswith("minecraft:"))
+        center = dict(house, template_id="test:town_center", subcategory="town_center",
+                      keywords=["town_center", "plains", "core_building"])
+        self.records = [*self.records, center]
+
     def test_separate_districts(self):
         # Include explicit props, the village center and an urban landmark.
+        self.use_town_center()
         quota = {"town_center": 1, "house": 2, "clock_tower": 1, "windmill": 2,
-                 "decoration": 1, "park_bench": 1}
+                 "fountain": 1, "statue": 1}
         for topology, mode in product((*TOPOLOGIES, "auto"), DISTRICT_LAYOUTS):
             with self.subTest(topology=topology, district_layout=mode):
                 buildings, roads, spawn = self.draw(seed=42, topology=topology, building_count=24,
@@ -301,12 +302,10 @@ class LayoutTests(unittest.TestCase):
                 self.assertEqual(reached, set(graph))
 
     def test_single_district_props(self):
-        for key, zone in (("house", "rural"), ("windmill", "urban")):
+        for key, zone, style in (("house", "rural", "snowy"), ("windmill", "urban", "plains")):
             with self.subTest(key=key):
-                # The reviewed plains pool has urban props only.
                 buildings, _, _ = self.draw(seed=42, building_count=3, topology="plaza_grid",
-                                            style="plains", theme="single_style", quota={key: 3},
-                                            all_templates=(zone == "rural"))
+                                            style=style, theme="single_style", quota={key: 3})
                 self.assertEqual({b["district"] for b in buildings}, {zone})
                 self.assertTrue(any(b["worldgen_tier"] == "prop" for b in buildings))
 
@@ -379,6 +378,7 @@ class LayoutTests(unittest.TestCase):
                             self.assertEqual(facing, e["outdoor_facing"])
 
     def test_empty_plaza_is_a_four_way_crossing(self):
+        self.use_town_center()
         # Cover a single district without a landmark, odd and even mixed grids,
         # and both orientations of the district split.
         for count, mode in ((3, "rural_west"), (26, "rural_north"), (60, "auto")):
@@ -414,6 +414,7 @@ class LayoutTests(unittest.TestCase):
                 self.assertFalse(overlaps(a["bbox_xz"], b["bbox_xz"]))
 
     def test_occupied_plaza_keeps_its_ring(self):
+        self.use_town_center()
         buildings, roads, spawn = self.draw(seed=42, building_count=1,
                                             quota={"town_center": 1}, all_templates=True)
         box = buildings[0]["footprint_xz"]
@@ -427,6 +428,7 @@ class LayoutTests(unittest.TestCase):
         self.assertNotIn((0, 0), points)
 
     def test_single_style_plaza_keeps_town_center(self):
+        self.use_town_center()
         for count in (1, 10, 11, 25, 26, 45, 46, 60):
             with self.subTest(count=count):
                 buildings, _, _ = self.draw(seed=42, topology="plaza_grid", building_count=count,
@@ -435,9 +437,9 @@ class LayoutTests(unittest.TestCase):
                 self.assertEqual({b["style"] for b in buildings}, {"plains"})
 
     def test_plaza_grid_perimeter_and_connectivity(self):
+        self.use_town_center()
         for count in (1, 10, 11, 25, 26, 45, 46, 60):
             with self.subTest(count=count):
-                # Only the raw pool can supply the central town square under test.
                 buildings, roads, spawn = self.draw(seed=42, topology="plaza_grid", building_count=count,
                                                     all_templates=True)
                 self.assertEqual(sum(b["worldgen_tier"] != "prop" for b in buildings), count)

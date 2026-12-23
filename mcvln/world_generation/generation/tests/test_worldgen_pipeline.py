@@ -205,10 +205,16 @@ class PipelineTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "border_margin"):
                 verify_generated_map(small)
 
-    def test_legacy_and_custom_quotas(self):
+    def test_builtin_quotas_and_unavailable_templates(self):
         folder = self.root / "quotas"
-        keys = ("abandoned abandoned_building cage camp_component giant_portal logs mast portal "
-                "ruined_portal shipwreck targets tent whole_ship windmill").split()
+        for flag in ([], ["--all-templates"]):
+            with self.subTest(flag=flag):
+                error = self.cli("generate", *flag, "--output-dir", folder, "--seed", "630415",
+                                 "--quota", '{"shipwreck": 1}', ok=False)
+                self.assertIn("shipwreck", error)
+                self.assertFalse(folder.exists())
+        keys = ("abandoned abandoned_building house library hospital clock_tower "
+                "watchtower windmill igloo fire_station").split()
         self.cli("generate", "--all-templates", "--output-dir", folder, "--seed", "630415", "--safe-lava",
                  "--building-count", len(keys), "--quota", json.dumps(dict.fromkeys(keys, 1)), "--json-stdout")
         self.assertEqual(verify_generated_map(folder)["status"], "ok")
