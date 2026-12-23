@@ -4,7 +4,7 @@ from collections import Counter
 from dataclasses import dataclass
 from math import ceil, inf, sqrt
 
-from frontage import GRANARY, INSET, granary_approach
+from frontage import DOOR_PATHS, FRONTAGES, door_spur_cells, frontage_approach, inset, orient_spur
 from .geometry import (DIRECTIONS, approach, overlaps, road_box, rotate_direction, rotate_pos,
                        rotated_size, rotation_to)
 from .sampler import district
@@ -38,6 +38,14 @@ def local_entrances(pick):
     r = pick.record
     nav = r["palette_variants"][pick.palette_index]["navigation_override"] or r
     entries = list(nav["entrances"])
+    path = DOOR_PATHS.get(r["template_id"])
+    if path:
+        # Project the reviewed door before splitting the street. Keep other
+        # physical doors in the NBT, but don't create extra navigation goals.
+        door = list(path.pos)
+        entry, = (e for e in entries if e["pos"] == door and e["door_positions"] == [door]
+                  and e["outdoor_facing"] == path.facing)
+        return [dict(entry, role="street_entrance", connector_positions=[path.edge])], 0
     for role in ("street_entrance", "street_connection", "exterior_candidate"):
         for i, entry in enumerate(entries):
             if entry["role"] == role and entry["outdoor_facing"] in DIRECTIONS:
@@ -160,16 +168,20 @@ def connect_frontages(buildings, roads):
     nodes = {n["node_id"]: n for n in roads["nodes"]}
     segments = {s["segment_id"]: s for s in roads["segments"]}
     for building in buildings:
-        if building["template_id"] != GRANARY:
+        tid = building["template_id"]
+        if tid not in FRONTAGES and tid not in DOOR_PATHS:
             continue
         entry, = building["entrances"]
         spur = segments[entry["connected_road_segment_id"]]
-        _, end, _, _, _ = granary_approach(building)
-        building["approach_inset"] = INSET
+        _, end, _, _, _ = frontage_approach(building)
+        building["approach_inset"] = inset(tid)
         entry["approach_world_pos"] = end
         nodes[spur["to_node"]]["world_pos"] = end
         spur["centerline"][1] = end
-        spur["bbox_xz"] = road_box(spur["centerline"][0][::2], end[::2], spur["axis"], spur["width"])
+        box = road_box(spur["centerline"][0][::2], end[::2], spur["axis"], spur["width"])
+        spur["bbox_xz"] = orient_spur(box, spur["axis"], tid, building["rotation"])
+        if tid in DOOR_PATHS:
+            spur["cells_xz"] = door_spur_cells(spur, building["footprint_xz"])
 
 
 def _grid_streets(ring, blocks, spacing, rng):
@@ -319,6 +331,7 @@ def _find_lot(s, facing, sign, pick, anchor, setback, reach, reserved, buildings
         bpos = (end[0], end[2])
         spur_axis = "z" if along == 0 else "x"
         spur = road_box(a, bpos, spur_axis, 1 if pick.prop else 2)
+        spur = orient_spur(spur, spur_axis, pick.record["template_id"], angle)
         if plaza_spurs is not None and any(overlaps(spur, other) for other in plaza_spurs):
             continue  # Two extended driveways must not close a loop at the junction.
         if any(overlaps(spur, b["footprint_xz"]) for b in buildings):

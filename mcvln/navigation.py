@@ -49,11 +49,18 @@ class NavigationGeometry:
             if spur is None:
                 self.footprints.append((x0, z0, x1, z1))
                 continue
-            # Subtract only the owner's validated two-wide entrance. A different
+            # Subtract only the owner's validated entrance. A different
             # footprint at the same coordinates would still block navigation.
             a, b = spur["bbox_xz"]["min"], spur["bbox_xz"]["max"]
             left, top = max(x0, a[0]-ox), max(z0, a[1]-oz)
             right, bottom = min(x1, b[0]-ox), min(z1, b[1]-oz)
+            if "cells_xz" in spur:
+                # At narrow doors the second lane ends just outside the lot.
+                ex, _, ez = spur["centerline"][1]
+                if spur["axis"] == "z":
+                    left = right = ex - ox
+                else:
+                    top = bottom = ez - oz
             for rect in ((x0, z0, left-1, z1), (right+1, z0, x1, z1),
                          (left, z0, right, top-1), (left, bottom+1, right, z1)):
                 if rect[0] <= rect[2] and rect[1] <= rect[3]:

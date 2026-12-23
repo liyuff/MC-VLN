@@ -9,7 +9,7 @@ from pathlib import Path
 import numpy as np
 
 from utils.nbt import read_root
-from frontage import checked_frontage
+from frontage import DOOR_PATHS, checked_frontage, door_spur_cells, orient_spur
 from obstacles import CLEARANCE, obstacle_blocks, verify_obstacles
 from trigger_limits import DEFAULT_MAX_TRIGGER_DISTANCE, MIN_TRIGGER_DISTANCE
 from .anvil_exporter import DATA_VERSION, decode_region_blocks
@@ -186,9 +186,21 @@ def _roads(manifest, by_id, grid, road):
                     segment["width"] == (1 if by_id[owner]["worldgen_tier"] == "prop" else 2),
                     f"{sid}: invalid spur")
         box = road_box((a[0], a[2]), (b[0], b[2]), segment["axis"], segment["width"])
+        if owner and "approach_inset" in by_id[owner]:
+            building = by_id[owner]
+            box = orient_spur(box, segment["axis"], building["template_id"], building["rotation"])
         (x, z), (xx, zz) = box["min"], box["max"]
         require(box == segment["bbox_xz"] and lo[0] <= x <= xx <= hi[0] and lo[2] <= z <= zz <= hi[2],
                 f"{sid}: invalid road bounds")
+        if owner and "approach_inset" in by_id[owner] and by_id[owner]["template_id"] in DOOR_PATHS:
+            cells = door_spur_cells(segment, by_id[owner]["footprint_xz"])
+            require(segment.get("cells_xz") == cells, f"{sid}: invalid entrance strip")
+            for px, pz in cells:
+                require(grid[px-lo[0], y, pz-lo[2]] == road
+                        and not grid[px-lo[0], y+1:y+3, pz-lo[2]].any(),
+                        f"{sid}: invalid entrance paving or headroom")
+            continue
+        require("cells_xz" not in segment, f"{sid}: unexpected road cells")
         require((grid[x-lo[0]:xx-lo[0]+1, y, z-lo[2]:zz-lo[2]+1] == road).all(), f"{sid}: road voxel mismatch")
         for dx, dy, dz in np.argwhere(grid[x-lo[0]:xx-lo[0]+1, y+1:y+3, z-lo[2]:zz-lo[2]+1]):
             require((x + dx, y + 1 + dy, z + dz) in expected, f"{sid}: unlisted obstacle on road")

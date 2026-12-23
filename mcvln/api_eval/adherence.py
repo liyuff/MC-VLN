@@ -74,7 +74,7 @@ def _clip(a, b, low, high):
 
 
 def _spans(a, b, road, width):
-    if width == "auto" and road.get("axis") == "diag" and road.get("cells_xz"):
+    if width == "auto" and road.get("cells_xz"):
         # Use the actual paved blocks. Intervals may overlap on shared edges.
         return [_clip(a, b, (x, z), (x+1, z+1)) for x, z in road["cells_xz"]]
     if width == "auto" and road.get("bbox_xz") and road.get("axis") != "diag":

@@ -27,6 +27,15 @@ BACK = dict(route([A, B, C, B, A], ["ab", "bc", "bc", "ab"]),
 
 
 class TestAdherence(unittest.TestCase):
+    def test_auto_counts_only_the_paved_lane_inside_a_narrow_gate(self):
+        spur = dict(segment_id="ab", axis="x", width=2, centerline=[A, B],
+                    bbox_xz={"min": [0, 0], "max": [10, 1]},
+                    cells_xz=[[x, z] for x in range(11) for z in range(2 if x < 9 else 1)])
+        world = dict(road_network=dict(segments=[spur]))
+        for z, expected in ((.5, 1.), (1.5, .5)):
+            path = [[8, 5, z], [10, 5, z]]
+            self.assertEqual(route_adherence(LINE, world, path)["outbound"]["rar"], expected)
+
     def test_diagonal_does_not_count_empty_corner_as_pavement(self):
         end = [10,5,10]
         road = dict(segment_id="a", axis="diag", width=3, centerline=[A,end],

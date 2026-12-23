@@ -3,6 +3,7 @@ import random
 import unittest
 from itertools import combinations, product
 
+from frontage import checked_frontage
 from utils.config import DEFAULT_OUTPUT
 from mc_template.classifier import worldgen_templates
 from generation.geometry import overlaps
@@ -320,7 +321,10 @@ class LayoutTests(unittest.TestCase):
                             gap = 2 if "prop" in (a["worldgen_tier"], b["worldgen_tier"]) else 4
                             self.assertFalse(overlaps(a["footprint_xz"], b["footprint_xz"], gap))
                         for b in buildings:
-                            self.assertFalse(any(overlaps(b["footprint_xz"], s["bbox_xz"]) for s in segments.values()))
+                            own = checked_frontage(b, segments)
+                            self.assertEqual([s for s in segments.values()
+                                              if overlaps(b["footprint_xz"], s["bbox_xz"])],
+                                             [own] if own else [])
                             if b["worldgen_tier"] == "prop":
                                 self.assertEqual(b["entrances"], [])
                                 self.assertIsNone(b["primary_entrance_id"])
@@ -337,8 +341,8 @@ class LayoutTests(unittest.TestCase):
                             self.assertEqual(e["approach_world_pos"], end)
                             dx, dz = junction[0]-end[0], junction[2]-end[2]
                             if topology == "multi_cluster":
-                                # No plaza extensions here. The approach ends one block before the footprint.
-                                setback = abs(dx) + abs(dz) + 1
+                                # Measure the setback to the lot, excluding the inset path.
+                                setback = abs(dx) + abs(dz) + 1 - b.get("approach_inset", 0)
                                 self.assertEqual(setback, 5)
                             facing = "east" if dx > 0 else "west" if dx < 0 else "south" if dz > 0 else "north"
                             self.assertEqual(facing, e["outdoor_facing"])

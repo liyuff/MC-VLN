@@ -26,7 +26,10 @@ class GranaryTests(unittest.TestCase):
                 path = folder / "manifest.json"
                 m = json.loads(path.read_bytes())
                 building, = [b for b in m["buildings"] if b["template_id"] == GRANARY]
-                self.assertEqual([b for b in m["buildings"] if "approach_inset" in b], [building])
+                self.assertEqual(building["approach_inset"], 4)
+                for other in m["buildings"]:
+                    if other["template_id"].endswith("/plains_twin_granary"):
+                        self.assertEqual(other["approach_inset"], 6)
                 rotations.add(building["rotation"])
                 entry, = building["entrances"]
                 spur, = [s for s in m["road_network"]["segments"] if s["target_building_id"] == building["instance_id"]]

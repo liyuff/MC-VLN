@@ -2,6 +2,7 @@
 
 import numpy as np
 
+from frontage import DOOR_PATHS, FRONTAGES, local_paving
 from obstacles import obstacle_blocks
 
 from .geometry import layout_chunk_bounds, rotate_pos
@@ -33,7 +34,7 @@ class VoxelCanvas:
         self.grid[:, y, :] = self.index(self.ground)
         road = self.index(spec.road_block)
         for segment in roads["segments"]:
-            if segment["axis"] == "diag":
+            if "cells_xz" in segment:
                 for x, z in segment["cells_xz"]:
                     self.grid[x-ox, y, z-oz] = road
                 continue
@@ -53,14 +54,13 @@ class VoxelCanvas:
 
     def paste(self, building, root, safe_lava):
         x0, y0, z0 = building["origin"]
-        # Leave the canvas road and grass in place under this template's
-        # original 3 x 6 approach. Never filter by material across a building.
+        # Preserve the road or ground already on the canvas at reviewed positions.
         paving = {}
         if "approach_inset" in building:
-            for u in range(9, 12):
-                for v in range(15, 21):
-                    pos = rotate_pos((u, 0, v), building["size"], building["rotation"])
-                    paving[pos] = "minecraft:stone_bricks" if (u, v) == (10, 20) else "minecraft:stone"
+            tid = building["template_id"]
+            size = (DOOR_PATHS.get(tid) or FRONTAGES[tid]).size
+            paving = {rotate_pos(pos, size, building["rotation"]): state
+                      for pos, state in local_paving(tid)}
         if list(map(int, root["size"])) != (building["size"] if building["rotation"] % 180 == 0
                                             else building["size"][::-1]):
             raise ValueError(f"template size mismatch: {building['template_id']}")
@@ -68,7 +68,7 @@ class VoxelCanvas:
                                                        building["rotation"], safe_lava):
             if (x, y, z) in paving:
                 if state != paving.pop((x, y, z)) or entity is not None:
-                    raise ValueError("unexpected granary paving block")
+                    raise ValueError(f"{tid}: unexpected entrance paving at {(x, y, z)}")
                 continue
             wx, wy, wz = pos = (x0 + x, y0 + y, z0 + z)
             self.grid[wx-self.origin[0], wy, wz-self.origin[2]] = self.index(state)
@@ -77,7 +77,7 @@ class VoxelCanvas:
             else:
                 self.entities[pos] = world_entity(entity, pos)
         if paving:
-            raise ValueError("missing granary paving blocks")
+            raise ValueError(f"{tid}: missing entrance paving blocks")
 
 
 def build_canvas(spec, buildings, roads, records):
