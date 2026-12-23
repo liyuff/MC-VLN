@@ -64,9 +64,10 @@ def route_environment(scene, route, level):
     return stats, reason
 
 
-def environment_stats(manifest):
+def environment_stats(manifest, *, scene=None):
     """Measure density on the chunk-aligned playable world, excluding decorations."""
-    scene = build_scene_context(manifest)
+    if scene is None:
+        scene = build_scene_context(manifest)
     buildings = [b for b in scene.buildings.values() if b.get("worldgen_tier") != "prop"]
     total = len(buildings)
     templates = Counter(b["template_id"] for b in buildings)

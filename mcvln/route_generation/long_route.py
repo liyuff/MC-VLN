@@ -701,7 +701,7 @@ def _generate_one_route(
     return None, failures
 
 
-def _sampling_context(config, geometry, manifest):
+def _sampling_context(config, geometry, manifest, *, scene=None, obstacles=None, preview=True):
     anchor_result = extract_and_validate_anchors(
         manifest=manifest,
         geometry=geometry,
@@ -709,7 +709,8 @@ def _sampling_context(config, geometry, manifest):
         feet_y=config.feet_y,
     )
 
-    obstacles = ObstacleIndex(manifest, geometry)
+    if obstacles is None:
+        obstacles = ObstacleIndex(manifest, geometry)
     graph = build_road_graph(
         manifest=manifest,
         anchors=anchor_result.anchors,
@@ -721,8 +722,9 @@ def _sampling_context(config, geometry, manifest):
 
     requirements = dict(min_landmark_decisions=config.min_landmark_decisions,
                         min_landmark_dependent_junctions=config.min_landmark_dependent_junctions)
-    landmarks = LandmarkDecisions.from_manifest(manifest) if any(requirements.values()) else None
-    scene = landmarks.scene if landmarks else build_scene_context(manifest)
+    landmarks = LandmarkDecisions.from_manifest(manifest) if preview and any(requirements.values()) else None
+    if scene is None:
+        scene = landmarks.scene if landmarks else build_scene_context(manifest)
     index = _RoadIndex(graph, geometry, obstacles, config, scene)
     return anchor_result, graph, obstacles, index, requirements, landmarks
 
@@ -738,9 +740,11 @@ def sampling_digest(manifest, options, routes):
     return hashlib.sha256(data.encode()).hexdigest()
 
 
-def _plan_routes(config, geometry, manifest, *, accept=None):
+def _plan_routes(config, geometry, manifest, *, accept=None, scene=None, obstacles=None):
+    # The paired generator checks rendered turns, including NEAREST_ROAD cues.
+    # Only standalone sampling needs a separate geometry-only preview.
     anchor_result, graph, obstacles, index, requirements, landmarks = _sampling_context(
-        config, geometry, manifest)
+        config, geometry, manifest, scene=scene, obstacles=obstacles, preview=accept is None)
     rng = random.Random(config.seed)
     routes = []
     seen_routes: set[tuple] = set()
@@ -755,9 +759,7 @@ def _plan_routes(config, geometry, manifest, *, accept=None):
             route_index=route_index,
             seen_routes=seen_routes,
             index=index,
-            # The paired generator checks rendered landmark turns instead.
-            # Geometry-only previews cannot see NEAREST_ROAD cues.
-            landmarks=landmarks if accept is None else None,
+            landmarks=landmarks,
             requirements=requirements,
             accept=accept,
         )

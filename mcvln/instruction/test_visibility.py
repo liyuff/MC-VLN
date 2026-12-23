@@ -1,9 +1,11 @@
 """Deterministic voxel geometry, independent of any Minecraft runtime."""
 from io import BytesIO
 import unittest
+from unittest.mock import patch
 
 import numpy as np
 
+from . import visibility
 from .visibility import VisibilityIndex
 
 
@@ -25,6 +27,32 @@ def village(wall=0, facade=True, **options):
 
 class VisibilityTests(unittest.TestCase):
     path = [(0, 1, z) for z in range(10)]
+
+    def test_batch_cache_uses_exact_pose_and_building_and_keeps_zeroes(self):
+        index = village(cache_ratios=True)
+        eye = list(self.path[0])
+        with patch.object(index, "measure", wraps=index.measure) as measure:
+            self.assertEqual(index.visible_ratio("inn", eye, 0), 1)
+            self.assertEqual(index.visible_ratio("inn", tuple(eye), 0, 0), 1)
+            self.assertEqual(measure.call_count, 1)
+            self.assertEqual(index.visible_ratio("inn", eye, 180), 0)
+            self.assertEqual(index.visible_ratio("inn", eye, 180), 0)
+            self.assertEqual(index.visible_ratio("inn", eye, 0, 60), 0)
+            self.assertEqual(index.visible_ratio("other", eye, 0), 0)
+            eye[2] += 0.001
+            self.assertEqual(index.visible_ratio("inn", eye, 0), 1)
+            self.assertEqual(measure.call_count, 5)
+        self.assertEqual(village(wall=5, cache_ratios=True).visible_ratio("inn", self.path[0], 0), 0)
+
+    def test_eviction_and_route_windows_are_independent(self):
+        index = village(cache_ratios=True)
+        with patch.object(visibility, "_RATIO_CACHE_LIMIT", 2), patch.object(
+                index, "measure", wraps=index.measure) as measure:
+            for i in (0, 1, 0, 2, 0, 1):
+                self.assertEqual(index.visible_ratio("inn", self.path[i], 0), 1)
+            self.assertEqual(measure.call_count, 4)
+        self.assertEqual(index.visible_span("inn", self.path, 0, 4), [0, 3])
+        self.assertIsNone(index.visible_span("inn", self.path, 1, 4))
 
     def test_camera_orientation_fov_and_range(self):
         index = village()

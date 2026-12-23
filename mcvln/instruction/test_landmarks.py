@@ -3,6 +3,7 @@ from dataclasses import replace
 import json
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 import numpy as np
 
@@ -11,6 +12,7 @@ from . import (InstructionConfig, InstructionGenerationError, generate_from_data
                generate_instructions, verify_instructions)
 from .return_to_start import RETURN_CUE
 from .validation import check_record
+from .visibility import VisibilityIndex
 
 
 def farm(key, x, z):
@@ -117,6 +119,21 @@ class LandmarkIntegrationTests(unittest.TestCase):
             self.assertEqual(waypoint["landmark_mentions"][0]["building_id"], "goal")
             self.assertEqual(back["text"], RETURN_CUE)
             self.assertEqual(back["landmark_mentions"], [])
+
+    def test_repeated_views_match_uncached_generation_without_sharing_records(self):
+        self.voxels()
+        routes = [self.route, dict(self.route, route_id="other")]
+        measure = VisibilityIndex.measure
+        with patch.object(VisibilityIndex, "measure", autospec=True, side_effect=measure) as calls:
+            cached = generate_from_data(self.manifest, routes, self.config)
+            count = calls.call_count
+            calls.reset_mock()
+            reference = generate_from_data(self.manifest, routes, self.config, cache_ratios=False)
+            self.assertGreater(count, 0)
+            self.assertLess(count, calls.call_count)
+        self.assertEqual(cached.to_dict(), reference.to_dict())
+        self.assertNotIn("cache_ratios", cached.config)
+        self.assertIsNot(cached.routes[0]["events"], cached.routes[1]["events"])
 
     def test_pre_turn_view_and_wall_fallback(self):
         self.street([[x, 1, 8] for x in range(9)] + [[8, 1, z] for z in range(7, -1, -1)])

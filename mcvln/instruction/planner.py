@@ -5,7 +5,7 @@ from .intervals import can_merge
 from .landmarks import LandmarkPlanner
 
 
-def build_planner(scene, manifest, settings, legacy):
+def build_planner(scene, manifest, settings, legacy, *, cache_ratios=False):
     """Pin the resolved mode for saved-file replay, even if the map moves."""
     if legacy or settings["landmark_mode"] == "legacy":
         settings["landmark_mode"] = "legacy"
@@ -16,7 +16,8 @@ def build_planner(scene, manifest, settings, legacy):
     index = None
     if settings["landmark_mode"] == "voxel":
         from .visibility import VisibilityIndex
-        index = VisibilityIndex(manifest, voxels, **settings["visibility"])
+        index = VisibilityIndex(manifest, voxels, scene=scene, cache_ratios=cache_ratios,
+                                **settings["visibility"])
     return LandmarkPlanner(scene, settings["visibility"]["landmark_max_distance"], index)
 
 

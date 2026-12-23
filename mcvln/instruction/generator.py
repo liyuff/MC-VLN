@@ -34,6 +34,7 @@ import json
 import os
 from copy import deepcopy
 from dataclasses import dataclass
+from functools import partial
 from os import PathLike
 from pathlib import Path
 from tempfile import NamedTemporaryFile
@@ -202,6 +203,7 @@ def _instruction_id(world_id: str, route_id: str, variant_id: int) -> str:
 def generate_from_data(
     manifest: Record, routes: RouteInput, config: InstructionConfig, *,
     anchors: Any = None, templates: Optional[Record] = None, legacy: bool = False,
+    cache_ratios: bool = True,
 ) -> GenerationResult:
     """从内存数据生成全部指令，不写输出文件。
 
@@ -212,48 +214,50 @@ def generate_from_data(
 
     每批构建一次场景索引，每条路线提取一次事件，再调用语言模块生成
     num_variants 个版本。沿用配置中的实际 seed，不另建路线级基础种子。
+    体素模式默认在本批内复用相同视角的可见比例。独立复验传入 cache_ratios=False。
     任一路线生成失败时抛出 InstructionGenerationError，并链式保留原因。
     """
-    return _generate(manifest, routes, config, anchors, templates, legacy)
+    batch = _InstructionBatch(manifest, config, templates=templates, legacy=legacy, cache_ratios=cache_ratios)
+    return batch.generate(routes, anchors=anchors)
 
 
-def _generate(manifest, routes, config, anchors, templates, legacy, *, repair=None):
-    settings = config.to_dict()
-    output_path = config.output_path
-    route_records, batch_world_id, batch_anchors = _unpack_routes(routes)
-    default_world_id = batch_world_id if batch_world_id is not None else Path(config.map_dir).name
-    anchor_records = _shared_anchors(anchors if anchors is not None else batch_anchors)
-    version = "v2" if settings["landmark_mode"] == "legacy" else None
-    library = load_templates(config.templates_path, version=version) if templates is None else templates
-    scene = build_scene_context(manifest)
-    planner = build_planner(scene, manifest, settings, legacy)
-    difficulty = config.instruction_difficulty
-    if config.min_road_relation_decisions and (not planner or planner.visibility is None):
-        raise ValueError("Nearest-road decisions require a map with voxels.npz and voxel visibility")
-    if (config.road_relation_probability or config.min_road_relation_decisions) and not (
-            library.get("edge_templates", {}).get("NEAREST_ROAD")):
-        raise ValueError("Missing NEAREST_ROAD edge templates")
-    decisions = None
-    generated_routes: List[Dict[str, Any]] = []
-    seen = set()
-    if not route_records:
-        raise ValueError("Cannot publish instructions for an empty route batch.")
+class _InstructionBatch:
+    """One world and instruction configuration; candidate attempts may reuse route IDs."""
 
-    obstacle_index = None
+    def __init__(self, manifest, config, *, scene=None, obstacles=None, templates=None,
+                 legacy=False, cache_ratios=True):
+        self.manifest = manifest
+        self.config = config
+        self.legacy = legacy
+        self.scene = scene if scene is not None else build_scene_context(manifest)
+        self.obstacles = obstacles
+        self.decisions = None
+        settings = config.to_dict()
+        version = "v2" if settings["landmark_mode"] == "legacy" else None
+        self.library = load_templates(config.templates_path, version=version) if templates is None else templates
+        self.planner = build_planner(self.scene, manifest, settings, legacy, cache_ratios=cache_ratios)
+        self.landmark_mode = settings["landmark_mode"]
+        if config.min_road_relation_decisions and (not self.planner or self.planner.visibility is None):
+            raise ValueError("Nearest-road decisions require a map with voxels.npz and voxel visibility")
+        if (config.road_relation_probability or config.min_road_relation_decisions) and not (
+                self.library.get("edge_templates", {}).get("NEAREST_ROAD")):
+            raise ValueError("Missing NEAREST_ROAD edge templates")
 
-    def render(route, world_id, route_id):
-        nonlocal obstacle_index, decisions
+    def _render(self, route, world_id, route_id, *, anchor_records, settings):
+        manifest, config, scene = self.manifest, self.config, self.scene
+        library, planner = self.library, self.planner
+        difficulty = config.instruction_difficulty
         try:
             check_route(route, anchor_records, scene)
-            if obstacle_index is None:
-                obstacle_index = ObstacleIndex(manifest)
-            validate_obstacles(route, obstacle_index)
+            if self.obstacles is None:
+                self.obstacles = ObstacleIndex(manifest)
+            validate_obstacles(route, self.obstacles)
             if route.get("interactions") or manifest.get("interactions"):
                 validate_interactions(route, manifest)
                 settings["interaction_hint"] = config.interaction_hint
             planned = planner is not None and bool(
                 route.get("edge_distances") or len(route.get("anchor_ids") or []) >= 2)
-            events = extract_events(route, scene, anchors=anchor_records, legacy=legacy, planned=planned,
+            events = extract_events(route, scene, anchors=anchor_records, legacy=self.legacy, planned=planned,
                                     turn_relations=library["template_version"] == "v3")
             if planned:
                 planner.plan(route, events)
@@ -314,11 +318,11 @@ def _generate(manifest, routes, config, anchors, templates, legacy, *, repair=No
             if "landmark_requirements" in route:
                 if not planned:
                     raise ValueError("Landmark requirements need planned instructions")
-                if decisions is None:
-                    decisions = LandmarkDecisions(scene, planner)
+                if self.decisions is None:
+                    self.decisions = LandmarkDecisions(scene, planner)
                 for variant in record["instructions"]:
                     crossings = _spoken(route, variant.get("obstacle_hint"), variant.get("interaction_hint", "off"))
-                    counts = decisions.measure(route, events, variant["sentences"], crossings=crossings)
+                    counts = self.decisions.measure(route, events, variant["sentences"], crossings=crossings)
                     reason = unmet_requirement(counts, route["landmark_requirements"])
                     if reason:
                         raise _LandmarkShortfall(world_id, route_id, reason, variant["variant_id"], counts)
@@ -327,33 +331,45 @@ def _generate(manifest, routes, config, anchors, templates, legacy, *, repair=No
             raise InstructionGenerationError(world_id, route_id, error) from error
         return record
 
-    for route in route_records:
-        route_id = str(route["route_id"])
-        route_world_id = route.get("world_id")
-        world_id = str(route_world_id) if route_world_id is not None else default_world_id
-        try:
-            if not world_id.strip() or route["route_id"] is None or not route_id.strip():
-                raise ValueError("Missing world_id or route_id")
-            if (world_id, route_id) in seen:
-                raise ValueError("Duplicate route_id in the same world")
-            seen.add((world_id, route_id))
-        except ValueError as error:
-            raise InstructionGenerationError(world_id, route_id, error) from error
-        try:
-            record = render(route, world_id, route_id)
-        except _LandmarkShortfall as error:
-            if repair is None:
-                raise
-            record = repair(route, error, render)
-        generated_routes.append(record)
+    def generate(self, routes, *, anchors=None, repair=None):
+        # A rejected candidate must not reserve any ID or carry annotations into a retry.
+        route_records, batch_world_id, batch_anchors = _unpack_routes(routes)
+        if not route_records:
+            raise ValueError("Cannot publish instructions for an empty route batch.")
+        default_world_id = batch_world_id if batch_world_id is not None else self.config.map_dir.name
+        anchor_records = _shared_anchors(anchors if anchors is not None else batch_anchors)
+        settings = self.config.to_dict()
+        settings["landmark_mode"] = self.landmark_mode
+        render = partial(self._render, anchor_records=anchor_records, settings=settings)
+        generated_routes: List[Dict[str, Any]] = []
+        seen = set()
+        for route in route_records:
+            route_id = str(route["route_id"])
+            route_world_id = route.get("world_id")
+            world_id = str(route_world_id) if route_world_id is not None else default_world_id
+            try:
+                if not world_id.strip() or route["route_id"] is None or not route_id.strip():
+                    raise ValueError("Missing world_id or route_id")
+                if (world_id, route_id) in seen:
+                    raise ValueError("Duplicate route_id in the same world")
+                seen.add((world_id, route_id))
+            except ValueError as error:
+                raise InstructionGenerationError(world_id, route_id, error) from error
+            try:
+                record = render(route, world_id, route_id)
+            except _LandmarkShortfall as error:
+                if repair is None:
+                    raise
+                record = repair(route, error, render)
+            generated_routes.append(record)
 
-    return GenerationResult(
-        config=settings,
-        template_version=library["template_version"],
-        language=library["language"],
-        routes=generated_routes,
-        output_path=output_path,
-    )
+        return GenerationResult(
+            config=settings,
+            template_version=self.library["template_version"],
+            language=self.library["language"],
+            routes=generated_routes,
+            output_path=self.config.output_path,
+        )
 
 
 def generate_instructions(
@@ -380,8 +396,8 @@ def generate_instructions(
             sampler = BatchResampler(config, manifest, routes, error)
         return sampler.replace(route, error, render)
 
-    result = _generate(manifest, routes, config, anchors, None, False,
-                       repair=repair if anchors is None else None)
+    batch = _InstructionBatch(manifest, config)
+    result = batch.generate(routes, anchors=anchors, repair=repair if anchors is None else None)
     if sampler is None:
         result.save()
     else:

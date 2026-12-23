@@ -7,9 +7,9 @@ from pathlib import Path
 import subprocess
 import sys
 
-from ..instruction import (InstructionConfig, build_scene_context, generate_from_data,
-                           verify_instructions)
-from ..instruction.generator import _LandmarkShortfall
+from ..instruction import InstructionConfig, build_scene_context, verify_instructions
+from ..instruction.generator import _InstructionBatch, _LandmarkShortfall
+from ..obstacle_labels import ObstacleIndex
 from ..route_batches import reserve_output
 from ..route_generation.config import RouteConfig
 from ..route_generation.long_route import _load_inputs, _plan_routes, write_batch
@@ -75,14 +75,17 @@ def generate(map_dir, plan, *, reuse_world=False):
     if bool(plan["world"].get("interaction_types")) != bool(manifest.get("interactions")):
         raise ValueError("World interaction mode does not match the requested plan.")
     scene = build_scene_context(manifest)
+    obstacles = ObstacleIndex(manifest, geometry)
     levels = plan["levels"]
     folder, _ = reserve_output(root, cfg.output_dir)
     instructions = InstructionConfig(root, routes_path=folder / "routes.json", **plan["instruction"])
     accepted = []
-    results = []
+    combined = None
     trajectories = set()
+    batch = None
 
     def accept(candidate):
+        nonlocal batch, combined
         # Multiple anchors may refer to the same cells. Keep one demonstration.
         key = tuple(map(tuple, candidate["path_world"]))
         if key in trajectories:
@@ -97,8 +100,11 @@ def generate(map_dir, plan, *, reuse_world=False):
         candidate["landmark_requirements"] = dict(
             min_landmark_decisions=cfg.min_landmark_decisions,
             min_landmark_dependent_junctions=cfg.min_landmark_dependent_junctions)
+        # Don't open the voxel file until a candidate passes the cheap filters.
+        if batch is None:
+            batch = _InstructionBatch(manifest, instructions, scene=scene, obstacles=obstacles)
         try:
-            output = generate_from_data(manifest, candidate, instructions)
+            output = batch.generate(candidate)
         except _LandmarkShortfall as exc:
             return exc.reason
         record = output.routes[0]
@@ -112,11 +118,16 @@ def generate(map_dir, plan, *, reuse_world=False):
             accepted[-1]["interactions"] = dict(
                 kinds=[g["kind"] for g in candidate.get("interactions", ())],
                 hint=record.get("interaction_hint"))
-        results.append(output)
+        if combined is None:
+            combined = output
+        else:
+            combined.routes.append(record)
         return None
 
-    routes, report = _plan_routes(cfg, geometry, manifest, accept=accept)
-    report["difficulty"] = dict(plan=plan, environment=environment_stats(manifest), routes=accepted)
+    routes, report = _plan_routes(cfg, geometry, manifest, accept=accept, scene=scene, obstacles=obstacles)
+    # Release the voxel grid and cached views before independent on-disk replay.
+    batch = None
+    report["difficulty"] = dict(plan=plan, environment=environment_stats(manifest, scene=scene), routes=accepted)
     if report["failed_routes"]:
         # Deliberately leave no routes.json, instructions or .complete in this folder.
         _save(folder/"generation_report.json", report)
@@ -124,8 +135,6 @@ def generate(map_dir, plan, *, reuse_world=False):
                          f"Original constraints retained. See {folder/'generation_report.json'} "
                          f"for rejection counts {report['failure_reasons']}")
     write_batch(folder, routes, report)
-    combined = results[0]
-    combined.routes = [item.routes[0] for item in results]
     combined.save()
     receipt = verify_instructions(instructions)
     (folder/".complete").touch(exist_ok=False)

@@ -6,12 +6,17 @@ is vertical. Standing eye height and voxel-shaped occluders approximate
 the replay. Thin objects, jump motion and camera bobbing can differ in RGB.
 """
 
+from collections import OrderedDict
 from math import atan2, cos, degrees, floor, hypot, inf, isfinite, radians, sin, tan
 
 import numpy as np
 
 from .config import VISIBILITY_DEFAULTS
 from .events import build_scene_context
+
+
+# Per planning batch. Never retain grids or observations in a process-wide cache.
+_RATIO_CACHE_LIMIT = 8192
 
 
 def _clear(grid, eye, target):
@@ -73,7 +78,7 @@ class VisibilityIndex:
     def __init__(self, manifest, voxels_path, *, landmark_max_distance=24,
                  visibility_lookahead=16, visibility_sample_step=1, min_visible_ratio=0.25,
                  min_visible_distance=3, width=640, height=360, pitch=0.0,
-                 vertical_fov=VISIBILITY_DEFAULTS["vertical_fov"]):
+                 vertical_fov=VISIBILITY_DEFAULTS["vertical_fov"], scene=None, cache_ratios=False):
         if (not all(isfinite(x) and x > 0 for x in (landmark_max_distance, visibility_lookahead,
                                                      min_visible_distance, width, height))
                 or type(visibility_sample_step) is not int or visibility_sample_step < 1
@@ -86,6 +91,7 @@ class VisibilityIndex:
         self.min_ratio = min_visible_ratio
         self.min_distance = min_visible_distance
         self.pitch = pitch
+        self._ratios = OrderedDict() if cache_ratios else None
         self.width, self.height = int(width), int(height)
         self.tan_v = tan(radians(vertical_fov) / 2)
         self.tan_h = self.tan_v * width / height
@@ -107,7 +113,9 @@ class VisibilityIndex:
             self.origin = origin.tolist()
         self.buildings = {}
         self.required_features = {}
-        for key, building in build_scene_context(manifest).buildings.items():
+        if scene is None:
+            scene = build_scene_context(manifest)
+        for key, building in scene.buildings.items():
             box = building.get("bbox")
             if not box:
                 continue
@@ -128,7 +136,20 @@ class VisibilityIndex:
 
     def visible_ratio(self, building_id, position, yaw, pitch=None):
         """Fraction of camera-facing samples in range, in frame and unobstructed."""
-        return self.measure(building_id, position, yaw, pitch)[0]
+        cache = self._ratios
+        if cache is None:
+            return self.measure(building_id, position, yaw, pitch)[0]
+        # This index owns one fixed grid and camera. Cache only the scalar, never
+        # a mutable pixel box or a route-dependent interval of continuous views.
+        key = (building_id, tuple(position), yaw, self.pitch if pitch is None else pitch)
+        if key in cache:
+            cache.move_to_end(key)
+            return cache[key]
+        ratio = self.measure(*key)[0]
+        cache[key] = ratio
+        if len(cache) > _RATIO_CACHE_LIMIT:
+            cache.popitem(last=False)
+        return ratio
 
     def measure(self, building_id, position, yaw, pitch=None):
         """Return the visible fraction and half-open pixel bounds of those samples.

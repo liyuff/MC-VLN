@@ -65,8 +65,10 @@ def verify_instructions(config: InstructionConfig, *, anchors=None) -> dict:
         templates.pop("edge_templates", None)
         templates["template_version"] = "v1"
     try:
+        # Recompute every observation independently, including repeated poses.
         result = generate_from_data(_read_json(replay.manifest_path), _read_json(replay.routes_path),
-                                    replay, anchors=anchors, templates=templates, legacy=legacy)
+                                    replay, anchors=anchors, templates=templates, legacy=legacy,
+                                    cache_ratios=False)
     except (InstructionGenerationError, KeyError, TypeError, IndexError) as exc:
         raise ValueError(f"Invalid source data: {exc}") from exc
 

@@ -227,7 +227,8 @@ print(result.num_instructions)
 result.save()
 ```
 
-`generate_from_data(manifest, routes, config, *, anchors=None, templates=None)` 只生成结果，不创建输出目录或自动保存。
+`generate_from_data(manifest, routes, config, *, anchors=None, templates=None, legacy=False, cache_ratios=True)` 只生成结果，不创建输出目录或自动保存。
+体素模式在一次调用内缓存同一建筑与相机位姿的可见比例，最多保存 8192 条。设置 `cache_ratios=False` 可逐次重算，独立复验始终按此方式执行。此选项不写入指令文件。
 省略 `templates` 时读取配置中的模板文件；已有模板字典可通过该参数直接传入。
 显式调用 `result.save()` 才写入默认文件；`result.save("exports/copy.json")` 按调用时的工作目录另存，不改变默认路径。
 

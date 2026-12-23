@@ -3,14 +3,40 @@ import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
-from ..instruction import InstructionConfig, InstructionGenerationError, generate_instructions
+from ..instruction import InstructionConfig, InstructionGenerationError, SceneContext, generate_instructions
+from ..instruction import generator, visibility
+from ..obstacle_labels import ObstacleIndex
 from ..route_batches import route_inputs
 from .pipeline import generate
 from .profiles import make_plan
 
 
 class ProfilePipelineTests(unittest.TestCase):
+    def test_shared_indexes_stop_at_batch_and_verification_boundaries(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp) / "medium"
+            plan = make_plan("medium", seed=620100, route_seed=42, instruction_seed=42, num_routes=2)
+            with (
+                patch.object(SceneContext, "__init__", autospec=True, side_effect=SceneContext.__init__) as scenes,
+                patch.object(ObstacleIndex, "__init__", autospec=True, side_effect=ObstacleIndex.__init__) as obstacles,
+                patch.object(generator, "load_templates", wraps=generator.load_templates) as templates,
+                patch.object(visibility, "VisibilityIndex", wraps=visibility.VisibilityIndex) as views,
+            ):
+                first = generate(root, plan)
+                second = generate(root, plan, reuse_world=True)
+
+            # Each batch shares one set of indexes across candidates and builds
+            # fresh ones in verify_instructions, which also loads its own templates.
+            self.assertEqual((scenes.call_count, obstacles.call_count, templates.call_count), (4, 4, 2))
+            self.assertEqual([call.kwargs.get("cache_ratios", False) for call in views.call_args_list],
+                             [True, False, True, False])
+            for key in ("routes_path", "instructions_path"):
+                a, b = (json.loads(Path(r[key]).read_bytes())["routes"] for r in (first, second))
+                self.assertEqual(len(a), 2)
+                self.assertEqual(a, b)
+
     def test_combined_requirements_and_failed_batch_isolation(self):
         with TemporaryDirectory() as tmp:
             root = Path(tmp) / "easy"
