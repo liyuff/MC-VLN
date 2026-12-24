@@ -1,5 +1,6 @@
 """Compare finite outgoing streets in XZ. Visibility and wording are separate."""
 from collections import Counter
+from dataclasses import dataclass
 from itertools import pairwise, product
 from math import hypot, isfinite
 
@@ -105,11 +106,23 @@ def _street(scene, sid, first):
     return []
 
 
-def _prepare(scene, ids):
-    src, dst = ids["incoming_segment_id"], ids["outgoing_segment_id"]
-    exits = _exits(scene, ids["node_id"], {src, dst})
-    if len(exits) < 3 or src not in exits or dst not in exits or src == dst:
-        return {}
+def _straight_main(scene, exits, src):
+    """All exit polylines point away from the junction, including the approach."""
+    if scene.segments[src].get("kind") != "main":
+        return None
+    approach = exits[src][0]
+    forward = _axis(_delta(approach[1], approach[0]))
+    if forward is not None:
+        for sid, (line, _) in exits.items():
+            if (scene.segments[sid].get("kind") == "main"
+                    and _axis(_delta(*line[:2])) == forward):
+                return sid
+    return None
+
+
+def _measurements(scene, exits, candidates):
+    # All streets still contribute to the junction footprint, even those
+    # excluded from the comparison.
     roads = {sid: _street(scene, sid, item) for sid, item in exits.items()}
     if not all(roads.values()) or any(
             not isfinite(seg.get("width", 0)) or seg.get("width", 0) < 0
@@ -123,7 +136,7 @@ def _prepare(scene, ids):
         cells = {sid: set().union(*parts) for sid, parts in paved.items()}
         counts = Counter(p for area in cells.values() for p in area)
         choices = {sid: [p for p in area if counts[p] == 1]
-                   for sid, area in cells.items() if sid != src}
+                   for sid, area in cells.items() if sid in candidates}
         if not all(choices.values()):
             return {}
 
@@ -139,7 +152,7 @@ def _prepare(scene, ids):
     radius = max(parts[0][0].get("width", 0) for parts in roads.values())/2
     result = {}
     for sid, parts in roads.items():
-        if sid == src:
+        if sid not in candidates:
             continue
         trim, strips = radius, []
         for seg, line in parts:
@@ -154,27 +167,43 @@ def _prepare(scene, ids):
     return result
 
 
-def road_options(scene, junction):
-    """Reuse the finite exit geometry across routes with the same physical approach."""
-    options = {}
-    try:
-        if junction.type == "JUNCTION":
-            ids = junction.source_ids
-            key = (ids["node_id"], ids["incoming_segment_id"], ids["outgoing_segment_id"])
-            if key not in scene.road_measures:
-                scene.road_measures[key] = _prepare(scene, ids)
-            options = scene.road_measures[key]
-    except (KeyError, IndexError, TypeError, ValueError):
-        pass
+@dataclass(frozen=True)
+class _RoadOptions:
+    measures: dict
+    excluded_straight: str | None = None
 
-    def distances(box):
+    def __call__(self, box):
         if (not box or len(box) != 4 or not all(isinstance(v, (int, float)) and isfinite(v) for v in box)
                 or box[0] > box[2] or box[1] > box[3]):
             return {}
-        return {sid: gap(box) for sid, gap in options.items()}
-    return distances
+        return {sid: gap(box) for sid, gap in self.measures.items()}
+
+
+def _prepare(scene, ids, exclude_main_straight):
+    src, dst = ids["incoming_segment_id"], ids["outgoing_segment_id"]
+    exits = _exits(scene, ids["node_id"], {src, dst})
+    if len(exits) < 3 or src not in exits or dst not in exits or src == dst:
+        return _RoadOptions({})
+    straight = _straight_main(scene, exits, src) if exclude_main_straight else None
+    candidates = exits.keys() - {src, straight}
+    return _RoadOptions(_measurements(scene, exits, candidates), straight)
+
+
+def road_options(scene, junction, *, exclude_main_straight=True):
+    """Reuse the finite exit geometry across routes with the same physical approach."""
+    try:
+        if junction.type == "JUNCTION":
+            ids = junction.source_ids
+            key = (ids["node_id"], ids["incoming_segment_id"], ids["outgoing_segment_id"],
+                   exclude_main_straight)
+            if key not in scene.road_measures:
+                scene.road_measures[key] = _prepare(scene, ids, exclude_main_straight)
+            return scene.road_measures[key]
+    except (KeyError, IndexError, TypeError, ValueError):
+        pass
+    return _RoadOptions({})
 
 
 def road_distances(scene, junction, box):
-    """Return one distance per physical exit except the approach, or {} if uncertain."""
+    """Distances to eligible exits, omitting the approach and its main-road continuation."""
     return road_options(scene, junction)(box)

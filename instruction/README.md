@@ -45,7 +45,14 @@ python -m instruction --map-dir dataset/.staging/maps/map_42 --verify-only
 
 先抽取再补足最低次数。用 `--road-relation-probability` 和 `--min-road-relation-decisions` 覆盖预设。同一条路线的多种英文表述共用选路位置。验收不足时，支持补采的批次会另存新的配套路线和指令。做同路对照前应核对实际使用的路线。
 
-选路时去掉来路和路口公共区域，仅比较到下一个决策点为止的路面。目标建筑要在到达路口前连续可见、名称可区分。需要序号的普通住宅保留原有计数提示。参考路面到建筑轮廓的最小距离默认不超过 12 格，且至少比次近道路近 3 格。相同距离始终排除。可用 `--road-max-landmark-distance` 和 `--road-min-distance-gap` 调节。每个选路事件中的 `metadata.road_relation` 记录目标建筑、各出口距离和距离差。
+选路时先排除来路。从主路进入路口时，还要排除沿当前主路直行的出口。转入另一条主路仍然可以参与比较。从支路进入时只排除来路。参考路线的出口必须在候选中，且至少有两个候选方向。
+
+- 主路直行、右侧只有一条支路时，按实际路线提示直行或右转，不使用“最近的路”。
+- 十字路口有直行主路和左右两条路时，只比较左右两条路。需要转弯时可提示 “Turn onto the road closest to the bakery.”，由模型判断转向。
+
+计算距离时去掉路口公共区域，仅比较到下一个决策点为止的路面。目标建筑要在到达路口前连续可见、名称可区分。需要序号的普通住宅保留原有计数提示。参考路面到建筑轮廓的最小距离默认不超过 12 格，且至少比次近道路近 3 格。相同距离始终排除。可用 `--road-max-landmark-distance` 和 `--road-min-distance-gap` 调节。
+
+每个选路事件中的 `metadata.road_relation` 记录目标建筑、各候选出口距离和距离差。排除直行主路时，`excluded_straight_segment_id` 记录被排除的路段。指定指令难度的新批次保存 `config.road_choice_version = 2`。复验没有此字段的历史批次时，按旧规则重放。
 
 ## 指令粒度和地标
 

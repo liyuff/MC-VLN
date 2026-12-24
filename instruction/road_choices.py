@@ -27,7 +27,10 @@ def _best(scene, planner, config, junction, path, start, previous_ref):
     stop = junction.route_index
     if len(scene.exits.get(ids.get("node_id"), ())) < 3:
         return None
-    measure = road_options(scene, junction)
+    measure = road_options(scene, junction, exclude_main_straight=config.road_choice_version >= 2)
+    target = ids.get("outgoing_segment_id")
+    if target not in measure.measures or len(measure.measures) < 2:
+        return None
     choices = []
     for bid, item in sorted(scene.buildings.items()):
         ref = item["building_ref"]
@@ -46,7 +49,6 @@ def _best(scene, planner, config, junction, path, start, previous_ref):
                for k, other in nearby.items()):
             continue
         distances = measure(box)
-        target = ids.get("outgoing_segment_id")
         gap = winning_gap(distances, target, config.road_min_distance_gap,
                           config.road_max_landmark_distance)
         if gap is None:
@@ -57,6 +59,8 @@ def _best(scene, planner, config, junction, path, start, previous_ref):
         evidence = dict(building_id=bid, building_ref=ref, distances=distances, gap=gap,
                         outgoing_segment_id=target, min_gap=config.road_min_distance_gap,
                         max_distance=config.road_max_landmark_distance)
+        if measure.excluded_straight is not None:
+            evidence["excluded_straight_segment_id"] = measure.excluded_straight
         choices.append(((gap, span[1]-span[0], -distances[target]), evidence, span))
     return max(choices, key=lambda item: item[0], default=None)
 

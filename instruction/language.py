@@ -275,8 +275,10 @@ def _spatial_match(window, target, landmark, groups, patterns):
                      direction=facts["direction"])
         if "diagonal_transition" in facts:
             slots["diagonal_transition"] = facts["diagonal_transition"]
-        choices = tuple({"template_id": f"nearest_road_{i:03d}", "text": pattern}
-                        for i, pattern in enumerate(patterns["NEAREST_ROAD"], 1))
+        group = ("NEAREST_TURN" if "excluded_straight_segment_id" in relation
+                 and "NEAREST_TURN" in patterns else "NEAREST_ROAD")
+        choices = tuple({"template_id": f"{group.lower()}_{i:03d}", "text": pattern}
+                        for i, pattern in enumerate(patterns[group], 1))
         return [_GroupMatch("NEAREST_ROAD", len(window), choices, slots)]
     locator = ""
     if landmark and landmark["slots"]["building_ref"] not in ("the roadside decoration", "the meeting point"):

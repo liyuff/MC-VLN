@@ -193,6 +193,11 @@ def _check_nearest(sentence, event, variant):
     if not data or sentence["group_id"] != "NEAREST_ROAD":
         raise ValueError("missing nearest-road evidence or instruction")
     target = ids.get("outgoing_segment_id")
+    if "excluded_straight_segment_id" in data:
+        straight = data["excluded_straight_segment_id"]
+        if (not straight or straight in data["distances"] or straight == ids.get("incoming_segment_id")
+                or event["slots"]["direction"] == "straight"):
+            raise ValueError("invalid nearest-road main continuation")
     ref = data["building_ref"]
     info = event["metadata"].get("landmark", {})
     gap = winning_gap(data["distances"], target, data["min_gap"], data["max_distance"])

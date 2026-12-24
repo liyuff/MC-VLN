@@ -14,6 +14,11 @@
       "Choose the road nearest to {landmark_ref}.",
       "Follow the road that passes closest to {landmark_ref}."
     ],
+    "NEAREST_TURN": [
+      "Turn onto the road closest to {landmark_ref}.",
+      "At the junction, turn onto the road nearest to {landmark_ref}.",
+      "Turn onto the road that passes closest to {landmark_ref}."
+    ],
     "DIAGONAL_ENTER": [
       "Bear {direction}{nearby} onto the diagonal road.",
       "Turn slightly {direction}{nearby} onto the diagonal road."

@@ -58,6 +58,7 @@ def verify_instructions(config: InstructionConfig, *, anchors=None, _publishing=
                      visibility=settings.get("visibility"),
                      granularity=settings.get("granularity", "anchor"),
                      obstacle_hint=settings.get("obstacle_hint", "off"),
+                     road_choice_version=settings.get("road_choice_version", 1),
                      interaction_hint=settings.get("interaction_hint", "explicit"),
                      hint_probability=settings.get("hint_probability", 0.5),
                      **{key: settings.get(key, default) for key, default in ROAD_DEFAULTS.items()})

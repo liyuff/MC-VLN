@@ -90,6 +90,7 @@ class InstructionConfig:
     road_max_landmark_distance: float = ROAD_DEFAULTS["road_max_landmark_distance"]
     interaction_hint: str = "explicit"
     ordinal_mode: Optional[str] = None  # Inherit the world plan unless explicitly checked.
+    road_choice_version: int = 2  # v1 is for replaying batches saved before main-road filtering.
 
     def __post_init__(self) -> None:
         map_dir = Path(self.map_dir).expanduser().resolve()
@@ -132,6 +133,8 @@ class InstructionConfig:
             raise ValueError("invalid visibility settings")
 
     def _resolve_road_options(self) -> None:
+        if type(self.road_choice_version) is not int or self.road_choice_version not in (1, 2):
+            raise ValueError("unsupported road_choice_version")
         if self.instruction_difficulty is None and (
                 self.road_relation_probability is not None or self.min_road_relation_decisions is not None):
             self.instruction_difficulty = "easy"
@@ -199,6 +202,7 @@ class InstructionConfig:
             "landmark_mode": self.landmark_mode,
             **({"ordinal_mode": self.ordinal_mode} if self.ordinal_mode is not None else {}),
             "visibility": dict(self.visibility),
+            **({"road_choice_version": self.road_choice_version} if self.instruction_difficulty else {}),
             **{key: getattr(self, key) for key, default in ROAD_DEFAULTS.items()
                if self.instruction_difficulty is not None or getattr(self, key) != default},
             **({"return_to_start": True} if self.return_to_start else {}),

@@ -30,6 +30,54 @@ class NearestCueTests(unittest.TestCase):
     def output(self):
         return generate_from_data(self.manifest, self.route, self.cfg).routes[0]
 
+    def test_crossroads_compare_two_other_mains_and_say_to_turn(self):
+        roads = self.manifest["road_network"]
+        roads["nodes"].append(dict(id="e", world_pos=[0, 1, 12]))
+        roads["segments"].append(dict(id="be", from_node="b", to_node="e"))
+        for segment in roads["segments"]:
+            segment["kind"] = "main"
+        # The excluded straight road is actually closer to the bakery than either turn.
+        self.manifest["buildings"][0]["footprint_xz"] = [-10, 11, -9, 13]
+        record = self.output()
+        cue = record["instructions"][0]["sentences"][0]
+        self.assertEqual(cue["group_id"], "NEAREST_ROAD")
+        self.assertIn("turn onto", cue["text"].lower())
+        self.assertNotRegex(cue["text"].lower(), r"\b(left|right)\b")
+        info = next(e["metadata"]["road_relation"] for e in record["events"]
+                    if "road_relation" in e["metadata"])
+        self.assertEqual(info["excluded_straight_segment_id"], "be")
+        self.assertEqual(set(info["distances"]), {"bc", "bd"})
+        self.assertEqual(info["outgoing_segment_id"], "bc")
+        info["distances"]["be"] = 99
+        with self.assertRaisesRegex(ValueError, "nearest-road"):
+            check_record(self.route, record, self.cfg)
+
+    def test_lone_side_road_cannot_satisfy_the_minimum(self):
+        roads = self.manifest["road_network"]
+        roads["nodes"][-1]["world_pos"] = [0, 1, 12]
+        for segment in roads["segments"]:
+            segment["kind"] = "main"
+        with self.assertRaisesRegex(InstructionGenerationError, "too_few_road_relation_decisions"):
+            self.output()
+        self.cfg.min_road_relation_decisions = 0
+        self.cfg.road_relation_probability = 1
+        variant = self.output()["instructions"][0]
+        self.assertEqual(variant["road_relation_counts"], dict(eligible=0, selected=0, filled=0))
+        self.assertNotIn("NEAREST_ROAD", [s["group_id"] for s in variant["sentences"]])
+
+    def test_straight_main_gets_no_nearest_cue_but_v1_replays_it(self):
+        roads = self.manifest["road_network"]
+        roads["nodes"][2]["world_pos"] = [0, 1, 10]
+        for segment in roads["segments"]:
+            segment["kind"] = "main"
+        self.route["path_world"] = [[0, 1, z] for z in range(-12, 11)]
+        self.manifest["buildings"][0]["footprint_xz"] = [-4, 7, -2, 9]
+        self.cfg.min_road_relation_decisions = 0
+        self.cfg.road_relation_probability = 1
+        self.assertEqual(self.output()["instructions"][0]["road_relation_counts"]["eligible"], 0)
+        self.cfg.road_choice_version = 1
+        self.assertEqual(self.output()["instructions"][0]["sentences"][0]["group_id"], "NEAREST_ROAD")
+
     def test_limit_ties_and_tolerance(self):
         for near, far, minimum, accepted in ((12, 15, 3, True), (12.1, 16, 3, False),
                                              (3, 5.99, 3, False), (3, 3, 0, False),

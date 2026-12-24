@@ -20,6 +20,40 @@ def event(target="out"):
 
 
 class RoadDistanceTests(TestCase):
+    def test_main_continuation_not_a_choice_even_when_targeted(self):
+        ends = {"in": (0, -8), "out": (-8, 0), "east": (8, 0), "ahead": (0, 8)}
+        scene = graph(ends, **{sid: dict(kind="main") for sid in ends})
+        box = (1, 5, 2, 6)
+        for target in ("out", "east", "ahead"):
+            self.assertEqual(set(road_distances(scene, event(target), box)), {"out", "east"})
+        # Replaying an old document on the same scene must not leak the old pool.
+        old = road_options(scene, event(), exclude_main_straight=False)
+        self.assertEqual(set(old(box)), {"out", "east", "ahead"})
+        self.assertEqual(set(road_distances(scene, event(), box)), {"out", "east"})
+
+    def test_heading_uses_local_tangents_with_reversed_diagonal_centerlines(self):
+        scene = graph({"in": (-8, -5), "ahead": (8, 8), "out": (8, 0), "west": (-8, 0)},
+                      **{"in": dict(kind="main", centerline=[[-8, -5], [-5, -5], [0, 0]]),
+                         "ahead": dict(kind="main", centerline=[[8, 8], [0, 0]]),
+                         "out": dict(kind="main"), "west": dict(kind="main")})
+        self.assertEqual(set(road_distances(scene, event(), (1, 5, 2, 6))), {"out", "west"})
+
+    def test_spur_is_not_a_continuation_of_a_main_road(self):
+        ends = {"in": (0, -8), "out": (-8, 0), "ahead": (0, 8)}
+        for src, dst in (("spur", "main"), ("main", "spur"), ("spur", "spur")):
+            scene = graph(ends, **{"in": dict(kind=src), "ahead": dict(kind=dst),
+                                   "out": dict(kind="main")})
+            self.assertEqual(set(road_distances(scene, event(), (1, 5, 2, 6))), {"out", "ahead"})
+
+    def test_excluded_main_still_contributes_to_shared_paving(self):
+        scene = graph({"in": (0, -8), "out": (-8, 0), "east": (8, 0), "ahead": (0, 8)},
+                      **{"in": dict(kind="main", bbox_xz=[-1, -8, 1, 0]),
+                         "out": dict(kind="main", bbox_xz=[-8, -1, 0, 1]),
+                         "east": dict(kind="main", bbox_xz=[0, -1, 8, 1]),
+                         "ahead": dict(kind="main", bbox_xz=[-1, 0, 1, 8])})
+        self.assertEqual(road_distances(scene, event(), (0, 4, 0, 4)),
+                         {"out": sqrt(5.), "east": sqrt(5.)})
+
     def test_geometry_shared_by_approach_and_separate_across_maps(self):
         ends = {"in": (0, -8), "out": (-10, 0), "east": (10, 0)}
         scene = graph(ends)
