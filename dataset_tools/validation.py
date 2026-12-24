@@ -404,7 +404,9 @@ def verify_capture(root, row, *, world_hashes=None):
             ("frames", "states.jsonl", "actions.jsonl", "alignment.json"), "Non-portable recording paths")
     _check_labels(route, inst, timing, n)
     _check_landmark_sources(sample)
-    config = CaptureConfig(map_dir=sample["world_dir"], world_dir="save", **meta["config"])
+    # Pre-v2 recordings of solid jumps used laterally shifted motion targets.
+    settings = {"jump_path_version": 1, **meta["config"]}
+    config = CaptureConfig(map_dir=sample["world_dir"], world_dir="save", **settings)
     check_obstacle_hints(route, inst, events=timing["events"])
     obstacles = route.get("obstacles", ())
     gates = route.get("interactions", ())

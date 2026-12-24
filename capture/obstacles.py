@@ -30,7 +30,7 @@ def gap_edges(obstacle):
     return min(along) - .5, max(along) + .5
 
 
-def motion_targets(path, obstacles):
+def motion_targets(path, obstacles, *, jump_path_version=2):
     """Keep point count and longitudinal positions. Leave enough space to realign."""
     targets = list(path)
     jump_at = {}
@@ -45,9 +45,10 @@ def motion_targets(path, obstacles):
             radius = 4 if gap else 3
             for j in range(center-radius, center+radius+1):
                 jump_at[j] = ob
-            if gap:
-                # Full-width opening. Stay on the straight reference line:
-                # steering for a half-cell correction would lose run-up speed.
+            if gap or jump_path_version >= 2:
+                # Full-width jumps need no sideways movement. Preserve the
+                # integer path through takeoff and landing. Keep the old
+                # half-block shift only when replaying v1 solid obstacles.
                 continue
         else:
             raise ValueError("Unknown obstacle kind")

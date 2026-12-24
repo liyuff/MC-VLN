@@ -54,6 +54,7 @@ class CaptureConfig:
     append: bool = False
     return_to_start: bool = False
     fov: float = DEFAULT_VERTICAL_FOV  # Vertical field of view in degrees.
+    jump_path_version: int = 2  # v1 recentered solid jumps by half a block.
 
     def __post_init__(self) -> None:
         base = Path(self.map_dir).expanduser().resolve()
@@ -69,6 +70,8 @@ class CaptureConfig:
         if type(self.fov) not in (float, int) or not 0 < self.fov < 180:
             raise ValueError("fov must be a finite vertical angle in (0, 180) degrees.")
         self.fov = float(self.fov)
+        if type(self.jump_path_version) is not int or self.jump_path_version not in (1, 2):
+            raise ValueError("Unknown jump_path_version")
         if self.warmup_steps < 1:
             raise ValueError("warmup_steps must be at least 1.")
         if not 0 <= self.time_of_day < 24000:

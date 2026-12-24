@@ -89,7 +89,8 @@ class RouteFollower:
         if any(len(point) != 3 for point in self.path_world):
             raise ValueError("Each path_world point must contain [x, y, z].")
         self.reference_path = self.path_world
-        self.path_world, self._jump_at = motion_targets(self.reference_path, obstacles)
+        self.path_world, self._jump_at = motion_targets(
+            self.reference_path, obstacles, jump_path_version=config.jump_path_version)
         interactions = tuple(interactions)
         self.path_world, self._gate_at = gate_targets(self.path_world, interactions)
         # The same local half-cell correction centers both kinds of crossing.
@@ -248,11 +249,15 @@ class RouteFollower:
             gap = gap_edges(obstacle)
             # The integer path is half a block off the center of the road.
             # For gaps keep the run-up and aerial movement straight.
+            ax, az = obstacle["direction"]
+            # A solid jump follows its recorded approach lane. Only lock
+            # heading when already aligned with the active movement target.
+            aligned = (abs(lateral) <= .2 if self.config.jump_path_version == 1 else
+                       abs(dx * az - dz * ax) <= min(.2, self.config.arrival_radius))
             if ((gap and abs(lateral) <= .71)
-                    or (not gap and -2.65 <= along <= 2 and abs(lateral) <= .2)):
+                    or (not gap and -2.65 <= along <= 2 and aligned)):
                 # Align before takeoff. Chasing sub-block lateral errors in
                 # mid-air costs a forward tick and can stop us at the wall.
-                ax, az = obstacle["direction"]
                 desired_yaw = degrees(atan2(-ax, az))
         yaw_error = _wrap_yaw(desired_yaw - pose.yaw)
         pitch_error = self.config.initial_pitch - pose.pitch

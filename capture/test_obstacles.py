@@ -46,8 +46,41 @@ class ControllerTests(TestCase):
         self.assertEqual(actions[9], 1)
         aligned = follower.alignment([], len(path))["route_points"]
         self.assertEqual(aligned[10]["world_pos"], path[10])
-        self.assertEqual(aligned[10]["motion_target"], [-5, 5, 4.5])
+        self.assertNotIn("motion_target", aligned[10])
         self.assertNotIn("motion_target", aligned[0])
+
+    def test_straight_solid_jump_in_both_directions_on_each_axis(self):
+        for dx, dz, yaw in ((1, 0, -90), (-1, 0, 90), (0, 1, 0), (0, -1, 180)):
+            with self.subTest(heading=(dx, dz)):
+                path = line(dx, dz)
+                labels = mirror_obstacles([site(dx, dz, None)], 20)
+                trip = path + path[-2::-1]
+                targets, jump_at = motion_targets(trip, labels)
+                self.assertEqual(targets, tuple(trip))
+                self.assertIn(10, jump_at)
+                self.assertIn(30, jump_at)
+                follower = RouteFollower(trip, CaptureConfig("."), labels)
+                jumps = []
+                for i, (x, y, z) in enumerate(trip):
+                    view = yaw if i < 20 else yaw + 180
+                    action = follower.update(Pose(x, y, z, view, 0), i).action
+                    self.assertAlmostEqual(action["camera"][1], 0)
+                    if action.get("jump"):
+                        jumps.append(i)
+                # The voxel center is at +.5 on each world axis, so the
+                # integer samples 1.5 blocks upstream differ by direction.
+                self.assertEqual(jumps, [9, 28] if dx + dz > 0 else [8, 29])
+                for i, label in zip(jumps, labels):
+                    self.assertEqual(relative(label, trip[i])[0], -1.5)
+
+    def test_legacy_solid_jump_keeps_recorded_half_cell_targets(self):
+        cfg = CaptureConfig(".", jump_path_version=1)
+        follower = RouteFollower(line(1, 0), cfg, [site(1, 0, None)])
+        self.assertEqual(follower.path_world[10], (-5., 5., 4.5))
+        self.assertEqual(CaptureConfig(".").to_dict()["jump_path_version"], 2)
+        for version in [0, 3, True, "2"]:
+            with self.assertRaisesRegex(ValueError, "jump_path_version"):
+                CaptureConfig(".", jump_path_version=version)
 
     def test_wrong_lane_is_never_accepted_for_expert(self):
         route = dict(obstacles=[site(1, 0, "left")])
