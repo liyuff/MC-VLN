@@ -21,6 +21,7 @@ def main():
     for field in ("num_routes", "seed", "min_anchors", "max_anchors"):
         parser.add_argument("--" + field.replace("_", "-"), type=int)
     parser.add_argument("--min-obstacles", type=int, help="每条去程至少经过多少个障碍，默认 0")
+    parser.add_argument("--min-dynamic-obstacles", type=int, help="每条去程最少经过的动态障碍数，默认 0")
     parser.add_argument("--max-obstacles", type=int, help="每条去程最多经过多少个障碍，默认不限")
     parser.add_argument("--required-obstacles", nargs="+", choices=OBSTACLE_KINDS,
                         help="每条去程必须经过的障碍类型，每种至少一个")

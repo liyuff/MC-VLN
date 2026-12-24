@@ -7,6 +7,7 @@ from .profiles import AXES, LEVELS, make_plan
 from .pipeline import generate
 from world_generation.trigger_limits import DEFAULT_MAX_TRIGGER_DISTANCE, MIN_TRIGGER_DISTANCE
 from common.interactions import KINDS
+from world_generation.dynamic_types import KINDS as DYNAMIC_TYPES
 
 
 def main(argv=None):
@@ -28,6 +29,8 @@ def main(argv=None):
     parser.add_argument("--style", choices=("plains", "desert", "snowy", "taiga"))
     parser.add_argument("--bypass-side", choices=("left", "right", "either", "random"))
     parser.add_argument("--obstacle-hint", choices=("on", "off", "mixed"))
+    parser.add_argument("--dynamic-types", help="Enable all or a comma-separated list of " + ",".join(DYNAMIC_TYPES))
+    parser.add_argument("--min-dynamic-obstacles", type=int, help="Minimum outward crossings per route, default 1 when enabled.")
     parser.add_argument("--ordinal-mode", choices=("on", "off"), default="off",
                         help="Require a visible, repeated-template ordinal on each route (default off).")
     parser.add_argument("--ordinal-template", help="Template ID or reviewed name, e.g. windmill.")

@@ -55,6 +55,7 @@ from .validation import check_record, check_route
 
 from common.interactions import validate_interactions
 from common.world_context import WorldContext
+from route_generation.dynamic import validate_dynamic
 
 
 __all__ = [
@@ -277,6 +278,7 @@ class _InstructionBatch:
         try:
             check_route(route, anchor_records, scene)
             validate_obstacles(route, self.world.obstacles)
+            validate_dynamic(route, manifest)
             if route.get("interactions") or manifest.get("interactions"):
                 validate_interactions(route, manifest)
                 settings["interaction_hint"] = config.interaction_hint

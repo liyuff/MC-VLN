@@ -33,6 +33,9 @@ def _map_fingerprint(root):
         raise ValueError("World settings or files changed: missing world/region/*.mca")
     paths = [root / name for name in ("manifest.json", "voxels.npz", "world/level.dat")]
     paths.extend(regions)
+    pack = root / "world/datapacks/mcvln_dynamic"
+    if pack.is_dir():
+        paths.extend(sorted(p for p in pack.rglob("*") if p.is_file()))
     files = {}
     for path in paths:
         key = path.relative_to(root).as_posix()
@@ -51,10 +54,11 @@ def _check_world_files(root, previous):
     actual = _map_fingerprint(root)
     expected = previous["files"]
     if previous.get("version") is None and not any(k.startswith("world/region/") for k in expected):
-        # Before v2, maps did not record level.dat either. Only accept
+        # Before v2, static maps did not record level.dat either. Only accept
         # the exact legacy key set, then verify the actual chunks independently.
         legacy = {k: v for k, v in actual.items() if not k.startswith("world/region/")}
-        legacy.pop("world/level.dat")
+        if not (root / "world/datapacks/mcvln_dynamic").is_dir():
+            legacy.pop("world/level.dat")
         if expected == legacy:
             result = subprocess.run(
                 [sys.executable, "-B", "-m", "generation", "verify-map", "--map-dir",
@@ -110,6 +114,8 @@ def generate(map_dir, plan, *, reuse_world=False):
         raise ValueError("World ordinal mode does not match the requested plan.")
     if bool(plan["world"].get("interaction_types")) != bool(manifest.get("interactions")):
         raise ValueError("World interaction mode does not match the requested plan.")
+    if bool(plan["world"].get("dynamic_types")) != bool(manifest.get("dynamic_obstacles")):
+        raise ValueError("World dynamic settings do not match the requested plan.")
     scene = world.scene
     levels = plan["levels"]
     folder, _ = reserve_output(root, cfg.output_dir)
@@ -151,6 +157,8 @@ def generate(map_dir, plan, *, reuse_world=False):
         trajectories.add(key)
         accepted.append(dict(route_id=candidate["route_id"], path=path, environment=surroundings,
                              obstacle=obstacle_stats(candidate, record), instruction=labels))
+        if manifest.get("dynamic_obstacles"):
+            accepted[-1]["dynamic_obstacles"] = [o["kind"] for o in candidate.get("dynamic_obstacles", ())]
         if manifest.get("interactions"):
             accepted[-1]["interactions"] = dict(
                 kinds=[g["kind"] for g in candidate.get("interactions", ())],

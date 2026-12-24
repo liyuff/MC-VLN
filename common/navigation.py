@@ -13,6 +13,7 @@ class NavigationGeometry:
     def __init__(self, manifest):
         self.manifest = manifest
         self.interactions = manifest.get("interactions", [])
+        self.dynamic_obstacles = manifest.get("dynamic_obstacles", [])
         self.max_trigger_distance = manifest.get("spec", {}).get("max_trigger_distance", DEFAULT_MAX_TRIGGER_DISTANCE)
         world = manifest["world"]
         bounds = world["bounds"]

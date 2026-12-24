@@ -13,6 +13,7 @@ from typing import Any
 from .anchors import Anchor
 from .ordinals import approach_prefixes
 from .config import RouteConfig
+from .dynamic import dynamic_encounters
 from .road_graph import RoadEdge, RoadGraph
 
 from common.interactions import annotate, limits
@@ -155,7 +156,9 @@ class _RoadIndex:
 
     def __init__(self, graph: RoadGraph, geometry: NavigationGeometry,
                  obstacles: ObstacleIndex | None = None, config: RouteConfig | None = None,
-                 scene=None):
+                 scene=None, dynamic=()):
+        self.dynamic = dynamic
+        self.dynamic_arcs = set()
         self.ordinal = bool(scene and scene.ordinal_mode == "on")
         self.approaches = approach_prefixes(scene, graph) if self.ordinal else ()
         self.blocked_goals = set()
@@ -167,6 +170,7 @@ class _RoadIndex:
                        else scene.nodes.get(anchor.source_id, {}).get("building_id"))
                 if bid in blocked:
                     self.blocked_goals.add(aid)
+        centers = {(s["center"][0]-config.origin[0], s["center"][2]-config.origin[2]) for s in dynamic}
         self.exits = {a.grid_pos: scene.exits[a.source_id] for a in graph.anchors.values()
                       if a.source_kind == "road_node" and a.source_id in scene.exits} if scene else {}
         self.obstacles = obstacles
@@ -205,6 +209,8 @@ class _RoadIndex:
                             self.crossings[arc] = site["kind"]
                             shortest = self.crossing_lengths.get(edge.road_segment_id, edge.distance)
                             self.crossing_lengths[edge.road_segment_id] = min(shortest, edge.distance)
+                if centers and not centers.isdisjoint(path):
+                    self.dynamic_arcs.add((key, other, edge.road_segment_id))
                 if edge.diagonal:
                     self.diagonals.append((key, other, edge))
                 self.adj[key].append((other, edge, path))
@@ -288,7 +294,7 @@ def _search_anchor_path(
     shortest_crossing = min(index.crossing_lengths.values(), default=config.max_steps + 1)
     state_count = 0
 
-    def dfs(current: str, used_steps: int, last_turns: list[Turn], diagonal_count: int):
+    def dfs(current: str, used_steps: int, last_turns: list[Turn], diagonal_count: int, dynamic_count=0):
         nonlocal state_count
         if state_count >= max_states:
             return None
@@ -304,11 +310,14 @@ def _search_anchor_path(
                     and diagonal_count >= minimum_diagonals
                     and config.min_anchors <= len(visits) <= config.max_anchors
                     and len(encountered) >= config.min_obstacles
+                    and dynamic_count >= config.min_dynamic_obstacles
                     and all(kind in encountered for kind in config.required_obstacles)
                     and (normal or length > detour_threshold)):
                 return [key for key, _ in visits], list(path_edges), list(edge_paths)
             return None
         if len(visits) >= config.max_anchors:
+            return None
+        if len(visits) + config.min_dynamic_obstacles - dynamic_count > config.max_anchors:
             return None
         if config.min_obstacles or config.required_obstacles:
             # Optimistic lower bound: one remaining obstacle per edge.
@@ -367,6 +376,8 @@ def _search_anchor_path(
             options.sort(key=lambda option: option[0])
         if diagonal_count < minimum_diagonals:
             options.sort(key=lambda option: not option[2].diagonal)
+        if dynamic_count < config.min_dynamic_obstacles:
+            options.sort(key=lambda option: (current, option[1], option[2].road_segment_id) not in index.dynamic_arcs)
 
         for _, next_id, edge, segment, turns, kind in options:
             visits.append((next_id, length + edge.length_blocks))
@@ -378,7 +389,9 @@ def _search_anchor_path(
                 used_grid.update(segment[1:])
             if kind:
                 encountered.append(kind)
-            result = dfs(next_id, used_steps + edge.distance, turns, diagonal_count + edge.diagonal)
+            crossed = (current, next_id, edge.road_segment_id) in index.dynamic_arcs
+            result = dfs(next_id, used_steps + edge.distance, turns, diagonal_count + edge.diagonal,
+                         dynamic_count + crossed)
             if result is not None:
                 return result
             if kind:
@@ -571,6 +584,15 @@ def _make_route_record(
             index.obstacles.annotate(route, config.bypass_side)
         except ValueError:
             return None, "invalid_obstacle_crossing"
+    if index and index.dynamic:
+        try:
+            items = dynamic_encounters(route, index.dynamic)
+        except ValueError:
+            return None, "invalid_dynamic_crossing"
+        if len(items) < config.min_dynamic_obstacles:
+            return None, "dynamic_obstacle_count"
+        if items:
+            route["dynamic_obstacles"] = items
     problem = annotate(route, config, getattr(geometry, "interactions", ()),
                        max_trigger_distance=getattr(geometry, "max_trigger_distance", DEFAULT_MAX_TRIGGER_DISTANCE))
     if problem:
@@ -621,6 +643,9 @@ def _generate_one_route(
         failures["diagonal_length_budget_too_small"] += 1
         return None, failures
 
+    if config.min_dynamic_obstacles > len(index.dynamic):
+        failures["dynamic_obstacle_constraints_unavailable"] += 1
+        return None, failures
     gates = getattr(geometry, "interactions", ())
     if (limits(config, gates)[0] > len(gates) or
             not set(config.required_interactions).issubset({g["kind"] for g in gates})):
@@ -748,6 +773,8 @@ def _sampling_context(config, geometry, manifest, *, scene=None, obstacles=None,
 def sampling_options(config):
     # Never restore machine-specific paths or world geometry from a report.
     derived = {"manifest_path", "output_dir", "origin", "feet_y", "world_id"}
+    if not config.min_dynamic_obstacles:
+        derived.add("min_dynamic_obstacles")  # Preserve existing signed reports by default.
     return {f.name: getattr(config, f.name) for f in fields(RouteConfig) if f.name not in derived}
 
 
@@ -830,6 +857,9 @@ def _plan_routes(config, geometry, manifest, *, accept=None, scene=None, obstacl
         report.update(min_obstacles=config.min_obstacles, max_obstacles=config.max_obstacles,
                       required_obstacles=list(config.required_obstacles), bypass_side=config.bypass_side,
                       obstacle_counts=[len(route.get("obstacles", [])) for route in routes])
+    if index.dynamic or config.min_dynamic_obstacles:
+        report.update(min_dynamic_obstacles=config.min_dynamic_obstacles,
+                      dynamic_obstacle_counts=[len(r.get("dynamic_obstacles", ())) for r in routes])
     if geometry.interactions:
         lo,hi = limits(config,geometry.interactions)
         report.update(min_interactions=lo, max_interactions=hi,

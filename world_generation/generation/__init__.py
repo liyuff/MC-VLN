@@ -11,6 +11,7 @@ from utils.config import DATASET_ROOT, DEFAULT_OUTPUT
 from obstacles import plan_obstacles
 from .anvil_exporter import write_world
 from .canvas import build_canvas
+from .dynamic_sites import plan_dynamic
 from .interactions import place_interactions, plan_interactions
 from .layout import layout
 from .manifest_exporter import write_manifest
@@ -54,6 +55,8 @@ def generate_world(spec: WorldSpec) -> dict:
                               max_trigger_distance=spec.max_trigger_distance)
     canvas = build_canvas(spec, buildings, roads, records)
     place_interactions(canvas, gates)
+    bounds = dict(min=canvas.origin, max=[a+b-1 for a,b in zip(canvas.origin, canvas.grid.shape)])
+    dynamic = plan_dynamic(spec.seed, spec.dynamic_types, buildings, roads, gates, spawn, bounds)
 
     target.parent.mkdir(parents=True, exist_ok=True)
     work = target.parent / f".mc-map-build-{target.name}-{uuid4().hex}"
@@ -62,9 +65,12 @@ def generate_world(spec: WorldSpec) -> dict:
     keep_backup = False
     try:
         write_world(stage / "world", canvas, spec, spawn)
+        if dynamic:
+            from .dynamic_pack import install
+            install(stage / "world", dynamic)
         write_voxels(stage / "voxels.npz", canvas)
         write_manifest(stage / "manifest.json", spec, metadata["jar_sha256"], topology, theme,
-                       buildings, roads, spawn, canvas, gates)
+                       buildings, roads, spawn, canvas, gates, dynamic)
         del canvas
         receipt = verify_generated_map(stage)
         # Windows cannot replace a populated directory directly. Serialize the two renames

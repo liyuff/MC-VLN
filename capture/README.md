@@ -136,6 +136,12 @@ print(result.num_completed, result.num_instructions, result.index_path)
 
 最大动作数与无前进进度的步数用于终止卡住的运行。它们不重新判断上游地图、路线或 instruction 的正确性，也不构成单独的验收模块。
 
+### 动态障碍的专家采集
+
+路线包含 `dynamic_obstacles` 时，请通过 `--backend-factory` 或 `capture_from_data(..., backend=...)` 提供可读取数据包记分板的后端。该后端需要在产生每帧 RGB 和位姿时同步读取 `mcvln_tick`，将假玩家 `#dynamic_001` 等的实时整数分数写入 `Observation.dynamic_phases`，例如 `{"dynamic_001": 60}`。内置 MineStudio 后端没有这个观测，动态路线的专家录制会明确报错。环境步数、API 用时都不能用来推算相位。普通路线不需要该字段。
+
+专家沿道路中央接近，在距障碍中心约 2.5 格处按当前相位选择通行时机。需要等待时，动作保持原地，`progress.phase` 为 `wait_dynamic`。去程与返程分别检查通行。录制会在 `states.jsonl` 保存实际相位，并在 `alignment.json` 的 `dynamic_passages` 保存通过帧。数据集复核时会重放等待逻辑，检查通行时间、轨迹连续性和路面边界。
+
 ## 7. 同步数据约定
 
 采用 `frame_t -- action_t --> frame_(t+1)`：T 个实际动作对应 T+1 个观测。初始化命令和预热动作不进入正式轨迹；初始观测没有占位动作。

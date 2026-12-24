@@ -13,6 +13,7 @@ from dataset_tools.writer import stage_dataset, align
 from instruction.return_to_start import TASK as RETURN_TASK, return_route
 from instruction.batches import verify_profile
 from .config import CaptureConfig
+from .dynamic import check_dynamic_passages
 from .follower import RouteFollower
 from .gates import check_gate_passages
 from .recorder import EpisodeRecorder
@@ -125,6 +126,9 @@ def capture_from_data(
 
     if not tasks:
         raise ValueError("No routes selected")
+    if backend is None and not config.backend_factory and any(r.get("dynamic_obstacles") for r, *_ in tasks):
+        raise ValueError("Dynamic expert capture requires a --backend-factory providing measured "
+                         "Observation.dynamic_phases. The stock MineStudio backend lacks scoreboard data.")
     with stage_dataset(output_dir, append=config.append) as writer:
         return _record_batch(tasks, config, backend, writer, settings, output_dir)
 
@@ -148,8 +152,9 @@ def _record_batch(tasks, config, backend, writer, settings, output_dir):
                     config.variant_id,
                 )
                 events = instruction_record.get("events", [])
+                dynamic = route.get("dynamic_obstacles", ())
                 follower = RouteFollower(route["path_world"], config, route.get("obstacles", ()),
-                                         route.get("interactions", ()))
+                                         route.get("interactions", ()), dynamic)
                 observation = backend.reset_route(
                     route, initial_yaw=follower.initial_yaw, initial_pitch=config.initial_pitch,
                 )
@@ -159,7 +164,8 @@ def _record_batch(tasks, config, backend, writer, settings, output_dir):
                                            "camera_order": ["pitch", "yaw"], "route_offset": [0, 0, 0]},
                 )
                 recorder = EpisodeRecorder(directory, metadata)
-                decision = follower.update(observation.pose, 0)
+                phases = [deepcopy(getattr(observation, "dynamic_phases", None))] if dynamic else []
+                decision = follower.update(observation.pose, 0, dynamic_phases=phases[0] if dynamic else None)
                 recorder.start(observation, decision.to_dict())
                 positions, uses = [observation.pose.position], []
                 views = [(observation.pose.yaw, observation.pose.pitch)]
@@ -179,12 +185,16 @@ def _record_batch(tasks, config, backend, writer, settings, output_dir):
                     observation = backend.step(decision.action)
                     if observation.executed_action is None:
                         raise RuntimeError("Backend must report the action actually executed by step().")
-                    if route.get("interactions"):
+                    if route.get("interactions") or dynamic:
                         positions.append(observation.pose.position)
+                    if dynamic:
+                        phases.append(deepcopy(getattr(observation, "dynamic_phases", None)))
+                    if route.get("interactions"):
                         views.append((observation.pose.yaw, observation.pose.pitch))
                         uses.append(int(observation.executed_action.get("use", 0)))
                     next_frame = recorder.num_frames
-                    decision = follower.update(observation.pose, next_frame)
+                    decision = follower.update(observation.pose, next_frame,
+                                               dynamic_phases=phases[-1] if dynamic else None)
                     recorder.append(observation.executed_action, observation, decision.to_dict(), repeat=1)
                     if observation.terminated or observation.truncated:
                         raise RuntimeError("Environment ended during route capture.")
@@ -193,9 +203,15 @@ def _record_batch(tasks, config, backend, writer, settings, output_dir):
                         progress_step = recorder.num_actions
 
                 timing = follower.alignment(events, recorder.num_frames)
-                if route.get("interactions"):
+                if route.get("interactions") or dynamic:
                     turn = route.get("turnaround_index")
                     turnaround = timing["route_points"][turn]["arrival_frame"] if turn is not None else None
+                if dynamic:
+                    passages = check_dynamic_passages(route, positions, phases, turnaround=turnaround)
+                    if not all(p["passed"] for p in passages):
+                        raise RuntimeError(f"Invalid dynamic crossing: {passages}")
+                    timing["dynamic_passages"] = passages
+                if route.get("interactions"):
                     passages = check_gate_passages(route, positions, uses, turnaround=turnaround, views=views)
                     if not all(p["passed"] for p in passages):
                         raise RuntimeError(f"Recorded route missed a gate: {passages}")

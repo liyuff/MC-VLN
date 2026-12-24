@@ -40,3 +40,5 @@ class Observation:
     terminated: bool = False
     truncated: bool = False
     executed_action: Optional[Dict[str, Any]] = None
+    # Current scoreboard phases keyed by dynamic obstacle ID, supplied by the backend.
+    dynamic_phases: Optional[Dict[str, int]] = None

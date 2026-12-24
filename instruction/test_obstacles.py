@@ -58,6 +58,50 @@ class ObstacleInstructions(unittest.TestCase):
                     for sentence in (first, last):
                         self.assertEqual(sentence["text"], variant["text"][slice(*sentence["char_span"])])
 
+    def test_timed_cues_hidden_and_round_trip(self):
+        from route_generation.dynamic import dynamic_encounters, validate_dynamic
+
+        self.route.pop("obstacles")
+        self.manifest["road_network"].update(obstacles=[], obstacle_mode="none")
+        sites = [dict(id="d1", kind="rising_pillar", road_segment_id="ab", axis="x", center=[16,5,0],
+                      period_ticks=100, initial_phase=27),
+                 dict(id="d2", kind="minecart", road_segment_id="bc", axis="z", center=[32,5,-16],
+                      period_ticks=132, initial_phase=56)]
+        self.manifest["dynamic_obstacles"] = sites
+        for kind, name in (("minecart", "minecart"), ("pendulum", "pendulum"),
+                           ("rising_gate", "barrier gate to rise and walk under it")):
+            sites[1]["kind"] = kind
+            self.route["dynamic_obstacles"] = dynamic_encounters(self.route, sites)
+            for mode in ("on", "off", "mixed"):
+                config = replace(self.config, return_to_start=True, obstacle_hint=mode)
+                record, = generate_from_data(self.manifest, self.route, config).routes
+                expected = record["obstacle_hint"] if mode == "mixed" else mode == "on"
+                self.assertEqual([e["route_index"] for e in record["events"]
+                                  if e["type"] == "WAIT_AND_PASS"], [16,48])
+                expanded = return_route(self.route, record)
+                validate_dynamic(expanded, self.manifest)
+                self.assertEqual([o["path_index"] for o in expanded["dynamic_obstacles"]], [16,48,80,112])
+                self.assertEqual([o["direction"] for o in expanded["dynamic_obstacles"]],
+                                 [[1,0], [0,-1], [0,1], [-1,0]])
+                for variant in record["instructions"]:
+                    self.assertEqual(variant["obstacle_hint"], expected)
+                    first, second, last = variant["sentences"]
+                    self.assertEqual("stone pillars" in first["text"], expected)
+                    self.assertEqual(name in second["text"], expected)
+                    if kind == "rising_gate":
+                        self.assertEqual("barrier gate" in second["text"], expected)
+                    self.assertEqual(last["text"], RETURN_CUE)
+                    self.assertEqual(variant["text"].lower().count("wait for"), 2 if expected else 0)
+                    check_obstacle_hints(expanded, variant, events=record["events"])
+                if not expected:
+                    other = deepcopy(variant)
+                    other["sentences"][0]["text"] = "Wait for the stone pillars to lower."
+                    with self.assertRaisesRegex(ValueError, "Wrong obstacle hint"):
+                        check_obstacle_hints(expanded, other, events=record["events"])
+        self.route["dynamic_obstacles"].pop()
+        with self.assertRaises(InstructionGenerationError):
+            generate_from_data(self.manifest, self.route, self.config)
+
     def test_template_cues_and_hidden_variants(self):
         from world_generation.obstacles import TEMPLATES, template_fields
 

@@ -156,6 +156,8 @@ class EpisodeRecorder:
             "truncated": observation.truncated,
             "progress": progress,
         }
+        if getattr(observation, "dynamic_phases", None) is not None:
+            state["dynamic_phases"] = observation.dynamic_phases
         # JSON 转换先完成，避免写完图片后才发现进度或动作不能序列化。
         state_text = _json_text(state)
         action_text = None

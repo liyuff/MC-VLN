@@ -20,6 +20,7 @@ from math import atan2, degrees, hypot, sqrt
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple
 
 from .config import CaptureConfig
+from .dynamic import may_depart
 from .gates import aim, gate_targets, requires_use
 from .models import Pose
 from .obstacles import motion_targets, relative
@@ -78,7 +79,8 @@ class RouteFollower:
 
     def __init__(self, path_world: Iterable[Sequence[float]], config: CaptureConfig,
                  obstacles: Iterable[Mapping[str, Any]] = (),
-                 interactions: Iterable[Mapping[str, Any]] = ()) -> None:
+                 interactions: Iterable[Mapping[str, Any]] = (),
+                 dynamic_obstacles: Iterable[Mapping[str, Any]] = ()) -> None:
         self.path_world: Tuple[Point3, ...] = tuple(
             tuple(float(value) for value in point) for point in path_world
         )
@@ -90,6 +92,9 @@ class RouteFollower:
         self.path_world, self._jump_at = motion_targets(self.reference_path, obstacles)
         interactions = tuple(interactions)
         self.path_world, self._gate_at = gate_targets(self.path_world, interactions)
+        # The same local half-cell correction centers both kinds of crossing.
+        self.path_world, self._dynamic_at = gate_targets(self.path_world, dynamic_obstacles)
+        self._committed = set()
         self._branches = {g["branch_index"]: g for g in interactions if "branch_index" in g}
         self._at_control = False
         self._braking = {}
@@ -196,7 +201,7 @@ class RouteFollower:
         return FollowDecision(controls, False, self._route_index, i,
                               "rejoin" if self._at_control else "approach_control", distance)
 
-    def update(self, pose: Pose, frame_id: int) -> FollowDecision:
+    def update(self, pose: Pose, frame_id: int, *, dynamic_phases=None) -> FollowDecision:
         """读取当前真实位姿，返回要作用于本帧之后的稀疏动作。"""
         if frame_id < 0:
             raise ValueError("frame_id must be non-negative.")
@@ -253,6 +258,15 @@ class RouteFollower:
         # XZ 已重合而高度尚未满足时保持位置，等待环境的垂直运动。
         moving = horizontal_distance > _EPS and abs(yaw_error) <= self.config.yaw_tolerance
         action = {"forward": int(moving), "camera": camera}
+        site = self._dynamic_at.get(target_index)
+        if moving and site and site["path_index"] not in self._committed:
+            along, _ = relative(site, pose.position)
+            if -2.5 <= along < -.8:
+                if not may_depart(site, dynamic_phases):
+                    action["forward"] = 0
+                    return FollowDecision(action, False, self._route_index, target_index,
+                                          "wait_dynamic", distance)
+                self._committed.add(site["path_index"])
         if moving:
             self._record_departure(frame_id)
             if obstacle and obstacle["path_index"] not in self._jumped:

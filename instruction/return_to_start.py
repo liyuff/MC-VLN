@@ -7,6 +7,7 @@ from copy import deepcopy
 from .obstacles import mirror_obstacles
 
 from common.interactions import mirror_interactions
+from route_generation.dynamic import mirror_dynamic
 
 
 TASK = "return_to_start"
@@ -106,4 +107,6 @@ def return_route(route, record):
         result["obstacles"] = mirror_obstacles(route["obstacles"], fields["turnaround_index"])
     if route.get("interactions"):
         result["interactions"] = mirror_interactions(route["interactions"], fields["turnaround_index"])
+    if route.get("dynamic_obstacles"):
+        result["dynamic_obstacles"] = mirror_dynamic(route["dynamic_obstacles"], fields["turnaround_index"])
     return result

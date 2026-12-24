@@ -17,6 +17,8 @@ from .anvil_exporter import DATA_VERSION, decode_region_blocks
 from .ground import GRASS, SOIL, plan
 from .diagonal import bounds as diagonal_bounds, diagonal_cells
 from .geometry import approach, layout_chunk_bounds, overlaps, road_box
+from .dynamic_sites import plan_dynamic
+from dynamic_types import parse_dynamic
 from .interactions import REMOTE, parse_types, plan_interactions
 from .layout import DISTRICT_SETBACK, INSTANCE_FIELDS, district_order, district_span
 from .sampler import district
@@ -35,6 +37,8 @@ def _manifest(path):
             "topology", "theme", "spec", "world", "files", "buildings", "road_network"}
     if "interactions" in manifest:
         keys.add("interactions")
+    if "dynamic_obstacles" in manifest:
+        keys.add("dynamic_obstacles")
     require(manifest.keys() == keys and manifest["schema_version"] == 1 and
             manifest["minecraft_version"] == "1.16.5" and manifest["data_version"] == DATA_VERSION,
             "invalid manifest schema/version")
@@ -75,6 +79,13 @@ def _manifest(path):
         require(isinstance(spec.get("ordinal_template"), str), "missing ordinal_template")
         n = spec.get("ordinal_count", 2)
         require(type(n) is int and 2 <= n <= spec["building_count"], "invalid ordinal_count")
+    if "dynamic_obstacles" in manifest:
+        optional.add("dynamic_types")
+        types = parse_dynamic(spec["dynamic_types"])
+        require(types and list(types) == spec["dynamic_types"], "invalid dynamic types")
+        expected = plan_dynamic(manifest["seed"], types, manifest["buildings"], manifest["road_network"],
+                                manifest.get("interactions", ()), world["spawn_pos"], world["bounds"])
+        require(manifest["dynamic_obstacles"] == expected, "invalid dynamic obstacle plan")
     require(spec.keys() - optional == {"building_count", "quota", "style", "surface_y", "road_block",
                                        "border_margin", "safe_lava"}, "missing or unexpected spec fields")
     if "template_reuse" in spec:
@@ -424,6 +435,8 @@ def verify_generated_map(map_dir):
         grid, ids = _voxels(path, world, spec)
         road = ids[world["road_block"]]
         _level(path, manifest, grid, road)
+        from .dynamic_pack import verify_pack
+        verify_pack(path / manifest["files"]["world_dir"], manifest.get("dynamic_obstacles", ()))
         by_id = {b["instance_id"]: b for b in manifest["buildings"]}
         segments = _roads(manifest, by_id, grid, road)
         _obstacle_voxels(manifest, grid, ids)
@@ -442,6 +455,8 @@ def verify_generated_map(map_dir):
                       obstacle_count=len(manifest["road_network"]["obstacles"]))
     if "interactions" in manifest:
         result["interaction_counts"] = dict(Counter(g["kind"] for g in manifest["interactions"]))
+    if "dynamic_obstacles" in manifest:
+        result["dynamic_counts"] = dict(Counter(o["kind"] for o in manifest["dynamic_obstacles"]))
     if "natural_decor" in world:
         result["natural_decor"] = world["natural_decor"]
     return result

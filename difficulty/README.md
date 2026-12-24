@@ -10,6 +10,21 @@ python -m difficulty --difficulty easy --style plains --ordinal-mode on --ordina
 
 可以只加 `--ordinal-mode on` 让程序按种子选建筑。省略 `--ordinal-count` 时允许从第二个起计数。指定后，每个最终指令版本都必须包含该序号。查看 `difficulty.routes[].instruction.ordinals` 能找到序号、方位、模板和路径下标。缺少有效视野或路线不足时，报告保留拒绝原因，不生成合格批次标记。复用世界须保持模式、模板、指定序号及其他地图参数一致。
 
+## 可选的动态障碍
+
+在项目根目录用下面的命令生成平原地图。同一批五条路线分别生成带提示和不带提示的指令。
+
+```sh
+python -m difficulty --difficulty easy --style plains --seed 620102 --route-seed 42 --instruction-seed 42 --num-routes 5 --dynamic-types all --obstacle-hint on --map-dir demo_dynamic
+python -m difficulty --difficulty easy --style plains --seed 620102 --route-seed 42 --instruction-seed 42 --num-routes 5 --dynamic-types all --obstacle-hint off --map-dir demo_dynamic --reuse-world
+```
+
+省略 `--dynamic-types` 时保留原来的行为。指定 `all` 或用逗号分隔的子集（例如 `rising_gate,minecart`），每种在世界里布置一处。位置和起始相位取决于世界种子。动态障碍与静态障碍共用 `--obstacle-hint on|off|mixed`，与需要手动触发的交互门独立。
+
+启用后每条去程至少经过一处。用 `--min-dynamic-obstacles 0` 可保留未经过动态障碍的候选路线。要求的数量或组合不可实现时会报错，不会自动减少。生成报告和路线中的 `dynamic_obstacles` 给出通行顺序，返回路线按相反方向标注。
+
+实机使用 Java 1.16.5。导航网格保留静态路面，存档内的数据包在玩家靠近时布置设施和移动部件。专家采集需要能够返回真实计分板相位的后端，见 [采集说明](../capture/README.md)。内置 MineStudio 暂不提供相位。
+
 在项目根目录运行，沿用世界生成依赖。此入口默认 Medium。路线、指令、环境、障碍、记忆各有三档，可组合成 243 种配置。分档描述生成约束，尚未用模型成功率校准。原有分步命令仍沿用各自的默认值。
 
 ## 先看参数
@@ -54,7 +69,7 @@ python -m difficulty --difficulty easy --instruction-difficulty hard --memory-di
 
 `--map-dir` 下的 `difficulty_world.json` 记录世界参数和文件校验值。用相同世界参数加 `--reuse-world` 复用，增加一个路线批次。改变道路几何、障碍布置、建筑配置等需换新目录。
 
-新建世界使用第 2 版校验记录，覆盖清单、体素、`world/level.dat` 和 `world/region/*.mca`。缺失、更改或增加区域文件时，在创建路线批次前停止。旧记录没有区域文件摘要，复用时会核对原有摘要并完整运行 `verify-map`，不自动更新旧记录。如果存档被改过，请恢复对应原件或在新目录重建。
+新建世界使用第 2 版校验记录，覆盖清单、体素、`world/level.dat`、`world/region/*.mca` 和启用的动态数据包。缺失、更改或增加区域文件时，在创建路线批次前停止。旧记录没有区域文件摘要，复用时会核对原有摘要并完整运行 `verify-map`，不自动更新旧记录。如果存档被改过，请恢复对应原件或在新目录重建。
 
 以下命令复用前面的地图，选择单程路线。复用地图不会锁定轨迹，比较同一条路线的不同指令时需核对 `path_world`。
 

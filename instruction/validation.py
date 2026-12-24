@@ -312,7 +312,8 @@ def check_record(route, record, config):
         ends.append(2 * n)
     if len(record["instructions"]) != config.num_variants:
         raise ValueError("incorrect number of language variants")
-    if route.get("obstacles") and record.get("obstacle_hint") is not route_hint(record, config):
+    if ((route.get("obstacles") or route.get("dynamic_obstacles"))
+            and record.get("obstacle_hint") is not route_hint(record, config)):
         raise ValueError("Wrong obstacle_hint flag for this route and seed")
     if route.get("interactions") and record.get("interaction_hint") != interaction_hint(record, config):
         raise ValueError("Wrong interaction_hint for this route and seed")

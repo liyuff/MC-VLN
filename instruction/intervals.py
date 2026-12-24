@@ -15,7 +15,7 @@ def can_merge(route, events, start, end):
     if not 2 <= boundaries.index(end) - boundaries.index(start) <= 3:
         return False
     if any(start <= o["path_index"] <= end
-           for key in ("obstacles", "interactions") for o in route.get(key, ())):
+           for key in ("obstacles", "dynamic_obstacles", "interactions") for o in route.get(key, ())):
         return False
     # Events at start belong to the preceding sentence. A turn at end, on
     # the other hand, must have its own unmerged approach.

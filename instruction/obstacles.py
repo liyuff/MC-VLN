@@ -17,6 +17,12 @@ def route_hint(record, config):
 
 
 _LEVELS = ("explicit", "partial", "off")
+_DYNAMIC_ACTIONS = {
+    "rising_pillar": "wait for the stone pillars to lower and walk over them",
+    "rising_gate": "wait for the barrier gate to rise and walk under it",
+    "pendulum": "wait for the pendulum to swing aside and walk through",
+    "minecart": "wait for the minecart to pass and cross the tracks",
+}
 _REMOTE_ACTIONS = {
     "pressure_plate": "find and step on the pressure plate to open the iron door, then walk through it",
     "lever": "find and flip the lever to open the iron door, then walk through it",
@@ -48,6 +54,8 @@ _NAMES = {
 
 
 def _action(item):
+    if item["kind"] in _DYNAMIC_ACTIONS:
+        return _DYNAMIC_ACTIONS[item["kind"]]
     if "interaction_hint" in item:
         if item["interaction_hint"] == "partial":
             return "go through the door"
@@ -78,7 +86,7 @@ def _maneuver_link(prefix, maneuver=""):
 
 
 def _spoken(route, enabled, level):
-    items = _outbound(route) if enabled else []
+    items = _outbound(route) + _outbound(route, "dynamic_obstacles") if enabled else []
     if level != "off":
         # Only a door-mounted button can contribute a location to the prompt.
         for gate in _outbound(route, "interactions"):
@@ -104,6 +112,13 @@ def _check_markers(route, events):
               for e in events if e["type"] in ("BYPASS", "JUMP")]
     if actual != expected:
         raise ValueError("Obstacle events disagree with outbound route labels")
+    expected = [(o["path_index"], {"kind": o["kind"]},
+                 {"dynamic_id": o["id"], "road_segment_id": o["road_segment_id"]})
+                for o in _outbound(route, "dynamic_obstacles")]
+    actual = [(e["route_index"], e["slots"], e["source_ids"])
+              for e in events if e["type"] == "WAIT_AND_PASS"]
+    if actual != expected:
+        raise ValueError("Dynamic obstacle events disagree with outbound route labels")
     expected = _outbound(route, "interactions")
     actual = [e for e in events if e["type"] == "INTERACT"]
     if len(actual) != len(expected):
@@ -184,7 +199,7 @@ def _ordered_actions(sentence, items, events):
     crossings = {item["path_index"]: item for item in items}
     for event in events[slice(*sentence["event_span"])]:
         index = event["route_index"]
-        if event["type"] in ("BYPASS", "JUMP", "INTERACT") and index in crossings:
+        if event["type"] in ("BYPASS", "JUMP", "INTERACT", "WAIT_AND_PASS") and index in crossings:
             actions.append(_action(crossings[index]))
         elif event["event_id"] == slots.get("approach_event_id"):
             if index in crossings and crossings[index]["kind"] not in _REMOTE_ACTIONS:
@@ -203,7 +218,7 @@ def add_obstacle_hints(route, record, config, *, planned=False):
     if planned:
         _check_markers(route, record["events"])
     flags = {}
-    if route.get("obstacles"):
+    if route.get("obstacles") or route.get("dynamic_obstacles"):
         flags["obstacle_hint"] = route_hint(record, config)
     if route.get("interactions"):
         flags["interaction_hint"] = interaction_hint(record, config)
@@ -230,23 +245,26 @@ def add_obstacle_hints(route, record, config, *, planned=False):
 def check_obstacle_hints(route, variant, *, events=None):
     """Check a generated or captured variant against outbound or expanded route labels."""
     planned = events is not None and variant.get("landmark_planning")
-    if planned or (events and any(e["type"] == "INTERACT" for e in events)):
+    if planned or (events and any(e["type"] in ("INTERACT", "WAIT_AND_PASS") for e in events)):
         _check_markers(route, events)
-    enabled = variant.get("obstacle_hint", None if route.get("obstacles") else False)
+    has_obstacles = route.get("obstacles") or route.get("dynamic_obstacles")
+    enabled = variant.get("obstacle_hint", None if has_obstacles else False)
     if type(enabled) is not bool:
         raise ValueError("Missing or invalid obstacle_hint flag")
-    if enabled and not route.get("obstacles"):
+    if enabled and not has_obstacles:
         raise ValueError("Unexpected obstacle hint on a clear route")
     level = variant.get("interaction_hint", None if route.get("interactions") else "off")
     if level not in _LEVELS or (level != "off" and not route.get("interactions")):
         raise ValueError("Missing or invalid interaction_hint level")
-    if not route.get("obstacles") and not route.get("interactions"):
+    if not has_obstacles and not route.get("interactions"):
         return
     sentences = variant["sentences"]
     crossings = _spoken(route, enabled, level)
     for sentence, items in _crossings(crossings, sentences):
         text = sentence["text"].lower()
         count = sum(text.count(name) for name in _NAMES.values())
+        if route.get("dynamic_obstacles"):
+            count += len(re.findall(r"\b(?:stone pillars?|barrier gates?|pendulums?|minecarts?)\b", text))
         doors = [item for item in items if "interaction_hint" in item]
         if count != len(items) - len(doors):
             raise ValueError(f"Wrong obstacle hint in {sentence['sentence_id']}")

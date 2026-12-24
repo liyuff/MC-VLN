@@ -98,7 +98,7 @@ class WorldContext:
         key = (config.max_connector_distance, config.bypass_side)
         if key not in self._roads:
             self._roads[key] = _RoadIndex(self.graph(key[0]), self.geometry, self.obstacles, config,
-                                          self.scene)
+                                          self.scene, self.manifest.get("dynamic_obstacles", ()))
         return self._roads[key]
 
     def visibility(self, settings, *, cache_ratios=True):

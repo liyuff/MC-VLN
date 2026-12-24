@@ -14,6 +14,7 @@ from trigger_limits import DEFAULT_MAX_TRIGGER_DISTANCE, MIN_TRIGGER_DISTANCE
 from .block_registry import blocks_motion
 from .ground import SOIL
 from .interactions import KINDS, REMOTE, SIDES, parse_types
+from dynamic_types import parse_dynamic
 from .rotator import FORBIDDEN, format_block_state, parse_block_state
 
 MIN_BORDER_MARGIN = 4
@@ -61,12 +62,14 @@ class WorldSpec:
     interaction_mode: str | None = None
     max_trigger_distance: int = DEFAULT_MAX_TRIGGER_DISTANCE
     environment: str = "auto"
+    dynamic_types: tuple[str, ...] = ()
     ordinal_mode: str = "off"
     ordinal_template: str | None = None
     ordinal_count: int | None = None
 
     def __post_init__(self):
         self.style = canonical_style(self.style)
+        self.dynamic_types = parse_dynamic(self.dynamic_types)
         if self.environment not in ("auto", "legacy", *SOIL):
             raise ValueError("invalid environment")
         if self.interaction_mode not in (None, "on", "off"):
@@ -196,6 +199,8 @@ def add_generate_args(parser):
                       help="单风格地图的建筑模板目标复用比例。省略则沿用原始抽样方式")
     opts.add_argument("--obstacle-mode", choices=MODES, default=argparse.SUPPRESS,
                       help="固定道路障碍，按世界种子选择样式。默认 none，bypass 侧绕，jump 跳跃，mixed 两者混合")
+    opts.add_argument("--dynamic-types", default=argparse.SUPPRESS,
+                      help="逗号分隔的动态障碍，每种放置一次，默认不启用")
     opts.add_argument("--interaction-mode", choices=("on", "off"), default=argparse.SUPPRESS,
                       help="道路交互总开关。on 启用木门、按钮和远程触发门，off 忽略类型和按钮方向")
     opts.add_argument("--interaction-types", default=argparse.SUPPRESS,

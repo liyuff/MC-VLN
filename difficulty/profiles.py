@@ -4,6 +4,7 @@ from secrets import randbits
 
 from instruction.config import ROAD_PRESETS
 from common.interactions import KINDS, REMOTE
+from world_generation.dynamic_types import parse_dynamic
 from world_generation.trigger_limits import DEFAULT_MAX_TRIGGER_DISTANCE, MIN_TRIGGER_DISTANCE
 from .environment import environment_limits, environment_options
 from .obstacles import obstacle_options
@@ -29,8 +30,8 @@ def make_plan(difficulty="medium", *, overrides=None, seed=None, route_seed=None
               min_road_relation_turns=None, interaction_mode=None, interaction_types=None,
               button_side="random", min_interactions=None, max_interactions=None,
               required_interactions=(), interaction_hint="explicit",
-              max_trigger_distance=DEFAULT_MAX_TRIGGER_DISTANCE,
-              ordinal_mode="off", ordinal_template=None, ordinal_count=None):
+              max_trigger_distance=DEFAULT_MAX_TRIGGER_DISTANCE, dynamic_types=None,
+              min_dynamic_obstacles=None, ordinal_mode="off", ordinal_template=None, ordinal_count=None):
     """Return a serializable plan, including effective defaults and actual seeds."""
     if difficulty not in LEVELS or set(overrides or {}) - set(AXES):
         raise ValueError("Invalid difficulty or unknown axis")
@@ -46,7 +47,15 @@ def make_plan(difficulty="medium", *, overrides=None, seed=None, route_seed=None
         raise ValueError("Seeds must be signed 64-bit integers")
     route, language, environment, obstacle, memory = (levels[k] for k in AXES)
     world_obs, route_obs, prompt_obs = obstacle_options(obstacle, bypass_side)
-    if obstacle == "easy" and (bypass_side is not None or obstacle_hint not in (None, "off")):
+    dynamic = parse_dynamic(() if dynamic_types is None else dynamic_types)
+    minimum_dynamic = int(bool(dynamic)) if min_dynamic_obstacles is None else min_dynamic_obstacles
+    if type(minimum_dynamic) is not int or not 0 <= minimum_dynamic <= len(dynamic):
+        raise ValueError("min_dynamic_obstacles must be between zero and the number of enabled dynamic types")
+    if dynamic:
+        world_obs["dynamic_types"] = ",".join(dynamic)
+        route_obs["min_dynamic_obstacles"] = minimum_dynamic
+    if world_obs["obstacle_mode"] == "none" and (bypass_side is not None or
+                                                (not dynamic and obstacle_hint not in (None, "off"))):
         raise ValueError("Easy obstacles are disabled. Select medium or hard for hints or sides.")
     if obstacle_hint is not None:
         if obstacle_hint not in ("on", "off", "mixed"):

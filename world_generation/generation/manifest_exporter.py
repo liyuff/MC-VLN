@@ -3,7 +3,8 @@ import json
 from trigger_limits import MIN_TRIGGER_DISTANCE
 
 
-def write_manifest(path, spec, digest, topology, theme, buildings, roads, spawn, canvas, interactions=()):
+def write_manifest(path, spec, digest, topology, theme, buildings, roads, spawn, canvas,
+                   interactions=(), dynamic=()):
     lo = canvas.origin
     size = list(canvas.grid.shape)
     hi = [a + b - 1 for a, b in zip(lo, size)]
@@ -36,6 +37,9 @@ def write_manifest(path, spec, digest, topology, theme, buildings, roads, spawn,
             manifest["spec"]["ordinal_count"] = spec.ordinal_count
     if spec.template_reuse is not None:
         manifest["spec"]["template_reuse"] = spec.template_reuse
+    if dynamic:
+        manifest["spec"]["dynamic_types"] = list(spec.dynamic_types)
+        manifest["dynamic_obstacles"] = dynamic
     if interactions:
         manifest["spec"].update(interaction_mode="on", interaction_types=list(spec.interaction_types),
                                 button_side=spec.button_side)

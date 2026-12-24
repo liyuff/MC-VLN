@@ -61,6 +61,7 @@ class RouteConfig:
     min_interactions: int | None = None
     max_interactions: int | None = None
     required_interactions: tuple[str, ...] = ()
+    min_dynamic_obstacles: int = 0
 
     @classmethod
     def from_map_dir(cls, map_dir: str | Path, **options):
@@ -148,6 +149,8 @@ class RouteConfig:
             raise ValueError("max_local_detour must be a finite number >= 1")
         if type(self.min_obstacles) is not int or self.min_obstacles < 0:
             raise ValueError("min_obstacles must be a non-negative integer")
+        if type(self.min_dynamic_obstacles) is not int or self.min_dynamic_obstacles < 0:
+            raise ValueError("min_dynamic_obstacles must be a non-negative integer")
         if (not isinstance(self.required_obstacles, (list, tuple))
                 or any(kind not in OBSTACLE_KINDS for kind in self.required_obstacles)):
             raise ValueError("required_obstacles must contain only bypass and jump")

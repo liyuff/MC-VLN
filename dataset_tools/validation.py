@@ -13,6 +13,7 @@ import sys
 from common.world_context import WorldContext
 from common.obstacle_labels import validate_obstacles
 from common.interactions import validate_interactions
+from route_generation.dynamic import validate_dynamic
 
 SPLITS = ("train", "val_seen", "val_unseen", "test")
 IDS = ("episode_id", "world_id", "route_id", "instruction_id", "capture_id")
@@ -119,6 +120,7 @@ def _road_steps(geometry, route):
 def check_path(scene, route):
     geometry, obstacles = scene
     validate_obstacles(route, obstacles)
+    validate_dynamic(route, {"dynamic_obstacles": geometry.dynamic_obstacles})
     centers = {o["path_index"] for o in route.get("obstacles", [])}
     validate_interactions(route, {"interactions": geometry.interactions,
                                   "spec": {"max_trigger_distance": geometry.max_trigger_distance}})
@@ -324,6 +326,7 @@ def verify_capture(root, row):
     from capture import CaptureConfig, Pose, RouteFollower
     from capture.obstacles import check_crossings
     from capture.gates import check_gate_passages
+    from capture.dynamic import check_dynamic_passages
     from instruction.obstacles import check_obstacle_hints
     from .landmarks import measure_recording, quality
     sample = _load(root, row)
@@ -339,7 +342,9 @@ def verify_capture(root, row):
     check_obstacle_hints(route, inst, events=timing["events"])
     obstacles = route.get("obstacles", ())
     gates = route.get("interactions", ())
-    follower = RouteFollower(route["path_world"], config, obstacles, gates)
+    dynamic = route.get("dynamic_obstacles", ())
+    follower = RouteFollower(route["path_world"], config, obstacles, gates, dynamic)
+    phases, forward = [], []
     positions, jumps, uses, views = [], [], [], []
     require(sum(1 for _ in (cap / "frames").iterdir()) == n, "Unexpected frame count")
     digest = hashlib.sha256()
@@ -352,8 +357,12 @@ def verify_capture(root, row):
                     not state["terminated"] and not state["truncated"], f"Invalid observation {i}")
             require(all(math.isfinite(v) for v in state["pose"].values()), f"Invalid pose {i}")
             pose = Pose(**state["pose"])
-            action = follower.update(pose, i)
-            if obstacles or gates:
+            action = follower.update(pose, i, dynamic_phases=state.get("dynamic_phases"))
+            if dynamic:
+                require(action.phase == state["progress"]["phase"], f"Incorrect dynamic progress {i}")
+                phases.append(state.get("dynamic_phases"))
+                forward.append(action.action["forward"])
+            if obstacles or gates or dynamic:
                 positions.append(pose.position)
                 views.append((pose.yaw, pose.pitch))
                 if not action.done:
@@ -376,6 +385,8 @@ def verify_capture(root, row):
             a = json.loads(line)
             require(a["step_id"] == a["from_frame_id"] == i and a["to_frame_id"] == i+1 and
                     a["repeat"] == 1 and isinstance(a["action"], dict) and a["action"], f"Bad transition {i}")
+            if dynamic:
+                require(forward[i] == a["action"].get("forward", 0), f"Incorrect wait or advance at {i}")
             if obstacles:
                 require(i < len(jumps) and a["action"].get("jump", 0) == jumps[i],
                         f"Unexpected or missing jump at {i}")
@@ -413,6 +424,11 @@ def verify_capture(root, row):
             require(passage["passed"], f"Invalid expert gate passage: {passage}")
         require(timing.get("interaction_passages") == passages, "Interaction timing mismatch")
         report["interaction_passages"] = passages
+    if dynamic:
+        passages = check_dynamic_passages(route, positions, phases, turnaround=timing.get("turnaround_frame"))
+        require(all(p["passed"] for p in passages), f"Invalid expert dynamic crossings: {passages}")
+        require(timing.get("dynamic_passages") == passages, "Dynamic timing mismatch")
+        report["dynamic_passages"] = passages
     return report
 
 

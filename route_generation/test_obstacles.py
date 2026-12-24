@@ -66,6 +66,43 @@ class ObstacleRoutes(unittest.TestCase):
                 self.assertEqual(route, self.generate(bypass_side=side).routes[0])
         self.assertFalse((self.folder / "walkable_map.json").exists())
 
+    def test_timed_crossings_are_separate_and_replayable(self):
+        from .dynamic import validate_dynamic
+        from .resample import _restore
+
+        self.assertFalse(self.generate(min_dynamic_obstacles=1).routes)
+        for invalid in (True, -1):
+            with self.assertRaises(ValueError):
+                self.generate(min_dynamic_obstacles=invalid)
+        roads = self.manifest["road_network"]
+        roads.update(obstacles=[], obstacle_mode="none")
+        sites = [dict(id=f"dynamic_{i}", road_segment_id=str(i), kind=kind, axis="x",
+                      center=[12+i*24, 5, 0], period_ticks=period, initial_phase=3)
+                 for i, (kind, period) in enumerate([("rising_pillar", 100), ("rising_gate", 132)])]
+        self.manifest["dynamic_obstacles"] = sites
+        (self.folder / "manifest.json").write_text(json.dumps(self.manifest))
+        result = self.generate(min_dynamic_obstacles=2, max_obstacles=0)
+        route, = result.routes
+        self.assertEqual(result.report["dynamic_obstacle_counts"], [2])
+        self.assertEqual([o["path_index"] for o in route["dynamic_obstacles"]], [12, 36])
+        self.assertEqual(route, self.generate(min_dynamic_obstacles=2, max_obstacles=0).routes[0])
+        config, _ = _restore(self.folder, self.manifest, json.loads(result.routes_path.read_text()), result.report)
+        self.assertEqual(config.min_dynamic_obstacles, 2)
+        self.assertFalse(self.generate(min_dynamic_obstacles=3).routes)
+        validate_dynamic(route, self.manifest)
+        offset = deepcopy(route)
+        offset["path_world"][12][2] = 1
+        offset["dynamic_obstacles"].pop(0)
+        with self.assertRaisesRegex(ValueError, "center lane"):
+            validate_dynamic(offset, self.manifest)
+        route["dynamic_obstacles"][0]["initial_phase"] += 1
+        with self.assertRaises(ValueError):
+            validate_dynamic(route, self.manifest)
+        sites[0]["center"][0] = 3
+        (self.folder / "manifest.json").write_text(json.dumps(self.manifest))
+        self.assertFalse(self.generate(min_dynamic_obstacles=1).routes)
+
+
     def test_unavailable_lane_and_heading(self):
         self.add_block(12, -1)  # only +Z remains open
         self.scene = world_geometry(self.manifest)
