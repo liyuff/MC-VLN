@@ -1,5 +1,7 @@
 """Geometry of the verified superflat world, queried in local (x, z) coordinates."""
 
+from functools import cached_property
+
 from world_generation.trigger_limits import DEFAULT_MAX_TRIGGER_DISTANCE
 from world_generation.frontage import checked_frontage
 from world_generation.obstacles import verify_obstacles
@@ -9,6 +11,7 @@ class NavigationGeometry:
     """Keep only rectangles and recorded obstacle positions, independent of world area."""
 
     def __init__(self, manifest):
+        self.manifest = manifest
         self.interactions = manifest.get("interactions", [])
         self.max_trigger_distance = manifest.get("spec", {}).get("max_trigger_distance", DEFAULT_MAX_TRIGGER_DISTANCE)
         world = manifest["world"]
@@ -88,6 +91,12 @@ class NavigationGeometry:
         x, z = point
         return self.in_bounds(point) and not any(
             a <= x <= b and c <= z <= d for a, c, b, d in self.footprints)
+
+    @cached_property
+    def reference_graph(self):
+        """Rebuild physical edges once per verified map, independent of route labels."""
+        from .world_context import WorldContext
+        return WorldContext(self.manifest, geometry=self).graph()
 
     def is_clear(self, point):
         """An anchor, approach or bypass must have real space to stand."""

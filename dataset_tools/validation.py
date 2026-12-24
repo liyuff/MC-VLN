@@ -57,27 +57,62 @@ def world_geometry(manifest):
     return world.geometry, world.obstacles
 
 
-def _diagonal_steps(geometry, route):
-    """Authorize unit diagonals only on the declared edge and in order."""
-    if not geometry.diagonals:
-        return set()
-    from route_generation.road_graph import diagonal_path
-    ids, distances = route["road_segment_ids"], route["edge_distances"]
-    require(len(ids) == len(distances) and sum(distances) == route["num_steps"],
-            "Invalid edge distances")
+def _matching_edge(graph, start, end, sid, points):
+    return next((edge for edge in graph.get_edges(start, end)
+                 if edge.road_segment_id == sid and edge.distance == len(points)-1
+                 and edge.path_from(start) == points), None)
+
+
+def _road_steps(geometry, route):
+    """Bind each scored road, including entrance connectors, to its directed grid path."""
+    keys, distances = route["anchor_ids"], route["edge_distances"]
+    rid = route.get("route_id", "route")
+    require(isinstance(keys, list) and all(isinstance(k, str) for k in keys)
+            and isinstance(distances, list) and len(keys) == len(distances)+1 and distances
+            and all(type(n) is int and n > 0 for n in distances)
+            and sum(distances) == route["num_steps"], f"{rid}: invalid edge distances")
+    require(keys[0] == route.get("start_anchor_id", keys[0])
+            and keys[-1] == route.get("goal_anchor_id", keys[-1]), f"{rid}: invalid start/goal")
+    manifest = geometry.manifest
+    if "schema_version" not in manifest and not manifest["road_network"].get("segments"):
+        return set()  # Older geometry-only inputs have no declared road network.
+    ids = route.get("road_segment_ids")
+    require(isinstance(ids, list) and len(ids) == len(distances), f"{rid}: invalid road segment count")
+    graph = geometry.reference_graph
+    anchors = route.get("anchors")
+    if anchors is not None:
+        if isinstance(anchors, dict):
+            anchors = [anchors.get(key) for key in keys]
+        require(len(anchors) == len(keys), f"{rid}: invalid anchor count")
+        for key, anchor, step in zip(keys, anchors, accumulate(distances, initial=0)):
+            source = graph.anchors.get(key)
+            require(isinstance(anchor, dict) and anchor.get("anchor_id", key) == key
+                    and source is not None
+                    and all(anchor[field] == getattr(source, field)
+                            for field in ("source_id", "source_kind", "anchor_type") if field in anchor)
+                    and anchor.get("world_pos") == route["path_world"][step]
+                    and anchor.get("grid_pos", route["path_grid"][step]) == route["path_grid"][step],
+                    f"{rid}: anchor {key} does not match path at step {step}")
     indices, cursor, count = set(), 0, 0
-    for sid, n in zip(ids, distances):
-        require(type(n) is int and n > 0, "Invalid segment length")
-        if sid in geometry.diagonals:
-            expected = diagonal_path(geometry.diagonals[sid], geometry.origin, geometry)
-            actual = tuple(map(tuple, route["path_grid"][cursor:cursor+n+1]))
-            require(expected and actual in (expected, expected[::-1]), "Invalid diagonal crossing")
+    for i, (sid, n) in enumerate(zip(ids, distances)):
+        start, end = keys[i:i+2]
+        points = tuple(map(tuple, route["path_grid"][cursor:cursor+n+1]))
+        edge = _matching_edge(graph, start, end, sid, points)
+        # A standalone sampler may have allowed a longer entrance connector.
+        # Its length is bounded by this edge, even in pre-versioned exports.
+        if edge is None and any(k.startswith("building:") for k in (start, end)):
+            extended = WorldContext(manifest, geometry=geometry).graph(max_connector_distance=n)
+            edge = _matching_edge(extended, start, end, sid, points)
+        require(edge is not None, f"{rid}: road segment {i+1} ({sid}) does not match "
+                                  f"{start} -> {end} at steps {cursor}..{cursor+n}")
+        if edge.diagonal:
             indices.update(range(cursor+1, cursor+n+1))
             count += 1
         cursor += n
     distance = cursor + len(indices)*(math.sqrt(2)-1)
-    require(route.get("diagonal_segments") == count
-            and math.isclose(route.get("length_blocks", -1), distance), "Invalid diagonal statistics")
+    if geometry.diagonals or "diagonal_segments" in route or "length_blocks" in route:
+        require(route.get("diagonal_segments") == count
+                and math.isclose(route.get("length_blocks", -1), distance), "Invalid diagonal statistics")
     return indices
 
 
@@ -89,7 +124,7 @@ def check_path(scene, route):
                                   "spec": {"max_trigger_distance": geometry.max_trigger_distance}})
     ox, y, oz = geometry.origin
     require(len(route["path_grid"]) == len(route["path_world"]) == route["num_steps"]+1, "Route length")
-    diagonal = _diagonal_steps(geometry, route)
+    diagonal = _road_steps(geometry, route)
     for i, (x, z) in enumerate(route["path_grid"]):
         require(type(x) is int and type(z) is int
                 and route["path_world"][i] == [x+ox, y, z+oz]
@@ -156,16 +191,80 @@ def _load(root, row):
 
 
 def load_sample(root, episode_id):
-    """Read one logical training example, resolving global IDs relative to the root."""
+    """Reject mismatched labels before simulation, image rendering or a paid request."""
     root = Path(root).resolve()
     for row in _rows(root):
         if row["episode_id"] == episode_id:
-            return _load(root, row)
+            data = _load(root, row)
+            report = read(data["capture_dir"] / "validation.json")
+            if "reference_version" in data["capture"]:
+                for name, digest in _reference_hashes(data).items():
+                    require(report["sha256"].get(name) == digest,
+                            f"{episode_id}/{row['route_id']}: {name} changed after validation")
+            else:
+                # Old publications did not bind route or prompt bytes. Independently
+                # replay their checks instead of trusting or backfilling a digest.
+                scene = verify_world(data["world_dir"], row["world_id"])
+                check_path(scene, data["route"])
+                require(verify_capture(root, row) == report, "Validation report mismatch")
+            return data
     raise KeyError(episode_id)
+
+
+def _reference_hashes(sample):
+    require(sample["capture"]["reference_version"] == 1, "Unsupported reference version")
+    paths = [sample["world_dir"] / "manifest.json", sample["route_dir"] / "route.json",
+             sample["route_dir"] / "instruction.json", sample["capture_dir"] / "capture.json",
+             sample["capture_dir"] / "alignment.json"]
+    return {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in paths}
+
+
+def _check_landmark_sources(sample):
+    """Bind named landmarks to the map and recompute numbered prefixes on the outward path."""
+    from instruction.events import PASS_DISTANCE
+    from instruction.house_ordinals import count_templates
+
+    route = sample["route"]
+    events = sample["alignment"]["events"]
+    manifest = read(sample["world_dir"] / "manifest.json")
+    selected = [e for e in events if e.get("metadata", {}).get("landmark", {}).get("status") == "selected"]
+    if manifest.get("spec", {}).get("ordinal_mode") == "on":
+        require(any("building_ordinal" in e["metadata"] for e in selected),
+                f"{route['route_id']}: missing selected ordinal landmark")
+    numbered = [e for e in events if "building_ordinal" in e.get("metadata", {})]
+    if not selected and not numbered:
+        return
+    scene = WorldContext(manifest).scene
+    for event in selected:
+        meta = event["metadata"]
+        if "building_ordinal" in meta or "house_ordinal" in meta:
+            continue
+        building = scene.buildings.get(event["source_ids"].get("building_id"))
+        require(building, f"{event['event_id']}: unknown landmark")
+        names = {building["building_ref"]}
+        if event["type"] in ("ARRIVE", "WAYPOINT"):
+            names.add("that " + building["building_ref"].removeprefix("the "))
+        ref = meta.get("road_relation", event["slots"]).get("building_ref")
+        require(ref in names, f"{event['event_id']}: landmark name disagrees with map")
+    if not numbered:
+        return
+    end = route.get("turnaround_index", route["num_steps"])
+    path = [(x, z) for x, _, z in route["path_world"][:end+1]]
+    require(scene.ordinal_mode == "on", "Ordinal labels require an ordinal map")
+    expected = {(step, bid): (phrase, evidence)
+                for step, bid, phrase, evidence in count_templates(path, scene, PASS_DISTANCE)}
+    for event in numbered:
+        item = expected.get((event["route_index"], event["source_ids"]["building_id"]))
+        require(item and item[0] == event["slots"]["building_ref"]
+                and all(event["metadata"].get(k) == v for k, v in item[1].items()),
+                f"{route['route_id']}/{event['event_id']}: ordinal evidence disagrees with map or path")
 
 
 def _check_labels(route, inst, timing, n):
     from instruction.validation import check_events, check_sentence_windows
+    if "difficulty" in route:
+        require(route["difficulty"]["instruction"] == inst.get("instruction_difficulty", "custom"),
+                f"{route['route_id']}: instruction difficulty does not match the route label")
     events, sentences = timing["events"], inst["sentences"]
     distances = route["edge_distances"]
     require(len(distances) == len(route["anchor_ids"])-1 > 0, "Inconsistent edge count")
@@ -235,6 +334,7 @@ def verify_capture(root, row):
     require((meta["frames_dir"], meta["states_path"], meta["actions_path"], meta["alignment_path"]) ==
             ("frames", "states.jsonl", "actions.jsonl", "alignment.json"), "Non-portable recording paths")
     _check_labels(route, inst, timing, n)
+    _check_landmark_sources(sample)
     config = CaptureConfig(map_dir=sample["world_dir"], world_dir="save", **meta["config"])
     check_obstacle_hints(route, inst, events=timing["events"])
     obstacles = route.get("obstacles", ())
@@ -289,8 +389,10 @@ def verify_capture(root, row):
     for event, window in zip(timing["events"], expected["events"]):
         require(all(event[k] == v for k,v in window.items()), "Event timing mismatch")
     x, _, z = route["path_world"][-1]
-    checksums = {name: hashlib.sha256((cap / name).read_bytes()).hexdigest()
-                 for name in ("states.jsonl", "actions.jsonl", "capture.json", "alignment.json")}
+    checksums = _reference_hashes(sample) if "reference_version" in meta else {}
+    for name in ("states.jsonl", "actions.jsonl", "capture.json", "alignment.json"):
+        if name not in checksums:
+            checksums[name] = hashlib.sha256((cap / name).read_bytes()).hexdigest()
     report = dict(status="passed", capture_id=row["capture_id"], num_frames=n, num_actions=n-1,
                   num_sentences=len(inst["sentences"]), final_error_xz=round(math.hypot(pose.x-x, pose.z-z), 5),
                   frames_sha256_tree=digest.hexdigest(), sha256=checksums)

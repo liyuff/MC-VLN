@@ -1,14 +1,17 @@
 """End-to-end checks against real street geometry and an actual voxel grid."""
+from copy import deepcopy
 from dataclasses import replace
+from itertools import accumulate
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
 from common.world_context import WorldContext
-from dataset_tools.validation import world_geometry
+from dataset_tools.validation import check_path, world_geometry
 from instruction import InstructionConfig, generate_from_data, verify_instructions
 from instruction.config import VISIBILITY_DEFAULTS
+from instruction.validation import check_sentence_windows
 from route_generation import RouteConfig
 from .environment import route_environment
 from .pipeline import generate
@@ -99,3 +102,26 @@ class OrdinalWorldTest(unittest.TestCase):
             cfg.output_path.write_text(json.dumps(data))
             with self.assertRaisesRegex(ValueError, "counted_building_ids"):
                 verify_instructions(cfg)
+
+    def test_road_ids_must_bind_to_the_actual_trajectory(self):
+        context = WorldContext.load(self.root)
+        geometry = world_geometry(context)
+        route = deepcopy(self.routes["routes"][0])
+        check_path(geometry, route)
+        segments = context.manifest["road_network"]["segments"]
+        other = next(s["segment_id"] for s in segments if s["segment_id"] not in route["road_segment_ids"])
+        for wrong in (other, "not_in_world"):
+            with self.subTest(wrong=wrong):
+                route["road_segment_ids"][1] = wrong
+                with self.assertRaisesRegex(ValueError, "road segment 2"):
+                    check_path(geometry, route)
+
+    def test_equal_length_ordinal_substitution_is_not_a_valid_label(self):
+        route = self.routes["routes"][0]
+        row = self.saved["routes"][0]
+        variant = deepcopy(row["instructions"][0])
+        for part in [variant, *variant["sentences"]]:
+            part["text"] = part["text"].replace("fourth windmill", "second windmill")
+        ends = list(accumulate(route["edge_distances"]))
+        with self.assertRaisesRegex(ValueError, "ordinal landmark text"):
+            check_sentence_windows(route, variant, row["events"], ends, False)

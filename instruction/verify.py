@@ -4,6 +4,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from .config import InstructionConfig, ROAD_DEFAULTS
+from .batches import verify_profile
 from .generator import InstructionGenerationError, _read_json, generate_from_data
 from .language import load_templates
 
@@ -26,7 +27,7 @@ def _compare(expected, actual, location):
         raise ValueError(f"{location}: mismatch, expected {repr(expected)[:100]}, got {repr(actual)[:100]}")
 
 
-def verify_instructions(config: InstructionConfig, *, anchors=None) -> dict:
+def verify_instructions(config: InstructionConfig, *, anchors=None, _publishing=False) -> dict:
     """Reproduce the selected file in memory, ignoring machine-specific paths in it."""
     saved = _read_json(config.output_path)
     if not isinstance(saved, dict) or not isinstance(saved.get("config"), dict):
@@ -69,7 +70,8 @@ def verify_instructions(config: InstructionConfig, *, anchors=None) -> dict:
         templates["template_version"] = "v1"
     try:
         # Recompute every observation independently, including repeated poses.
-        result = generate_from_data(_read_json(replay.manifest_path), _read_json(replay.routes_path),
+        manifest, routes = _read_json(replay.manifest_path), _read_json(replay.routes_path)
+        result = generate_from_data(manifest, routes,
                                     replay, anchors=anchors, templates=templates, legacy=legacy,
                                     cache_ratios=False)
     except (InstructionGenerationError, KeyError, TypeError, IndexError) as exc:
@@ -89,5 +91,6 @@ def verify_instructions(config: InstructionConfig, *, anchors=None) -> dict:
             for variant in expected["instructions"]:
                 variant.pop("granularity")
         _compare(expected, actual, f"{expected['world_id']}/{expected['route_id']}")
+    verify_profile(replay.routes_path, config.output_path, manifest, routes, saved, publishing=_publishing)
     return dict(num_routes=result.num_routes, num_instructions=result.num_instructions,
                 seed=seed, output_path=str(Path(config.output_path)))

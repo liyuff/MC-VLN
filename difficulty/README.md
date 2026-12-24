@@ -54,6 +54,8 @@ python -m difficulty --difficulty easy --instruction-difficulty hard --memory-di
 
 `--map-dir` 下的 `difficulty_world.json` 记录世界参数和文件校验值。用相同世界参数加 `--reuse-world` 复用，增加一个路线批次。改变道路几何、障碍布置、建筑配置等需换新目录。
 
+新建世界使用第 2 版校验记录，覆盖清单、体素、`world/level.dat` 和 `world/region/*.mca`。缺失、更改或增加区域文件时，在创建路线批次前停止。旧记录没有区域文件摘要，复用时会核对原有摘要并完整运行 `verify-map`，不自动更新旧记录。如果存档被改过，请恢复对应原件或在新目录重建。
+
 以下命令复用前面的地图，选择单程路线。复用地图不会锁定轨迹，比较同一条路线的不同指令时需核对 `path_world`。
 
 ```bash
@@ -61,6 +63,8 @@ python -m difficulty --difficulty easy --reuse-world --map-dir dataset/.staging/
 ```
 
 每批位于 `routes/batch_XXXXXX/`。查看 `generation_report.json` 中的 `difficulty.plan`、`difficulty.environment` 和 `difficulty.routes`。去程路径存放在 `routes.json`，指令位于 `instructions/instructions.json` 或 `instructions/return_to_start.json`。往返仅在执行时展开。默认每条最多尝试 3000 次，可调 `--max-sampling-attempts`。若采样不足，保留拒绝原因，整批不发布。只有完成且回读一致的批次有 `.complete`。
+
+已完成批次的报告保存原始指令摘要。单独用 `python -m instruction` 改写时，默认在原批次的 `instruction_versions/` 中另存。[版本选择和采集方法](../instruction/README.md#难度批次的指令版本)。
 
 ## 接采集
 

@@ -71,7 +71,8 @@ class CombinedProfileTests(unittest.TestCase):
     def test_world_reuse_requires_same_files_and_parameters(self):
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
-            for filename in ("manifest.json", "voxels.npz"):
+            (root/"world/region").mkdir(parents=True)
+            for filename in ("manifest.json", "voxels.npz", "world/level.dat", "world/region/r.0.0.mca"):
                 (root/filename).write_bytes(b"abc")
             opts = make_plan("easy", seed=42)["world"]
             (root/"difficulty_world.json").write_text(json.dumps(
@@ -81,6 +82,16 @@ class CombinedProfileTests(unittest.TestCase):
                 _world(root, opts, False)
             with self.assertRaises(ValueError):
                 _world(root, dict(opts, seed=123), True)
+            for name in ("world/level.dat", "world/region/r.0.0.mca", "world/region/r.0.1.mca"):
+                with self.subTest(name=name):
+                    (root/name).write_bytes(b"changed")
+                    with self.assertRaisesRegex(ValueError, "World settings or files changed"):
+                        _world(root, opts, True)
+                    (root/name).unlink()
+                    if name != "world/region/r.0.1.mca":
+                        with self.assertRaisesRegex(ValueError, "World settings or files changed"):
+                            _world(root, opts, True)
+                        (root/name).write_bytes(b"abc")
             (root/"voxels.npz").write_bytes(b"changed")
             with self.assertRaises(ValueError):
                 _world(root, opts, True)

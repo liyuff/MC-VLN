@@ -11,6 +11,7 @@ from typing import Any, Dict, List, Mapping, Optional, Tuple
 
 from dataset_tools.writer import stage_dataset, align
 from instruction.return_to_start import TASK as RETURN_TASK, return_route
+from instruction.batches import verify_profile
 from .config import CaptureConfig
 from .follower import RouteFollower
 from .gates import check_gate_passages
@@ -87,6 +88,12 @@ def capture_from_data(
     if output_dir.is_relative_to(Path(config.world_dir)):
         raise ValueError("Dataset must not be inside the world save")
     records, default_world = _routes(routes, Path(config.map_dir).name)
+    if ("revision" in instructions or any("difficulty" in r for r in records)
+            or Path(config.routes_path).with_name("generation_report.json").is_file()):
+        manifest = json.loads((Path(config.map_dir) / "manifest.json").read_bytes())
+        levels = verify_profile(config.routes_path, config.instructions_path, manifest, routes, instructions)
+        if levels is not None:
+            records = [dict(r, difficulty=dict(levels)) for r in records]
     if config.route_ids is not None:
         requested = set(config.route_ids)
         missing = requested - {str(route["route_id"]) for route in records}

@@ -42,6 +42,7 @@ from typing import Any, Dict, Iterable, List, Mapping, Optional, Tuple, Union
 from urllib.parse import quote
 
 from .config import InstructionConfig
+from .batches import prepare_revision, protect_published_file
 from .decisions import LandmarkDecisions, unmet_requirement
 from .events import extract_events
 from .language import load_templates, render_variants
@@ -75,6 +76,7 @@ class GenerationResult:
     language: str
     routes: List[Dict[str, Any]]
     output_path: Path
+    revision: Optional[Dict[str, Any]] = None
 
     @property
     def num_routes(self) -> int:
@@ -99,6 +101,7 @@ class GenerationResult:
             "num_routes": self.num_routes,
             "num_instructions": self.num_instructions,
             "routes": deepcopy(self.routes),
+            **({"revision": deepcopy(self.revision)} if self.revision is not None else {}),
         }
 
     def save(self, path: Optional[PathInput] = None) -> Path:
@@ -109,6 +112,7 @@ class GenerationResult:
         才创建输出目录；临时文件与目标文件位于同一目录，避免部分覆盖。
         """
         destination = Path(self.output_path if path is None else path).expanduser().resolve()
+        protect_published_file(destination)
         payload = json.dumps(self.to_dict(), ensure_ascii=False, indent=2, allow_nan=False) + "\n"
         destination.parent.mkdir(parents=True, exist_ok=True)
         temporary_path: Optional[Path] = None
@@ -341,7 +345,6 @@ class _InstructionBatch:
                     for sentence in variant["sentences"]:
                         window = record["events"][slice(*sentence["event_span"])]
                         sentence["landmark_mentions"] = sentence_mentions(window)
-            check_record(route, record, config)
             if scene.ordinal_mode == "on":
                 for variant in record["instructions"]:
                     if not _spoken_ordinal(record["events"], variant):
@@ -358,6 +361,9 @@ class _InstructionBatch:
                     if reason:
                         raise _LandmarkShortfall(world_id, route_id, reason, variant["variant_id"], counts)
                     variant["landmark_counts"] = counts
+            # Let an unmet route constraint trigger the normal bounded resampling
+            # path before validating the final text selected for publication.
+            check_record(route, record, config)
         except (KeyError, ValueError, IndexError, TypeError) as error:
             raise InstructionGenerationError(world_id, route_id, error) from error
         return record
@@ -408,7 +414,7 @@ class _InstructionBatch:
 def generate_instructions(
     config: InstructionConfig, *, anchors: Any = None, world: Optional[WorldContext] = None,
 ) -> GenerationResult:
-    """按配置读取输入并生成整批指令。补采成功后另存配套批次。
+    """按配置读取输入并生成整批指令。补采后另存配套批次，难度批次改写默认另存指令版本。
 
     实际输出以 result.output_path 和 result.config["routes_path"] 为准。
 
@@ -431,6 +437,7 @@ def generate_instructions(
     batch = _InstructionBatch(world or manifest, config)
     result = batch.generate(routes, anchors=anchors, repair=repair if anchors is None else None)
     if sampler is None:
+        prepare_revision(result, config.routes_path, manifest, routes)
         result.save()
     else:
         sampler.publish(result)

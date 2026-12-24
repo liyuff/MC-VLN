@@ -11,6 +11,21 @@
 
 每条路线生成完整英文导航指令 `text`，`sentences` 记录每句话覆盖的路线与事件区间。
 
+## 难度批次的指令版本
+
+使用 `python -m difficulty` 生成的完整批次保留原始路线、指令与报告。再次生成指令时，默认写到该批次的 `instruction_versions/version_000001/`，按次递增。原始指令仍是默认采集和复验的对象。显式指定独立 `--output-dir` 时以指定目录为准。普通路线批次沿用已有行为。
+
+以下示例在一张新地图上用同一条往返路线对比 Hard 和 Easy 指令。每次以生成回执中的实际文件路径为准。
+
+```sh
+python -m difficulty --map-dir demo_versions --style desert --seed 72 --difficulty hard --ordinal-mode on --num-variants 2
+python -m instruction --map-dir demo_versions --routes-path routes/batch_000001/routes.json --return-to-start --difficulty easy --seed 123 --json-stdout
+python -m instruction --map-dir demo_versions --routes-path routes/batch_000001/routes.json --return-to-start --output-dir routes/batch_000001/instruction_versions/version_000001 --verify-only
+python -m capture --map-dir demo_versions --routes-path routes/batch_000001/routes.json --return-to-start --instructions-path routes/batch_000001/instruction_versions/version_000001/return_to_start.json --output-dir dataset/version_capture
+```
+
+新文件的 `config` 记录生效参数，`revision` 记录来源批次、实际五个难度标签、各条指令统计和校验摘要。默认不指定指令难度时，独立版本记为 `custom`。若切换单程和往返，记忆难度也记为 `custom`。原路线约束仍然生效，不满足时会终止改写。采集前会核对来源数据和标签，导出使用选定版本的难度。
+
 ## 在路口选离指定建筑最近的路
 
 在项目根目录运行。使用已有的地图和路线批次，地图目录需要有 `voxels.npz`。
@@ -60,7 +75,7 @@ python -m instruction --map-dir dataset/.staging/maps/map_42 --output-dir compar
 
 在命令行和 `generate_instructions` 中，若建筑终点或折返点无法可靠描述，或任一语言版本未满足地标转向或依赖建筑的路口数量，程序就会按原路线参数重新采样这一条。补采保留原编号，避开整批已有的路径，沿用本次指令种子、粒度、往返、障碍提示和可见性设置。新路线的所有语言版本都要通过。每个失败编号最多尝试原 `max_sampling_attempts` 次（默认 1000），包括未找到路径和预筛未通过的次数。不会降低门槛。
 
-- 没有补采时，指令仍写入原定目录。发生补采时，程序在地图的 `routes/` 下另建编号批次，配套保存路线、报告和本次指令，写完后才标为完整。原批次和旧指令保持不变。单程和往返文件只生成本次请求的那一份。另行指定的独立导出目录也会收到一份指令。
+- 普通批次没有补采时，指令仍写入原定目录。发生补采时，程序在地图的 `routes/` 下另建编号批次，配套保存路线、报告和本次指令，写完后才标为完整。原批次和旧指令保持不变。单程和往返文件只生成本次请求的那一份。另行指定的独立导出目录也会收到一份指令。
 - 使用新批次的 `routes.json` 采集和复验。CLI 会打印配套路径，JSON 回执新增 `resampled=true` 和 `routes_path`。Python 调用方可用 `InstructionConfig(**result.config)` 复验，原配置仍指向原批次。报告中的 `instruction_resampling` 记录来源、被替换的编号、新旧种子、拒绝原因与尝试次数。
 - 自动补采需要同一地图的完整 `routes.json` 和同目录的 `generation_report.json`。旧报告缺少采样配置时，对未记录参数使用当前默认值，只有原路线和报告字段能逐一复现才允许补采，并标记 `legacy_defaults_replayed`。旧批次使用过未记录的自定义约束时，建议按原参数重新生成路线。
 - 超出尝试上限、输入损坏、采样参数与地图或路线不匹配时，保留原批次并报错。手写路线、外部共享锚点、`generate_from_data` 和 `--verify-only` 不自动改换路线。

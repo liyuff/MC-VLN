@@ -69,7 +69,8 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--output-dir", default=None,
-        help="Output directory relative to map-dir or absolute. Defaults to the selected batch's instructions/.",
+        help="Directory relative to map-dir or absolute. Rewrites of published difficulty batches "
+             "default to a new instruction_versions/version_N/ directory. Verification defaults to the original.",
     )
     parser.add_argument(
         "--seed", type=int, default=None,
@@ -170,6 +171,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             if result.config["routes_path"] != str(config.routes_path):
                 receipt["resampled"] = True
                 receipt["routes_path"] = result.config["routes_path"]
+            if result.revision is not None:
+                receipt.update(routes_path=result.config["routes_path"], revision=True,
+                               levels=result.revision["levels"])
         receipt["validation"] = "passed"
         if args.json_stdout:
             print(json.dumps(receipt, ensure_ascii=False))
@@ -180,6 +184,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             print("Seed: {}".format(receipt["seed"]))
             if receipt.get("resampled"):
                 print("已补采并另存新批次，请使用配套路线：{}".format(receipt["routes_path"]))
+            if receipt.get("revision"):
+                print("已保留原难度批次，新指令另存。采集此版本请使用 --instructions-path 指定下方文件。")
             print("Output: {}".format(receipt["output_path"]))
     except Exception as error:
         print("instruction: {}".format(error), file=sys.stderr)

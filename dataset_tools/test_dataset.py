@@ -10,6 +10,7 @@ from PIL import Image
 
 from capture import CaptureConfig, Observation, Pose, RouteFollower, capture_from_data
 from .validation import world_geometry
+from .validation import verify_capture
 from . import build_dataset, load_sample, verify_dataset
 
 
@@ -168,6 +169,41 @@ class DatasetTests(unittest.TestCase):
         write(path, data)
         with self.assertRaisesRegex(ValueError, "Invalid route point 1"):
             verify_dataset(self.output)
+
+    def test_load_rejects_changed_references_before_rollout(self):
+        self.live_batch("dataset", self.map_dir)
+        sample = load_sample(self.output, "episode_000001")
+        for folder, filename in (("route_dir", "route.json"), ("route_dir", "instruction.json"),
+                                 ("world_dir", "manifest.json"), ("capture_dir", "alignment.json")):
+            path = sample[folder] / filename
+            original = path.read_bytes()
+            with self.subTest(name=filename):
+                try:
+                    path.write_bytes(original + b" ")
+                    with self.assertRaisesRegex(ValueError, filename):
+                        load_sample(self.output, "episode_000001")
+                    with self.assertRaisesRegex(ValueError, "Validation report mismatch"):
+                        verify_dataset(self.output)
+                finally:
+                    path.write_bytes(original)
+
+    def test_legacy_load_replays_validation_and_does_not_rewrite_reports(self):
+        self.live_batch("dataset", self.map_dir)
+        sample = load_sample(self.output, "episode_000001")
+        cap = sample["capture_dir"]
+        data = sample["capture"]
+        data.pop("reference_version")
+        write(cap / "capture.json", data)
+        old = verify_capture(self.output, sample["index"])
+        self.assertNotIn("route.json", old["sha256"])
+        write(cap / "validation.json", old)
+        self.assertEqual(load_sample(self.output, "episode_000001")["capture"], data)
+        self.assertEqual(read(cap / "validation.json"), old)
+        prompt = sample["instruction"]
+        prompt["text"] = "Wrong."
+        write(sample["route_dir"] / "instruction.json", prompt)
+        with self.assertRaisesRegex(ValueError, "Instruction text mismatch"):
+            load_sample(self.output, "episode_000001")
 
     def test_same_local_route_id_in_two_worlds_and_repeated_recording(self):
         other = self.make_world("map_b", 43)

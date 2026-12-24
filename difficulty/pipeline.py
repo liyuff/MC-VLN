@@ -8,6 +8,7 @@ import subprocess
 import sys
 
 from instruction import InstructionConfig, verify_instructions
+from instruction.batches import digest, instruction_stats
 from instruction.generator import _InstructionBatch, _LandmarkShortfall
 from common.world_context import WorldContext
 from common.route_batches import reserve_output
@@ -25,8 +26,48 @@ def _save(path, data):
 
 
 def _map_fingerprint(root):
-    return {name: hashlib.sha256((root/name).read_bytes()).hexdigest()
-            for name in ("manifest.json", "voxels.npz")}
+    # The generator verifies the save before publishing it. Cover the playable
+    # chunks as well as the two inputs used by the offline route planner.
+    regions = sorted((root / "world/region").glob("*.mca"))
+    if not regions:
+        raise ValueError("World settings or files changed: missing world/region/*.mca")
+    paths = [root / name for name in ("manifest.json", "voxels.npz", "world/level.dat")]
+    paths.extend(regions)
+    files = {}
+    for path in paths:
+        key = path.relative_to(root).as_posix()
+        try:
+            with path.open("rb") as stream:
+                digest = hashlib.sha256()
+                for block in iter(lambda: stream.read(1024 * 1024), b""):
+                    digest.update(block)
+        except OSError as exc:
+            raise ValueError(f"World settings or files changed: cannot read {key}") from exc
+        files[key] = digest.hexdigest()
+    return files
+
+
+def _check_world_files(root, previous):
+    actual = _map_fingerprint(root)
+    expected = previous["files"]
+    if previous.get("version") is None and not any(k.startswith("world/region/") for k in expected):
+        # Before v2, maps did not record level.dat either. Only accept
+        # the exact legacy key set, then verify the actual chunks independently.
+        legacy = {k: v for k, v in actual.items() if not k.startswith("world/region/")}
+        legacy.pop("world/level.dat")
+        if expected == legacy:
+            result = subprocess.run(
+                [sys.executable, "-B", "-m", "generation", "verify-map", "--map-dir",
+                 str(root), "--json-stdout"],
+                cwd=Path(__file__).resolve().parents[1] / "world_generation",
+                capture_output=True, text=True, encoding="utf8", errors="replace")
+            if result.returncode or json.loads(result.stdout).get("status") != "ok":
+                raise ValueError("World settings or files changed: " + (result.stderr or result.stdout)[-800:])
+            return
+    if actual != expected or previous.get("version", 2) != 2:
+        changed = sorted(k for k in actual.keys() | expected.keys() if actual.get(k) != expected.get(k))
+        raise ValueError(f"World settings or files changed: {', '.join(changed[:4]) or 'unknown version'}. "
+                         "Choose a new map directory.")
 
 
 def _world(root, options, reuse):
@@ -37,8 +78,9 @@ def _world(root, options, reuse):
         # but never acquire a fabricated ordinal row by changing a flag.
         if "ordinal_mode" in options:
             previous["options"].setdefault("ordinal_mode", "off")
-        if previous["options"] != options or previous["files"] != _map_fingerprint(root):
+        if previous["options"] != options:
             raise ValueError("World settings or files changed. Choose a new map directory.")
+        _check_world_files(root, previous)
         return
     if root.exists() and (not root.is_dir() or any(root.iterdir())):
         raise FileExistsError(f"Map directory is not empty: {root}. Use a new directory or --reuse-world.")
@@ -52,25 +94,7 @@ def _world(root, options, reuse):
                             encoding="utf8", errors="replace")
     if result.returncode:
         raise ValueError("World generation failed: " + (result.stderr or result.stdout)[-1400:])
-    _save(record, dict(options=options, files=_map_fingerprint(root)))
-
-
-def _instruction_stats(record):
-    first = record["instructions"][0]
-    counts = first["road_relation_counts"]
-    landmark = first.get("landmark_counts", {})
-    nearest = [e for e in record["events"] if "road_relation" in e["metadata"]]
-    return dict(granularity=first["granularity"], sentences=len(first["sentences"]),
-                variants=len(record["instructions"]), eligible=counts["eligible"],
-                ordinals=[dict(rank=e["metadata"]["building_ordinal"],
-                               template_id=e["metadata"]["ordinal_template_id"],
-                               side=e["metadata"]["ordinal_side"], route_index=e["route_index"])
-                          for e in record["events"] if "building_ordinal" in e["metadata"]
-                          and e["metadata"]["landmark"]["status"] == "selected"],
-                nearest=counts["selected"], nearest_turns=sum(e["slots"]["direction"] != "straight"
-                                                             for e in nearest),
-                landmark_decisions=landmark.get("landmark_decisions"),
-                dependent_junctions=landmark.get("landmark_dependent_junctions"))
+    _save(record, dict(version=2, options=options, files=_map_fingerprint(root)))
 
 
 def generate(map_dir, plan, *, reuse_world=False):
@@ -121,7 +145,7 @@ def generate(map_dir, plan, *, reuse_world=False):
         except _LandmarkShortfall as exc:
             return exc.reason
         record = output.routes[0]
-        labels = _instruction_stats(record)
+        labels = instruction_stats(record)
         if labels["nearest_turns"] < plan["instruction_limits"]["min_road_relation_turns"]:
             return "too_few_road_relation_turns"
         trajectories.add(key)
@@ -148,9 +172,10 @@ def generate(map_dir, plan, *, reuse_world=False):
         raise ValueError(f"Only {len(accepted)}/{cfg.num_routes} routes qualified. "
                          f"Original constraints retained. See {folder/'generation_report.json'} "
                          f"for rejection counts {report['failure_reasons']}")
+    report["difficulty"]["instructions_sha256"] = digest(combined.to_dict())
     write_batch(folder, routes, report)
     combined.save()
-    receipt = verify_instructions(instructions)
+    receipt = verify_instructions(instructions, _publishing=True)
     (folder/".complete").touch(exist_ok=False)
     return dict(map_dir=str(root), routes_path=str(folder/"routes.json"),
                 report_path=str(folder/"generation_report.json"),

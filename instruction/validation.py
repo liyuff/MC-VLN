@@ -80,6 +80,31 @@ def _check_ordinal(event):
         raise ValueError(f"{event['event_id']}: inconsistent house ordinal")
 
 
+def _check_landmark_text(sentence, event):
+    """Bind selected names and ordinals to the utterance, allowing coordinated references."""
+    slots = event["slots"]
+    label = slots["building_ref"].casefold()
+    numbered = "building_ordinal" in event["metadata"] or "house_ordinal" in event["metadata"]
+    if not numbered and event["type"] == "PASS_BUILDING":
+        side = slots.get("turn_side") or slots.get("side")
+        if side and not label.endswith((" on your left", " on your right")):
+            label += " on your " + side
+    text = sentence["text"].casefold()
+    if re.search(r"(?<!\w)" + re.escape(label) + r"(?!\w)", text):
+        return
+    noun, _, side = label.rpartition(" on your ")
+    if sentence.get("group_id") == "STRAIGHT_RUN":
+        refs = [s.casefold() for s in sentence["slots"].get("landmark_refs", [])]
+        if (label in refs and re.search(r"(?<!\w)" + re.escape(noun) + r"(?=,| and then )", text)
+                and re.search(r", (?:both|all) on your " + re.escape(side) + r"\b", text)):
+            return
+        if (len(refs) == 2 and label == refs[1] and refs[0].rpartition(" on your ")[0] == noun
+                and f"past {refs[0]}, then past the one on your {side}." in text):
+            return
+    kind = "ordinal landmark" if numbered else "landmark"
+    raise ValueError(f"{sentence['sentence_id']}: {kind} text does not match {label!r}")
+
+
 def check_events(path, events, returning):
     end = len(path) - 1
     expected = ["WAYPOINT", "RETURN_TO_START"] if returning else ["ARRIVE"]
@@ -210,6 +235,11 @@ def check_sentence_windows(route, variant, events, ends, returning):
         if (first != cursor or not first < last <= len(events)
                 or sentence["event_ids"] != [e["event_id"] for e in window]):
             raise ValueError(f"{name}: missing, repeated or out-of-order events")
+        for event in window:
+            meta = event["metadata"]
+            if (meta.get("landmark", {}).get("status") == "selected"
+                    and "building_ref" in event["slots"]):
+                _check_landmark_text(sentence, event)
         if variant.get("landmark_planning"):
             mentions = sentence_mentions(window)
             if sentence.get("landmark_mentions", []) != mentions:
@@ -248,6 +278,8 @@ def check_sentence_windows(route, variant, events, ends, returning):
                 direction = event["slots"]["direction"]
                 # A building on your left or a bypass on the left is not a left turn.
                 commands = _TURN.findall(text.lower())
+                if direction == "straight" and commands:
+                    raise ValueError(f"{name}: unexpected turn on a straight segment")
                 if direction != "straight" and (sentence["slots"].get("direction") != direction
                                                  or not commands or commands[-1] != direction):
                     raise ValueError(f"{name}: expected a {direction} turn")
