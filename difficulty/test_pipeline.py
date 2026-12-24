@@ -9,6 +9,8 @@ from instruction import InstructionConfig, InstructionGenerationError, SceneCont
 from instruction import generator, visibility
 from common.obstacle_labels import ObstacleIndex
 from common.route_batches import route_inputs
+from dataset_tools.validation import check_path, world_geometry
+from instruction.return_to_start import return_route
 from .pipeline import generate
 from .profiles import make_plan
 
@@ -36,6 +38,29 @@ class ProfilePipelineTests(unittest.TestCase):
                 a, b = (json.loads(Path(r[key]).read_bytes())["routes"] for r in (first, second))
                 self.assertEqual(len(a), 2)
                 self.assertEqual(a, b)
+
+    def test_gaps_hint_switch_preserves_path_and_both_directions(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp) / "gaps"
+            outputs = []
+            for hint in ("on", "off"):
+                plan = make_plan("medium", seed=620100, route_seed=42, instruction_seed=42,
+                                 obstacle_mode="gaps", obstacle_hint=hint,
+                                 overrides={"memory": "hard"}, num_variants=2)
+                receipt = generate(root, plan, reuse_world=bool(outputs))
+                route, = json.loads(Path(receipt["routes_path"]).read_bytes())["routes"]
+                record, = json.loads(Path(receipt["instructions_path"]).read_bytes())["routes"]
+                geometry = world_geometry(json.loads((root/"manifest.json").read_bytes()))
+                check_path(geometry, route)
+                check_path(geometry, return_route(route, record))
+                self.assertEqual({o["template_id"] for o in route["obstacles"]},
+                                 {"road_pit", "lava_trench"})
+                for variant in record["instructions"]:
+                    self.assertEqual(variant["obstacle_hint"], hint == "on")
+                    for term in ("deep pit", "lava trench"):
+                        self.assertEqual(variant["text"].lower().count(term), int(hint == "on"))
+                outputs.append((route, record["events"]))
+            self.assertEqual(*outputs)
 
     def test_combined_requirements_and_failed_batch_isolation(self):
         with TemporaryDirectory() as tmp:

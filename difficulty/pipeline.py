@@ -16,6 +16,7 @@ from route_generation.config import RouteConfig
 from route_generation.long_route import _plan_routes, write_batch
 from .environment import route_environment
 from .obstacles import obstacle_stats
+from world_generation.obstacles import GAP_MODES
 from .path_levels import path_stats
 
 
@@ -118,6 +119,7 @@ def generate(map_dir, plan, *, reuse_world=False):
         raise ValueError("World dynamic settings do not match the requested plan.")
     scene = world.scene
     levels = plan["levels"]
+    required_gaps = set(GAP_MODES.get(plan["world"].get("obstacle_mode"), ()))
     folder, _ = reserve_output(root, cfg.output_dir)
     instructions = InstructionConfig(root, routes_path=folder / "routes.json",
                                      ordinal_mode=plan["world"].get("ordinal_mode", "off"),
@@ -128,6 +130,9 @@ def generate(map_dir, plan, *, reuse_world=False):
 
     def accept(candidate):
         nonlocal batch
+        if required_gaps and not required_gaps.issubset(
+                ob.get("template_id") for ob in candidate.get("obstacles", ())):
+            return "missing_gap_template"
         # Multiple anchors may refer to the same cells. Keep one demonstration.
         key = tuple(map(tuple, candidate["path_world"]))
         if key in trajectories:

@@ -50,7 +50,7 @@ def generate_world(spec: WorldSpec) -> dict:
     rng = random.Random(spec.seed)
     topology, theme, picks = sample(spec, records, rng)
     buildings, roads, spawn = layout(spec, topology, picks, rng)
-    plan_obstacles(spec, roads)
+    plan_obstacles(spec, roads, buildings)
     gates = plan_interactions(spec.seed, spec.interaction_types, spec.button_side, buildings, roads,
                               max_trigger_distance=spec.max_trigger_distance)
     canvas = build_canvas(spec, buildings, roads, records)
@@ -64,7 +64,7 @@ def generate_world(spec: WorldSpec) -> dict:
     stage, backup = work / "map", work / "previous"
     keep_backup = False
     try:
-        write_world(stage / "world", canvas, spec, spawn)
+        write_world(stage / "world", canvas, spec, spawn, obstacles=roads.get("obstacles", ()))
         if dynamic:
             from .dynamic_pack import install
             install(stage / "world", dynamic)

@@ -3,7 +3,7 @@
 import numpy as np
 
 from frontage import DOOR_PATHS, FRONTAGES, local_paving
-from obstacles import obstacle_blocks
+from obstacles import gap_offsets, obstacle_blocks
 
 from .geometry import layout_chunk_bounds, rotate_pos
 from .rotator import read_template, rotated_blocks, world_entity
@@ -91,8 +91,15 @@ def build_canvas(spec, buildings, roads, records):
         decorate(canvas, spec, buildings, roads)
     ox, _, oz = canvas.origin
     for ob in roads.get("obstacles", []):
+        gap = gap_offsets(ob)
         for (x, y, z), state in obstacle_blocks(ob):
-            if canvas.grid[x - ox, y, z - oz]:
+            expected = "minecraft:air"
+            if gap:
+                # Only excavate untouched road, verge and dirt. Never cut through a building.
+                side = z - ob["center"][2] if ob["axis"] == "x" else x - ob["center"][0]
+                expected = "minecraft:dirt" if y < spec.surface_y else (
+                    canvas.ground if abs(side) > 1 else spec.road_block)
+            if canvas.palette[canvas.grid[x - ox, y, z - oz]] != expected:
                 raise ValueError(f"{ob['obstacle_id']}: cannot overwrite an existing block")
             canvas.grid[x - ox, y, z - oz] = canvas.index(state)
     return canvas

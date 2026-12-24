@@ -2,6 +2,7 @@
 
 from copy import deepcopy
 from dataclasses import replace
+from itertools import product
 import json
 from tempfile import TemporaryDirectory
 import unittest
@@ -103,31 +104,128 @@ class ObstacleInstructions(unittest.TestCase):
             generate_from_data(self.manifest, self.route, self.config)
 
     def test_template_cues_and_hidden_variants(self):
-        from world_generation.obstacles import TEMPLATES, template_fields
+        from world_generation.obstacles import GAP_MODES, TEMPLATES, template_fields
 
         self.assertEqual(set(_NAMES), set(TEMPLATES["bypass"]) | set(TEMPLATES["jump"]))
-        for post, bar in zip(TEMPLATES["bypass"], TEMPLATES["jump"], strict=True):
+        self.assertTrue(set(GAP_MODES["gaps"]).issubset(TEMPLATES["jump"]))
+        gap_cues = {"road_pit": "jump across the deep pit from the near edge",
+                    "lava_trench": "jump across the lava trench"}
+        for post, bar in product(TEMPLATES["bypass"], TEMPLATES["jump"]):
             with self.subTest(post=post, bar=bar):
                 for i, name in enumerate((post, bar)):
                     site = self.manifest["road_network"]["obstacles"][i]
                     fields = template_fields(site["center"], site["axis"], site["kind"], name)
                     site.update(fields)
                     self.route["obstacles"][i].update(fields)
-                for mode in ("on", "off"):
-                    config = replace(self.config, obstacle_hint=mode, return_to_start=True)
-                    result = generate_from_data(self.manifest, self.route, config)
-                    reference = return_route(self.route, result.routes[0])
-                    self.assertEqual([o["template_id"] for o in reference["obstacles"]], [post, bar, bar, post])
-                    for variant in result.instructions:
-                        check_obstacle_hints(reference, variant)
-                        text = variant["text"].lower()
-                        self.assertEqual(text.count("pass to the right of the " + _NAMES[post]), int(mode == "on"))
-                        self.assertEqual(text.count("jump over the " + _NAMES[bar]), int(mode == "on"))
-                bad = deepcopy(variant)
+                config = replace(self.config, return_to_start=True)
+                shown, hidden = [generate_from_data(self.manifest, self.route,
+                                                    replace(config, obstacle_hint=mode)).routes[0]
+                                 for mode in ("on", "off")]
+                self.assertEqual(shown["events"], hidden["events"])
+                self.assertEqual([(e["type"], e["route_index"]) for e in shown["events"]
+                                  if e["type"] in ("BYPASS", "JUMP")], [("BYPASS", 16), ("JUMP", 48)])
+                reference = return_route(self.route, shown)
+                self.assertEqual([o["template_id"] for o in reference["obstacles"]], [post, bar, bar, post])
+                cue = gap_cues.get(bar, "jump over the " + _NAMES[bar])
+                for a, b in zip(shown["instructions"], hidden["instructions"], strict=True):
+                    for variant in (a, b):
+                        check_obstacle_hints(reference, variant, events=shown["events"])
+                    self.assertEqual(a["template_ids"], b["template_ids"])
+                    self.assertEqual(a["text"].lower().count("pass to the right of the " + _NAMES[post]), 1)
+                    self.assertEqual(a["text"].lower().count(cue), 1)
+                    self.assertNotIn("sprint", a["text"].lower())
+                    self.assertNotRegex(b["text"].lower(), r"\b(pit|lava|trench|sprint|jump|pass to the right of)\b")
+                bad = deepcopy(hidden["instructions"][0])
                 bad["sentences"][0]["text"] += " Go around the " + _NAMES[post] + "."
                 bad["text"] = " ".join(s["text"] for s in bad["sentences"])
                 with self.assertRaisesRegex(ValueError, "Wrong obstacle hint"):
                     check_obstacle_hints(reference, bad)
+
+    def _use_gaps(self):
+        from world_generation.obstacles import template_fields
+
+        roads = self.manifest["road_network"]
+        roads["obstacle_mode"] = "gaps"
+        for i, template in enumerate(("road_pit", "lava_trench")):
+            site = roads["obstacles"][i]
+            site.update(kind="jump", **template_fields(site["center"], site["axis"], "jump", template))
+            self.route["obstacles"][i].update(site, side=None, reference_side=None)
+
+    def test_gap_hints_have_matching_variants_and_return_labels(self):
+        self._use_gaps()
+        original = deepcopy(self.route)
+        for landmark_mode, granularity in (("auto", "decision"), ("legacy", "anchor")):
+            with self.subTest(landmarks=landmark_mode):
+                config = replace(self.config, landmark_mode=landmark_mode, granularity=granularity,
+                                 return_to_start=True)
+                shown, hidden = [generate_from_data(self.manifest, self.route,
+                                                    replace(config, obstacle_hint=mode)).routes[0]
+                                 for mode in ("on", "off")]
+                self.assertEqual(shown["events"], hidden["events"])
+                if landmark_mode == "auto":
+                    self.assertEqual([e["route_index"] for e in shown["events"] if e["type"] == "JUMP"],
+                                     [16, 48])
+                reference = return_route(self.route, shown)
+                self.assertEqual([ob["template_id"] for ob in reference["obstacles"]],
+                                 ["road_pit", "lava_trench", "lava_trench", "road_pit"])
+                for a, b in zip(shown["instructions"], hidden["instructions"], strict=True):
+                    self.assertTrue(a["obstacle_hint"])
+                    self.assertFalse(b["obstacle_hint"])
+                    self.assertEqual(a["template_ids"], b["template_ids"])
+                    self.assertEqual(a["text"].lower().count("deep pit"), 1)
+                    self.assertEqual(a["text"].lower().count("lava trench"), 1)
+                    self.assertIn("Jump across the deep pit from the near edge", a["sentences"][0]["text"])
+                    self.assertIn("Jump across the lava trench", a["sentences"][1]["text"])
+                    self.assertNotIn("sprint", a["text"].lower())
+                    self.assertNotRegex(b["text"].lower(), r"pit|lava|trench|sprint|jump")
+                    for variant in (a, b):
+                        check_obstacle_hints(reference, variant, events=shown["events"])
+                        self.assertEqual(variant["sentences"][-1]["text"], RETURN_CUE)
+                        for s in variant["sentences"]:
+                            self.assertEqual(variant["text"][slice(*s["char_span"])], s["text"])
+        self.assertEqual(original, self.route)
+
+    def test_legacy_three_block_trench_keeps_sprint_cue(self):
+        from world_generation.obstacles import _gap_fields
+
+        self._use_gaps()
+        site = self.manifest["road_network"]["obstacles"][1]
+        site.update(_gap_fields(site["center"], site["axis"], "lava_trench", legacy=True))
+        self.route["obstacles"][1].update(site)
+        shown = generate_from_data(self.manifest, self.route, self.config).instructions[0]
+        self.assertIn("Sprint and jump across the lava trench", shown["text"])
+        check_obstacle_hints(self.route, shown)
+        # Earlier synthetic labels also have no explicit block geometry.
+        self.route["obstacles"][1].pop("blocks")
+        self.route["obstacles"][1].pop("block_states")
+        check_obstacle_hints(self.route, shown)
+        s = shown["sentences"][1]
+        s["text"] = s["text"].replace("Sprint and jump", "Jump")
+        shown["text"] = " ".join(s["text"] for s in shown["sentences"])
+        with self.assertRaisesRegex(ValueError, "Wrong obstacle hint"):
+            check_obstacle_hints(self.route, shown)
+
+    def test_gap_readback_rejects_unnecessary_sprint_or_revealed_hazard(self):
+        self._use_gaps()
+        self.config.routes_path.parent.mkdir(parents=True)
+        self.config.routes_path.write_text(json.dumps([self.route]), encoding="utf-8")
+        self.config.manifest_path.write_text(json.dumps(self.manifest), encoding="utf-8")
+        for mode in ("on", "off"):
+            config = replace(self.config, obstacle_hint=mode, output_dir=mode)
+            saved = generate_instructions(config).to_dict()
+            self.assertEqual(verify_instructions(config)["num_instructions"], 3)
+            variant = saved["routes"][0]["instructions"][0]
+            if mode == "on":
+                s = variant["sentences"][1]
+                s["text"] = s["text"].replace("Jump across", "Sprint and jump across")
+            else:
+                variant["sentences"][0]["text"] += " Watch for the deep pit."
+            variant["text"] = " ".join(s["text"] for s in variant["sentences"])
+            with self.assertRaisesRegex(ValueError, "Wrong obstacle hint"):
+                check_obstacle_hints(self.route, variant)
+            config.output_path.write_text(json.dumps(saved), encoding="utf-8")
+            with self.assertRaises(ValueError):
+                verify_instructions(config)
 
     def test_landmark_order_matches_route(self):
         self.manifest["buildings"] = [

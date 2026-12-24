@@ -23,7 +23,7 @@ from .config import CaptureConfig
 from .dynamic import may_depart
 from .gates import aim, gate_targets, requires_use
 from .models import Pose
-from .obstacles import motion_targets, relative
+from .obstacles import gap_edges, motion_targets, relative
 
 
 __all__ = ["FollowDecision", "RouteFollower"]
@@ -242,9 +242,14 @@ class RouteFollower:
         horizontal_distance = hypot(dx, dz)
         desired_yaw = degrees(atan2(-dx, dz)) if horizontal_distance > _EPS else pose.yaw
         obstacle = self._jump_at.get(target_index)
+        gap = None
         if obstacle:
             along, lateral = relative(obstacle, pose.position)
-            if -2.65 <= along <= 2 and abs(lateral) <= .2:
+            gap = gap_edges(obstacle)
+            # The integer path is half a block off the center of the road.
+            # For gaps keep the run-up and aerial movement straight.
+            if ((gap and abs(lateral) <= .71)
+                    or (not gap and -2.65 <= along <= 2 and abs(lateral) <= .2)):
                 # Align before takeoff. Chasing sub-block lateral errors in
                 # mid-air costs a forward tick and can stop us at the wall.
                 ax, az = obstacle["direction"]
@@ -269,9 +274,15 @@ class RouteFollower:
                 self._committed.add(site["path_index"])
         if moving:
             self._record_departure(frame_id)
+            # Walk-jump a single missing row. Wider legacy maps still need
+            # their original sprint run-up, in both travel directions.
+            if gap and gap[1] - gap[0] > 1 and along < gap[1]:
+                action["sprint"] = 1
             if obstacle and obstacle["path_index"] not in self._jumped:
-                # A single pulse at walking speed. The return has its own index.
-                if -1.65 <= along < 0:
+                # One jump per crossing. For a gap measure from its approach
+                # lip, allowing a full sprint step (~.28) to enter the window.
+                low, high = (gap[0] - .45, gap[0] + .30) if gap else (-1.65, 0)
+                if low <= along < high:
                     action["jump"] = 1
                     self._jumped.add(obstacle["path_index"])
         return FollowDecision(

@@ -99,6 +99,34 @@ class NearestCueTests(unittest.TestCase):
             self.assertNotRegex(sentence["text"], r"\b(left|right)\b")
             self.assertEqual(sentence["landmark_mentions"][0]["building_id"], "bakery")
 
+    def test_gap_hint_does_not_replace_nearest_road_decision(self):
+        from world_generation.obstacles import template_fields
+
+        roads = self.manifest["road_network"]
+        # Extend the approach to fit the obstacle clearance; preserve the T and its exits.
+        self.route["path_world"] = [[0, 5, z] for z in range(-32, 1)] + [[-x, 5, 0] for x in range(1, 11)]
+        self.route["edge_distances"] = [32, 10]
+        for node in roads["nodes"]:
+            node["world_pos"][1] = 5
+        roads["nodes"][0]["world_pos"] = [0, 5, -32]
+        for segment in roads["segments"]:
+            segment["segment_id"] = segment.pop("id")
+        roads["segments"][0].update(axis="z", kind="main", width=3,
+                                     centerline=[[0, 5, -32], [0, 5, 0]])
+        center = [0, 5, -16]
+        site = dict(obstacle_id="o1", road_segment_id="ab", kind="jump", center=center, axis="z",
+                    **template_fields(center, "z", "jump", "lava_trench"))
+        roads.update(surface_y=4, obstacle_mode="lava", obstacles=[site])
+        self.route["obstacles"] = [dict(site, path_index=16, direction=[0, 1], side=None, reference_side=None)]
+        hidden = self.output()
+        self.cfg.obstacle_hint = "on"
+        shown = self.output()
+        self.assertEqual(hidden["events"], shown["events"])
+        a, b = (r["instructions"][0]["sentences"][0] for r in (hidden, shown))
+        self.assertEqual((a["group_id"], b["group_id"]), ("NEAREST_ROAD", "NEAREST_ROAD"))
+        self.assertNotRegex(a["text"].lower(), "sprint|lava|jump")
+        self.assertEqual(b["text"].lower(), "jump across the lava trench, then " + a["text"].lower())
+
     def test_invisible_duplicate_wrong_or_close_falls_back(self):
         self.cfg.min_road_relation_decisions = 0
         self.cfg.road_relation_probability = 1

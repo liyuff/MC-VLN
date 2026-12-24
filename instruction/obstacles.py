@@ -5,6 +5,7 @@ import json
 import re
 
 from common.obstacle_labels import ObstacleIndex, mirror_obstacles, validate_obstacles
+from world_generation.obstacles import gap_offsets
 
 
 def route_hint(record, config):
@@ -50,6 +51,8 @@ _NAMES = {
     "mossy_wall": "low mossy stone wall",
     "log_row": "row of logs",
     "brick_kiln": "furnace between the brick blocks",
+    "road_pit": "deep pit",
+    "lava_trench": "lava trench",
 }
 
 
@@ -67,7 +70,14 @@ def _action(item):
             return f"at the iron door, press the button on your {item['side']} and walk through immediately"
         raise ValueError("Invalid door action")
     legacy = "oak_barrier" if item["kind"] == "jump" else "oak_post"
-    name = _NAMES[item.get("template_id", legacy)]
+    template = item.get("template_id", legacy)
+    name = _NAMES[template]
+    if template == "road_pit":
+        return f"jump across the {name} from the near edge"
+    if template == "lava_trench":
+        if gap_offsets(item) == (0,):
+            return f"jump across the {name}"
+        return f"sprint and jump across the {name}"
     if item["kind"] == "jump":
         return f"jump over the {name}"
     if item["side"] == "either":
@@ -278,7 +288,8 @@ def check_obstacle_hints(route, variant, *, events=None):
             for item in items:
                 action = _action(item)
                 at = text.find(action, cursor)
-                if at < 0:
+                # The short cue is also a suffix of the legacy sprint cue.
+                if at < 0 or text[:at].endswith("sprint and "):
                     if "interaction_hint" in item:
                         raise ValueError(f"Wrong interaction hint in {sentence['sentence_id']}")
                     raise ValueError(f"Wrong obstacle hint in {sentence['sentence_id']}")

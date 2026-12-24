@@ -9,6 +9,7 @@ import unittest
 from dataset_tools.validation import check_path, world_geometry
 from common.obstacle_labels import ObstacleIndex, mirror_obstacles, validate_obstacles
 from common.route_batches import route_inputs
+from world_generation.obstacles import template_fields
 from . import RouteConfig, generate_routes
 
 
@@ -102,6 +103,27 @@ class ObstacleRoutes(unittest.TestCase):
         (self.folder / "manifest.json").write_text(json.dumps(self.manifest))
         self.assertFalse(self.generate(min_dynamic_obstacles=1).routes)
 
+    def test_open_rows_have_one_label_and_no_partial_crossing(self):
+        roads = self.manifest["road_network"]
+        self.manifest["world"]["bounds"] = dict(min=[0, 0, -2], size=[49, 32, 5])
+        roads["obstacle_mode"] = "gaps"
+        for site, name in zip(roads["obstacles"], ("road_pit", "lava_trench")):
+            site.update(kind="jump", **template_fields(site["center"], "x", "jump", name))
+        (self.folder / "manifest.json").write_text(json.dumps(self.manifest))
+        geometry, index = world_geometry(self.manifest)
+        for x in (12, 36):
+            self.assertFalse(geometry.is_clear((x, 2)))
+            self.assertTrue(geometry.allows_step((x, 2)))
+            self.assertFalse(geometry.allows_step((x, 1)))
+            self.assertTrue(geometry.is_clear((x, 0)))
+        for x in (11, 13, 35, 37):
+            self.assertTrue(geometry.is_clear((x, 2)))
+        route, = self.generate(min_obstacles=2).routes
+        self.assertEqual(len(route["obstacles"]), 2)
+        check_path((geometry, index), route)
+        for pts in ([[12,5,0],[13,5,0]], [[35,5,0],[36,5,0]], [[12,5,1],[13,5,1]]):
+            with self.assertRaises(ValueError):
+                list(index.edge_encounters(pts, "0"))
 
     def test_unavailable_lane_and_heading(self):
         self.add_block(12, -1)  # only +Z remains open

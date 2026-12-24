@@ -7,6 +7,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+import nbtlib
 import numpy as np
 
 from utils.config import DEFAULT_OUTPUT, PROJECT_ROOT
@@ -71,6 +72,30 @@ class PipelineTests(unittest.TestCase):
             return json.loads(proc.stdout)
         self.assertEqual(proc.stdout, "")
         return proc.stderr
+
+    def test_damage_rules_follow_drawn_obstacles_in_jump_and_mixed(self):
+        # The low density draws one jump template per map. Seed 3 draws a solid row.
+        for mode, seed, gap in (("jump", 1, "lava_trench"), ("mixed", 4, "road_pit"),
+                                ("jump", 3, None), ("mixed", 3, None)):
+            with self.subTest(mode=mode, seed=seed):
+                target = self.root / f"{mode}-{seed}"
+                generate_world(WorldSpec(output_dir=target, seed=seed, building_count=5,
+                                         obstacle_mode=mode, obstacle_density=0.05))
+                roads = json.loads((target / "manifest.json").read_bytes())["road_network"]
+                templates = {ob["template_id"] for ob in roads["obstacles"]}
+                self.assertEqual(templates & {"road_pit", "lava_trench"}, {gap} if gap else set())
+                level = nbtlib.load(target / "world" / "level.dat")
+                rules = level["Data"]["GameRules"]
+                for key in ("fallDamage", "fireDamage"):
+                    if gap is None:
+                        self.assertNotIn(key, rules)
+                        continue
+                    self.assertEqual(rules[key], "false")
+                    rules[key] = nbtlib.String("true")
+                    level.save()
+                    with self.assertRaisesRegex(ValueError, "invalid gap damage"):
+                        verify_generated_map(target)
+                    rules[key] = nbtlib.String("false")
 
     def test_smooth_stone_roads_grass_ground_and_legacy_overrides(self):
         for block, options in (("minecraft:smooth_stone", []),

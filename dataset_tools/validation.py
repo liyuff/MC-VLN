@@ -13,6 +13,7 @@ from threading import Lock
 
 from common.world_context import WorldContext
 from common.obstacle_labels import validate_obstacles
+from world_generation.obstacles import gap_offsets
 from common.interactions import validate_interactions
 from route_generation.dynamic import validate_dynamic
 
@@ -130,7 +131,10 @@ def check_path(scene, route):
     geometry, obstacles = scene
     validate_obstacles(route, obstacles)
     validate_dynamic(route, {"dynamic_obstacles": geometry.dynamic_obstacles})
-    centers = {o["path_index"] for o in route.get("obstacles", [])}
+    # Gap offsets run along the positive world axis. On a reverse traversal
+    # the asymmetric two-block pit starts before its labeled center.
+    centers = {o["path_index"] + t * sum(o["direction"])
+               for o in route.get("obstacles", []) for t in gap_offsets(o) or (0,)}
     validate_interactions(route, {"interactions": geometry.interactions,
                                   "spec": {"max_trigger_distance": geometry.max_trigger_distance}})
     ox, y, oz = geometry.origin

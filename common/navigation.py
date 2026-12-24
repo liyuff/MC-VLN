@@ -4,7 +4,14 @@ from functools import cached_property
 
 from world_generation.trigger_limits import DEFAULT_MAX_TRIGGER_DISTANCE
 from world_generation.frontage import checked_frontage
-from world_generation.obstacles import verify_obstacles
+from world_generation.obstacles import gap_offsets, verify_obstacles
+
+
+def crossing_rows(site):
+    """One centerline point for each road row spanned by one jump or bypass."""
+    x, y, z = site["center"]
+    for t in gap_offsets(site) or (0,):
+        yield (x+t, y, z) if site["axis"] == "x" else (x, y, z+t)
 
 
 class NavigationGeometry:
@@ -79,10 +86,21 @@ class NavigationGeometry:
                     or not (ox <= x0 <= x1 < ox + self.width and oz <= z0 <= z1 < oz + self.length)):
                 raise ValueError(f"{segment.get('segment_id')}: road outside world bounds")
         self.sites = verify_obstacles(roads)
-        self.blocked = {(x-ox, z-oz) for ob in self.sites for x, _, z in ob["blocks"]}
-        self.centers = {(x-ox, z-oz) for x, _, z in (ob["center"] for ob in self.sites)}
-        if any(not self._outdoors(point) for point in self.blocked):
-            raise ValueError("Obstacle outside the world or inside a building")
+        self.blocked = set()
+        self.centers = set()
+        for site in self.sites:
+            footprint = {(x-ox, z-oz) for x, _, z in site["blocks"]}
+            if not all(self._outdoors(point) for point in footprint):
+                raise ValueError("Obstacle outside the world or inside a building")
+            rows = {(x-ox, z-oz) for x, _, z in crossing_rows(site)}
+            self.centers.update(rows)
+            if gap_offsets(site):
+                # The masonry includes buried end walls and flush decorative banks.
+                # Only the open rows are unsafe to stand on.
+                across_x = site["axis"] == "z"
+                footprint = {(x+s, z) if across_x else (x, z+s)
+                             for x, z in rows for s in (-1, 0, 1)}
+            self.blocked.update(footprint)
 
     def in_bounds(self, point):
         x, z = point
@@ -104,5 +122,5 @@ class NavigationGeometry:
         return point not in self.blocked and self._outdoors(point)
 
     def allows_step(self, point):
-        """Only a recorded center may act as a virtual step on a reference path."""
+        """Only recorded centerline cells may serve as virtual steps."""
         return point in self.centers or self.is_clear(point)

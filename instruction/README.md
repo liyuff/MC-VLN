@@ -137,6 +137,17 @@ python -m instruction --map-dir dataset/.staging/maps/map_42 --seed 42 --obstacl
 
 > Pass to the left of the bookshelf with a flower pot, then turn right at the next intersection.
 
+道路深坑和岩浆沟已加入常规跳跃模板。使用 `medium` 或 `hard` 障碍难度生成新地图时，两者都有机会被抽中。需要专门测试时仍可指定 `--obstacle-mode pit`、`lava` 或 `gaps`。
+
+两种障碍沿行进方向均为 1 格，和其他障碍共用 `--obstacle-hint`。开启提示时会引导玩家在坑沿起跳或跳过岩浆沟，无需冲刺。旧地图中的 3 格岩浆沟仍保留冲刺跳提示。关闭提示后，正文仍保留沿路地标和导航动作，内部的 `JUMP` 事件仍用于采集、评分和复验。
+
+例如，开启提示时的一句是 “Jump across the lava trench, then turn left at the next crossroads.”，关闭提示时为 “Turn left at the next crossroads.”。以下命令假设已生成含陷阱的地图和路线。对照时使用相同的路线文件和指令种子，分别保存两种结果。
+
+```bash
+python -m instruction --map-dir dataset/.staging/maps/map_42 --routes-path routes/batch_000001/routes.json --seed 42 --obstacle-hint on --output-dir comparisons/gaps_on
+python -m instruction --map-dir dataset/.staging/maps/map_42 --routes-path routes/batch_000001/routes.json --seed 42 --obstacle-hint off --output-dir comparisons/gaps_off
+```
+
 左右以接近障碍时的行进方向为准。路线指定 `either` 时只提示绕过障碍，不透露参考路线选择的侧别。遇到 `jump` 类障碍则提示跳过。开启 `--return-to-start` 后，去程最后一段仍可提示障碍，折返点不停步。返程执行参考沿同一侧原路返回，左右随朝向反转，英文只保留原有的一句返程指令。
 
 ## 1. 放置位置与运行环境

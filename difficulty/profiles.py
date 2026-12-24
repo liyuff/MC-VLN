@@ -26,7 +26,7 @@ _LANGUAGE = {
 def make_plan(difficulty="medium", *, overrides=None, seed=None, route_seed=None,
               instruction_seed=None, num_routes=1, num_variants=1, max_sampling_attempts=3000,
               route_diversity="prefer",
-              bypass_side=None, obstacle_hint=None, granularity=None, style=None,
+              bypass_side=None, obstacle_hint=None, obstacle_mode=None, granularity=None, style=None,
               road_relation_probability=None, min_road_relation_decisions=None,
               min_road_relation_turns=None, interaction_mode=None, interaction_types=None,
               button_side="random", min_interactions=None, max_interactions=None,
@@ -49,7 +49,7 @@ def make_plan(difficulty="medium", *, overrides=None, seed=None, route_seed=None
            for n in (seed, route_seed, instruction_seed) if n is not None):
         raise ValueError("Seeds must be signed 64-bit integers")
     route, language, environment, obstacle, memory = (levels[k] for k in AXES)
-    world_obs, route_obs, prompt_obs = obstacle_options(obstacle, bypass_side)
+    world_obs, route_obs, prompt_obs = obstacle_options(obstacle, bypass_side, obstacle_mode)
     dynamic = parse_dynamic(() if dynamic_types is None else dynamic_types)
     minimum_dynamic = int(bool(dynamic)) if min_dynamic_obstacles is None else min_dynamic_obstacles
     if type(minimum_dynamic) is not int or not 0 <= minimum_dynamic <= len(dynamic):

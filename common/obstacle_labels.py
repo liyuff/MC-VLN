@@ -4,8 +4,8 @@ from copy import deepcopy
 from hashlib import sha256
 import json
 
-from .navigation import NavigationGeometry
-from world_generation.obstacles import CLEARANCE, verify_obstacles
+from .navigation import NavigationGeometry, crossing_rows
+from world_generation.obstacles import CLEARANCE, gap_offsets, verify_obstacles
 
 
 def _lanes(obstacle, geometry, segment):
@@ -21,9 +21,13 @@ def _lanes(obstacle, geometry, segment):
     def clear(a, b):
         return x0 <= a <= x1 and z0 <= b <= z1 and geometry.is_clear((a-ox, b-oz))
 
-    if any(not (x0 <= a <= x1 and z0 <= b <= z1) for a, _, b in obstacle["blocks"]):
+    offsets = gap_offsets(obstacle)
+    occupied = ((x+dx*t+dz*s, z+dz*t+dx*s) for t in offsets for s in (-1, 0, 1)) if offsets else (
+        (a, b) for a, _, b in obstacle["blocks"])
+    if any(not (x0 <= a <= x1 and z0 <= b <= z1) for a, b in occupied):
         raise ValueError(f"{obstacle['obstacle_id']}: obstacle outside its road")
-    if any(not clear(x + dx*t, z + dz*t) for t in range(-CLEARANCE, CLEARANCE + 1) if t):
+    if any(not clear(x + dx*t, z + dz*t) for t in range(-CLEARANCE, CLEARANCE + 1)
+           if t and t not in offsets):
         raise ValueError(f"{obstacle['obstacle_id']}: obstructed approach or landing")
     if obstacle["kind"] == "jump":
         return set()
@@ -45,10 +49,11 @@ class ObstacleIndex:
                       for o in sites}
         # An offset centerline must not silently hide a crossing from the labels.
         self.sections = {}
-        for (x, y, z), site in self.centers.items():
-            for offset in (-1, 0, 1):
-                point = (x, y, z + offset) if site["axis"] == "x" else (x + offset, y, z)
-                self.sections[point] = site
+        for site in sites:
+            for x, y, z in crossing_rows(site):
+                for offset in (-1, 0, 1):
+                    point = (x, y, z + offset) if site["axis"] == "x" else (x + offset, y, z)
+                    self.sections[point] = site
 
     def sides(self, obstacle, dx, dz):
         lanes = self.lanes[obstacle["obstacle_id"]]
@@ -60,6 +65,13 @@ class ObstacleIndex:
         for i, point in enumerate(path):
             obstacle = self.sections.get(tuple(point))
             if obstacle is None:
+                continue
+            if gap_offsets(obstacle) and tuple(point) != tuple(obstacle["center"]):
+                # All extra rows are adjacent to the anchor. Never accept a path
+                # starting or turning inside a gap, or count a second encounter.
+                if (not i or i+1 == len(path)
+                        or obstacle["center"] not in (path[i-1], path[i+1])):
+                    raise ValueError("Incomplete or off-center gap crossing")
                 continue
             if (segment != obstacle["road_segment_id"] or i < CLEARANCE
                     or len(path) - 1 - i < CLEARANCE):

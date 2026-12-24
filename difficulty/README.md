@@ -62,6 +62,19 @@ python -m difficulty --difficulty easy --instruction-difficulty hard --memory-di
 - 单独运行 `python -m instruction` 时，`--instruction-difficulty` 只控制[按建筑选路](../instruction/README.md)的概率与最低次数。若希望同时筛选地标转弯、路线长度和记忆等条件，请使用本页的生成入口。
 - 障碍开启后可选 `--bypass-side left|right|random|either` 和 `--obstacle-hint on|off|mixed`。未提示时侧别控制参考演示，模型允许从可行的另一侧绕行。指定左右侧时至少有一个绕行障碍。
 
+## 深坑和岩浆沟的提示对照
+
+常规 `medium` 和 `hard` 障碍难度在新地图上交替放置绕行和跳跃障碍。绕行仍有 6 种模板，跳跃从原来的 6 种扩展到 8 种，包含道路深坑和岩浆沟。无需额外开关就有机会遇到它们，具体取决于世界种子、路旁可用空间和路线。默认提示设置沿用上表。
+
+需要专门测试时，指定 `--obstacle-mode pit` 只生成深坑，`lava` 只生成岩浆沟，`gaps` 要求去程同时经过这两种障碍。这三个模式都会替换当前档位的默认障碍组合。
+
+下面的两次生成使用同一张地图和相同的种子。新地图中的深坑和岩浆沟沿行进方向均为 1 格。第一批的英文指令提示在坑边起跳、跳过岩浆沟，第二批省略这些提示。旧地图中的 3 格岩浆沟仍提示冲刺跳。两批都保留世界中的障碍、路线标注和实际跨越检查。对照时可核对两批的 `path_world`、`obstacles` 和 `events`。
+
+```bash
+python -m difficulty --difficulty medium --seed 620100 --route-seed 42 --instruction-seed 42 --num-routes 1 --obstacle-mode gaps --obstacle-hint on --map-dir dataset/.staging/pair01
+python -m difficulty --difficulty medium --seed 620100 --route-seed 42 --instruction-seed 42 --num-routes 1 --obstacle-mode gaps --obstacle-hint off --map-dir dataset/.staging/pair01 --reuse-world
+```
+
 ## 输出与复用
 
 同一批生成多条路线时默认 `--route-diversity prefer`。程序先按原约束凑齐整批，再用每条路线剩余的尝试次数寻找重合更少的走法。第一条保持原样，同目标不同序数且共享完整尾段的对照也会保留。其余路线优先分开起终点、转弯和计数后的路段。找不到更合适的替代时沿用原路线，难度、序数和可见性要求不变。单条路线不额外搜索。

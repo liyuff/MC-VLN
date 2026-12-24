@@ -3,9 +3,10 @@
 from collections import Counter
 
 from route_generation.config import BYPASS_SIDES
+from world_generation.obstacles import GAP_MODES
 
 
-def obstacle_options(level, side=None):
+def obstacle_options(level, side=None, mode=None):
     """Return separate WorldSpec, RouteConfig and InstructionConfig parameters.
 
     A hidden bypass side controls the expert's demonstration. As in
@@ -14,6 +15,19 @@ def obstacle_options(level, side=None):
     """
     if side is not None and side not in BYPASS_SIDES:
         raise ValueError("bypass side must be left, right, random or either")
+    if mode is not None:
+        if mode not in GAP_MODES:
+            raise ValueError("Unknown gap mode")
+        if side not in (None, "either"):
+            raise ValueError("A gap is jumped across and has no bypass side")
+        # Explicit gap selection overrides the default mix, not the other axes.
+        world, route, prompt = obstacle_options(level)
+        world["obstacle_mode"] = mode
+        n = len(GAP_MODES[mode])
+        route.update(min_obstacles=max(n, route["min_obstacles"]),
+                     max_obstacles=max(n, route["max_obstacles"]),
+                     required_obstacles=("jump",), bypass_side="either")
+        return world, route, prompt
     if level == "easy":
         return (dict(obstacle_mode="none"),
                 dict(min_obstacles=0, max_obstacles=0, required_obstacles=(), bypass_side="either"),

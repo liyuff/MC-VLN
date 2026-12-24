@@ -17,6 +17,19 @@ from .pipeline import _map_fingerprint, _world
 
 
 class CombinedProfileTests(unittest.TestCase):
+    def test_explicit_gap_mode(self):
+        for level in LEVELS:
+            for mode in ("pit", "lava", "gaps"):
+                plan = make_plan(level, seed=0, obstacle_mode=mode, obstacle_hint="off")
+                self.assertEqual(plan["world"]["obstacle_mode"], mode)
+                self.assertEqual(plan["route"]["required_obstacles"], ("jump",))
+                self.assertGreaterEqual(plan["route"]["min_obstacles"], 2 if mode == "gaps" else 1)
+                self.assertEqual(plan["instruction"]["obstacle_hint"], "off")
+        with self.assertRaises(ValueError):
+            make_plan(obstacle_mode="gaps", bypass_side="left")
+        with self.assertRaises(ValueError):
+            make_plan(obstacle_mode="invalid")
+
     def test_all_axis_combinations_resolve(self):
         for values in product(LEVELS, repeat=len(AXES)):
             route, text, env, obs, memory = values

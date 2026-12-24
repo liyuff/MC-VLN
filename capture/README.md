@@ -63,7 +63,11 @@ python -m dataset_tools verify ./dataset_demo
 
 要对比同一世界的左右绕行，保留地图，将第二条生成命令中的 `--bypass-side left` 改为 `right`，重新生成路线与指令，采集时加 `--append`。单程任务在指令和采集时都省略 `--return-to-start`。
 
-控制器只调整障碍前后 5 格内的横向目标。遇到 `bypass` 类障碍时从行进方向的左侧或右侧绕过，折返时左右互换，走同一条物理通道。距 `jump` 类障碍中心约 1.5 格时发出一次前进跳跃。指令隐藏障碍时专家仍走 `reference_side`。对齐文件的 `world_pos` 保留中心线坐标，偏移点另有 `motion_target`，实际脚部位置（含跳跃高度）以 `states.jsonl` 为准。
+控制器只调整障碍前后 5 格内的横向目标。遇到 `bypass` 类障碍时从行进方向的左侧或右侧绕过，折返时左右互换，走同一条物理通道。指令隐藏障碍时专家仍走 `reference_side`。对齐文件的 `world_pos` 保留中心线坐标，偏移点另有 `motion_target`，实际脚部位置（含跳跃高度）以 `states.jsonl` 为准。
+
+对于 `jump` 类障碍，专家在距矮墙等实体障碍中心约 1.5 格时跳跃。新地图的 `road_pit` 深坑和 `lava_trench` 岩浆沟沿行进方向均为 1 格。专家正常前进，在距近端边缘 0.45 格以内按一次跳跃键，只用 `forward` 和 `jump`。旧地图中的 2 格深坑和 3 格岩浆沟仍需 `sprint` 助跑。返程按相反方向重新确定近端边缘。
+
+有提示和无提示的坑沟使用相同通过条件。评测检查实际的起跳动作、离地、横跨路面和对岸落地。走草地绕过、掉进沟再爬出或传送到对岸均不计通过。专家的跳跃控制只用于采集，不向评测模型提供障碍坐标或增加可选按键。
 
 路线输入支持数组、带 `routes` 字段的封装以及单条路线字典。`world_id` 优先取路线，其次封装，最后取地图目录名。输入 instruction 使用现有 `schema_version=1` 的 `routes[].events` 与 `routes[].instructions` 格式；按 `(world_id, route_id)` 关联，使用 `--variant-id` 选取一份英文指令。
 

@@ -5,6 +5,7 @@ from pathlib import Path
 
 from .profiles import AXES, LEVELS, make_plan
 from .pipeline import generate
+from world_generation.obstacles import GAP_MODES
 from world_generation.trigger_limits import DEFAULT_MAX_TRIGGER_DISTANCE, MIN_TRIGGER_DISTANCE
 from common.interactions import KINDS
 from world_generation.dynamic_types import KINDS as DYNAMIC_TYPES
@@ -30,6 +31,8 @@ def main(argv=None):
                         help="Prefer distinct paths within a batch, or keep the original draws.")
     parser.add_argument("--style", choices=("plains", "desert", "snowy", "taiga"))
     parser.add_argument("--bypass-side", choices=("left", "right", "either", "random"))
+    parser.add_argument("--obstacle-mode", choices=tuple(GAP_MODES),
+                        help="Override the preset obstacle mix. gaps requires both a pit and a lava trench on each route.")
     parser.add_argument("--obstacle-hint", choices=("on", "off", "mixed"))
     parser.add_argument("--dynamic-types", help="Enable all or a comma-separated list of " + ",".join(DYNAMIC_TYPES))
     parser.add_argument("--min-dynamic-obstacles", type=int, help="Minimum outward crossings per route, default 1 when enabled.")

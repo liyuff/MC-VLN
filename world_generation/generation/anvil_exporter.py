@@ -9,6 +9,7 @@ from collections import defaultdict
 import numpy as np
 from nbtlib import Byte, Compound, File, Float, Int, IntArray, List, Long, LongArray, String
 
+from obstacles import gap_offsets
 from utils.nbt import NBTBuffer
 from .block_registry import blocks_motion
 from .ground import GRASS
@@ -43,7 +44,7 @@ def _bytes(root):
     return stream.getvalue()
 
 
-def write_level(path, spec, spawn, ground=GRASS):
+def write_level(path, spec, spawn, ground=GRASS, *, obstacles=()):
     surface = ground.split("[", 1)[0].split(":", 1)[1]
     layers = List[Compound]([Compound(block=String("minecraft:" + name), height=Int(height))
                              for name, height in (("bedrock", 1), ("dirt", spec.surface_y-1), (surface, 1))])
@@ -55,6 +56,10 @@ def write_level(path, spec, spawn, ground=GRASS):
                                                     "doFireTick", "mobGriefing", "doPatrolSpawning",
                                                     "doTraderSpawning")})
     rules["randomTickSpeed"] = String("0")
+    # The jump and mixed pools may draw only solid obstacles.
+    if any(gap_offsets(ob) for ob in obstacles):
+        rules["fallDamage"] = String("false")
+        rules["fireDamage"] = String("false")
     data = Compound(
         DataVersion=Int(DATA_VERSION), version=Int(19133), LevelName=String(f"mc_template_{spec.seed}"),
         Version=Compound(Id=Int(DATA_VERSION), Name=String("1.16.5"), Snapshot=Byte(0)),
@@ -102,10 +107,10 @@ def _chunk(grid, cx, cz, tags, motion, entities):
     return zlib.compress(_bytes(dict(DataVersion=Int(DATA_VERSION), Level=level)))
 
 
-def write_world(world, canvas, spec, spawn):
+def write_world(world, canvas, spec, spawn, *, obstacles=()):
     region = world / "region"
     region.mkdir(parents=True)
-    write_level(world / "level.dat", spec, spawn, canvas.ground)
+    write_level(world / "level.dat", spec, spawn, canvas.ground, obstacles=obstacles)
     tags = [_palette_tag(state) for state in canvas.palette]
     motion = np.array([blocks_motion(*parse_block_state(state)) for state in canvas.palette])
     entities = defaultdict(list)

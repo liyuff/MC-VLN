@@ -11,7 +11,7 @@ import numpy as np
 from catalog import validate_attributes
 from utils.nbt import read_root
 from frontage import DOOR_PATHS, checked_frontage, door_spur_cells, orient_spur
-from obstacles import CLEARANCE, obstacle_blocks, verify_obstacles
+from obstacles import CLEARANCE, gap_offsets, obstacle_blocks, verify_obstacles
 from trigger_limits import DEFAULT_MAX_TRIGGER_DISTANCE, MIN_TRIGGER_DISTANCE
 from .anvil_exporter import DATA_VERSION, decode_region_blocks
 from .ground import GRASS, SOIL, plan
@@ -144,6 +144,9 @@ def _level(path, manifest, grid, road):
     spawn = world["spawn_pos"]
     with (path / manifest["files"]["world_dir"] / "level.dat").open("rb") as stream:
         data = read_root(stream)["Data"]
+    if any(gap_offsets(ob) for ob in manifest["road_network"].get("obstacles", ())):
+        require(all(data["GameRules"].get(rule) == "false" for rule in ("fallDamage", "fireDamage", "doFireTick")),
+                "invalid gap damage or fire rules")
     settings = data["WorldGenSettings"]
     generator = settings["dimensions"]["minecraft:overworld"]["generator"]
     layers = [(str(layer["block"]), int(layer["height"])) for layer in generator["settings"]["layers"]]
@@ -175,6 +178,7 @@ def _roads(manifest, by_id, grid, road):
             "invalid spawn node or road widths")
     obstacles = verify_obstacles(roads)
     expected = {tuple(p) for ob in obstacles for p in ob["blocks"]}
+    gaps = {ob["road_segment_id"]: gap_offsets(ob) for ob in obstacles if gap_offsets(ob)}
     expected.update(tuple(p) for gate in manifest.get("interactions", ()) for p in gate["blocks"])
     diagonal = roads.get("geometry", "orthogonal") == "diagonal"
     require(diagonal == any(s["axis"] == "diag" for s in segments.values()), "inconsistent road geometry")
@@ -220,7 +224,10 @@ def _roads(manifest, by_id, grid, road):
                         f"{sid}: invalid entrance paving or headroom")
             continue
         require("cells_xz" not in segment, f"{sid}: unexpected road cells")
-        require((grid[x-lo[0]:xx-lo[0]+1, y, z-lo[2]:zz-lo[2]+1] == road).all(), f"{sid}: road voxel mismatch")
+        # Only the rows of a declared opening may be missing. _obstacle_voxels checks
+        # their exact positions and block states, including the excavated air.
+        paving = grid[x-lo[0]:xx-lo[0]+1, y, z-lo[2]:zz-lo[2]+1]
+        require(np.count_nonzero(paving != road) == 3 * len(gaps.get(sid, ())), f"{sid}: road voxel mismatch")
         for dx, dy, dz in np.argwhere(grid[x-lo[0]:xx-lo[0]+1, y+1:y+3, z-lo[2]:zz-lo[2]+1]):
             require((x + dx, y + 1 + dy, z + dz) in expected, f"{sid}: unlisted obstacle on road")
     return segments
@@ -256,12 +263,22 @@ def _obstacle_voxels(manifest, grid, ids):
         x, z = x - ox, z - oz
         dx, dz = (CLEARANCE, 1) if ob["axis"] == "x" else (1, CLEARANCE)
         region = grid[x-dx:x+dx+1, y:y+5, z-dz:z+dz+1]
+        offsets = gap_offsets(ob)
+        if offsets == (0,):
+            sx, sz = (0, 2) if ob["axis"] == "x" else (2, 0)
+            require(all(0 <= x + s*sx < grid.shape[0] and 0 <= z + s*sz < grid.shape[2]
+                        and grid[x + s*sx, y-1, z + s*sz] == ids[_surface(manifest["world"])] for s in (-1, 1)),
+                    f"{ob['obstacle_id']}: expected ground beside the gap")
+        overhead = 0 if offsets else len(ob["blocks"])
         require(region.shape == (2 * dx + 1, 5, 2 * dz + 1)
-                and np.count_nonzero(region) == len(ob["blocks"]),
+                and np.count_nonzero(region) == overhead,
                 f"{ob['obstacle_id']}: obstacle clearance mismatch")
         for (x, y, z), state in obstacle_blocks(ob):
             require(grid[x-ox, y, z-oz] == ids.get(state),
                     f"{ob['obstacle_id']}: obstacle voxel mismatch")
+            if y == 1 and state == "minecraft:air":
+                require(grid[x-ox, 0, z-oz] == ids.get("minecraft:bedrock"),
+                        f"{ob['obstacle_id']}: missing pit floor")
 
 
 def _buildings(manifest, by_id, segments):
@@ -401,9 +418,10 @@ def _outdoor_space(manifest, grid, ids):
         box = building["footprint_xz"]
         (x, z), (xx, zz) = box["min"], box["max"]
         unexplained -= exceptions(grid[x-ox:xx-ox+1, :, z-oz:zz-oz+1])
-    # exceptions() counts only the feet and head layers, not taller decorations.
-    unexplained -= sum(y < by <= y + 2 for o in manifest["road_network"].get("obstacles", [])
-                       for _, by, _ in o["blocks"])
+    # Subtract only validated exceptions on the same three layers counted above.
+    unexplained -= sum((by == y and ids[state] not in (ground, road)) or y < by <= y + 2
+                       for ob in manifest["road_network"].get("obstacles", [])
+                       for (_, by, _), state in obstacle_blocks(ob))
     unexplained -= sum(y < by <= y + 2 for gate in manifest.get("interactions", [])
                        for _, by, _ in gate["blocks"])
     require(unexplained == 0, "unexpected outdoor ground or unlisted obstacle outside roads")

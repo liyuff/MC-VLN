@@ -152,6 +152,8 @@ class WorldSpec:
             raise ValueError("quota exceeds the 60-building limit")
         if type(self.safe_lava) is not bool or type(self.overwrite) is not bool:
             raise ValueError("safe_lava and overwrite must be booleans")
+        if self.safe_lava and self.obstacle_mode in ("lava", "gaps"):
+            raise ValueError("safe_lava cannot be combined with a lava trench. Use pit for a dry gap.")
         name, props = parse_block_state(self.road_block)
         if (not blocks_motion(name, props) or name in FORBIDDEN or
                 name in {"minecraft:water", "minecraft:lava", "minecraft:bubble_column",
@@ -198,7 +200,7 @@ def add_generate_args(parser):
     opts.add_argument("--template-reuse", type=float, default=argparse.SUPPRESS,
                       help="单风格地图的建筑模板目标复用比例。省略则沿用原始抽样方式")
     opts.add_argument("--obstacle-mode", choices=MODES, default=argparse.SUPPRESS,
-                      help="固定道路障碍，按世界种子选择样式。默认 none，bypass 侧绕，jump 跳跃，mixed 两者混合")
+                      help="默认 none。bypass 侧绕，jump 抽取实体路障、深坑或岩浆沟，mixed 交替抽取绕行和跳跃。pit 仅深坑，lava 仅岩浆沟，gaps 两种沟坑交替")
     opts.add_argument("--dynamic-types", default=argparse.SUPPRESS,
                       help="逗号分隔的动态障碍，每种放置一次，默认不启用")
     opts.add_argument("--interaction-mode", choices=("on", "off"), default=argparse.SUPPRESS,

@@ -3,7 +3,13 @@
 import math
 import random
 
-MODES = ("none", "bypass", "jump", "mixed")
+GAP_MODES = {
+    "pit": ("road_pit",),
+    "lava": ("lava_trench",),
+    "gaps": ("road_pit", "lava_trench"),
+}
+MODES = ("none", "bypass", "jump", "mixed", *GAP_MODES)
+_LEGACY_GAP_OFFSETS = {"road_pit": (0, 1), "lava_trench": (-1, 0, 1)}
 MATERIAL = "minecraft:oak_planks"
 DEFAULT_SPACING = 20
 DEFAULT_NODE_GAP = 11
@@ -30,6 +36,8 @@ TEMPLATES = {
         "log_row": ("minecraft:spruce_log[axis={axis}]", "minecraft:spruce_log[axis={across}]",
                     "minecraft:spruce_log[axis={axis}]"),
         "brick_kiln": ("minecraft:bricks", "minecraft:furnace[facing={front},lit=false]", "minecraft:bricks"),
+        # These entries carve the road via _gap_fields instead of placing a row above it.
+        **dict.fromkeys(GAP_MODES["gaps"]),
     },
 }
 
@@ -54,13 +62,67 @@ def _shape(center, axis, kind, height=2):
     raise ValueError(f"invalid obstacle kind: {kind!r}")
 
 
+def gap_offsets(ob):
+    """Open road rows measured from the anchor along the positive world axis."""
+    legacy = _LEGACY_GAP_OFFSETS.get(ob.get("template_id"), ())
+    if not legacy or not ob.get("block_states"):
+        return legacy
+    # Count open columns, not the buried lining or the depth of the hole.
+    # A single row spans exactly the three paved cells of the main road.
+    openings = {(x, z) for (x, _, z), state in obstacle_blocks(ob)
+                if state in ("minecraft:air", "minecraft:lava[level=0]")}
+    return (0,) if len(openings) == 3 else legacy
+
+
+def _gap_fields(center, axis, template_id, *, legacy=False):
+    """Leave both grass verges untouched. Only older saves have stone rims."""
+    x, y, z = center
+    blocks, states = [], []
+    rows = _LEGACY_GAP_OFFSETS[template_id] if legacy else (0,)
+
+    def put(along, across, depth, name):
+        dx, dz = (along, across) if axis == "x" else (across, along)
+        blocks.append([x + dx, y - 1 - depth, z + dz])
+        states.append("minecraft:" + name)
+
+    if template_id == "road_pit":
+        for t in rows:
+            for side in (-1, 0, 1):
+                for depth in range(4):
+                    put(t, side, depth, "air")
+                if y > 5:  # The default pit ends directly on the bedrock layer.
+                    put(t, side, 4, "cobblestone")
+            for side in (-2, 2):
+                if legacy:
+                    put(t, side, 0, "stone_bricks" if t else "cracked_stone_bricks")
+                for depth in range(1, 4):
+                    put(t, side, depth, "mossy_stone_bricks" if t == 0 and depth == 1 else "stone_bricks")
+        for t in (rows[0] - 1, rows[-1] + 1):
+            for side in (-1, 0, 1):
+                for depth in range(1, 4):
+                    put(t, side, depth, "mossy_stone_bricks" if depth == 2 and not side else "stone_bricks")
+    else:
+        for t in rows:
+            for side in (-1, 0, 1):
+                put(t, side, 0, "lava[level=0]")
+                put(t, side, 1, "polished_blackstone_bricks")
+            if legacy:
+                for side in (-2, 2):
+                    put(t, side, 0, "polished_blackstone_bricks" if t else "polished_blackstone")
+    return dict(template_id=template_id, material=states[0].split("[", 1)[0],
+                blocks=blocks, block_states=states)
+
+
 def template_fields(center, axis, kind, template_id):
     """Resolve facing and log/bale axes once for both travel directions."""
     if (not isinstance(kind, str) or not isinstance(template_id, str)
             or template_id not in TEMPLATES.get(kind, {})):
         raise ValueError(f"invalid {kind!r} obstacle template: {template_id!r}")
+    pattern = TEMPLATES[kind][template_id]
+    if pattern is None:
+        return _gap_fields(center, axis, template_id)
     across, front = ("z", "east") if axis == "x" else ("x", "south")
-    states = [s.format(axis=axis, across=across, front=front) for s in TEMPLATES[kind][template_id]]
+    states = [s.format(axis=axis, across=across, front=front) for s in pattern]
     return dict(template_id=template_id, material=states[0].split("[", 1)[0],
                 blocks=_shape(center, axis, kind, len(states)), block_states=states)
 
@@ -71,16 +133,31 @@ def obstacle_blocks(ob):
     return zip(ob["blocks"], states, strict=True)
 
 
-def _template_order(seed, kind):
-    """Shuffle each full cycle independently of the site selection RNG."""
+def _template_picker(seed, kind, safe_lava=False):
+    """Draw the first suitable template from a seeded, shuffled cycle."""
     rng = random.Random(f"obstacle-templates:{seed}:{kind}")
-    choices = list(TEMPLATES[kind])
-    while True:
-        rng.shuffle(choices)
-        yield from choices
+    choices = [t for t in TEMPLATES[kind] if not (safe_lava and t == "lava_trench")]
+    remaining = []
+
+    def draw(allow_gaps):
+        # Defer a gap at a protected verge instead of discarding it. Start a
+        # new cycle only when nothing left can be placed at this site.
+        if not remaining or (not allow_gaps and all(t in GAP_MODES["gaps"] for t in remaining)):
+            rng.shuffle(choices)
+            remaining[:] = choices
+        index = 0 if allow_gaps else next(i for i, t in enumerate(remaining) if t not in GAP_MODES["gaps"])
+        return remaining.pop(index)
+
+    return draw
 
 
-def _sites(roads, spacing, node_gap):
+def _can_carve(center, reserved):
+    x, _, z = center
+    return not any(x0 - 2 <= x <= x1 + 2 and z0 - 2 <= z <= z1 + 2
+                   for (x0, z0), (x1, z1) in reserved)
+
+
+def _sites(roads, spacing, node_gap, reserved=()):
     nodes = [node["world_pos"] for node in roads["nodes"]]
     mains = [s for s in roads["segments"] if s["kind"] == "main" and s["width"] == 3
              and s.get("axis") != "diag"]
@@ -95,6 +172,8 @@ def _sites(roads, spacing, node_gap):
                 or any(math.dist(center, p) < node_gap for p in nodes)):
             continue
         x, _, z = center
+        if not _can_carve(center, reserved):
+            continue
         options = outer if max(abs(x), abs(z)) >= extent else inner
         options.append((segment, center))
     sites = []
@@ -107,28 +186,40 @@ def _sites(roads, spacing, node_gap):
     return sites
 
 
-def plan_obstacles(spec, roads):
+def plan_obstacles(spec, roads, buildings=()):
     """Use a separate RNG so placement never changes building or road geometry."""
     mode = spec.obstacle_mode
     if mode == "none":
         return
-    sites = _sites(roads, spec.obstacle_min_spacing, spec.obstacle_min_anchor_distance)
-    minimum = 2 if mode == "mixed" else 1
+    # Reserve the grass verges as well as the opening. Keep props and diagonals away.
+    reserved = []
+    if mode != "bypass":
+        reserved = [(b["footprint_xz"]["min"], b["footprint_xz"]["max"]) for b in buildings]
+        reserved.extend((p, p) for s in roads["segments"] for p in s.get("cells_xz", ()))
+    # Keep regular obstacle positions and density independent of the template draw.
+    sites = _sites(roads, spec.obstacle_min_spacing, spec.obstacle_min_anchor_distance,
+                   reserved if mode in GAP_MODES else ())
+    minimum = 2 if mode in ("mixed", "gaps") else 1
     if len(sites) < minimum:
         raise ValueError(f"{mode} needs {minimum} suitable main road(s), found {len(sites)}; "
                          "try a larger world or reduce obstacle spacing")
     count = max(minimum, math.ceil(len(sites) * spec.obstacle_density))
     rng = random.Random(f"obstacles:{spec.seed}")
     selected = sorted(rng.sample(range(len(sites)), count))
-    orders = {kind: _template_order(spec.seed, kind) for kind in TEMPLATES}
+    pick = {kind: _template_picker(spec.seed, kind, spec.safe_lava) for kind in TEMPLATES}
     obstacles = []
     for i, index in enumerate(selected):
         segment, center = sites[index]
         axis = segment["axis"]
-        kind = ("bypass", "jump")[i % 2] if mode == "mixed" else mode
+        if mode in GAP_MODES:
+            choices = GAP_MODES[mode]
+            kind, template = "jump", choices[i % len(choices)]
+        else:
+            kind = ("bypass", "jump")[i % 2] if mode == "mixed" else mode
+            template = pick[kind](allow_gaps=kind == "jump" and _can_carve(center, reserved))
         obstacles.append(dict(obstacle_id=f"obs_{i + 1:03d}", road_segment_id=segment["segment_id"],
                               axis=axis, center=center, kind=kind,
-                              **template_fields(center, axis, kind, next(orders[kind]))))
+                              **template_fields(center, axis, kind, template)))
     roads.update(obstacle_mode=mode, obstacles=obstacles,
                  obstacle_density=spec.obstacle_density,
                  obstacle_min_spacing=spec.obstacle_min_spacing,
@@ -171,6 +262,9 @@ def verify_obstacles(roads):
         kind = ob.get("kind")
         if "template_id" in ob or "block_states" in ob:
             expected = template_fields(center, ob["axis"], kind, ob.get("template_id"))
+            # Accept the exact original two- or three-row shape on existing maps.
+            if ob.get("template_id") in _LEGACY_GAP_OFFSETS and ob.get("blocks") != expected["blocks"]:
+                expected = _gap_fields(center, ob["axis"], ob["template_id"], legacy=True)
         else:
             # Older maps have neither field and support only the two oak shapes.
             expected = dict(material=MATERIAL, blocks=_shape(center, ob["axis"], kind))
@@ -181,6 +275,9 @@ def verify_obstacles(roads):
         used.add(sid)
         kinds.add(kind)
         centers.append(center)
-    if kinds != ({"bypass", "jump"} if mode == "mixed" else {mode}):
+    if mode in GAP_MODES:
+        if kinds != {"jump"} or {o.get("template_id") for o in records} != set(GAP_MODES[mode]):
+            raise ValueError("gap templates do not match the selected mode")
+    elif kinds != ({"bypass", "jump"} if mode == "mixed" else {mode}):
         raise ValueError("obstacle types do not match the selected mode")
     return records
