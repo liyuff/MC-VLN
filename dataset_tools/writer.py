@@ -133,7 +133,7 @@ class DatasetWriter:
                 k: v for k, v in inst.items()
                 if k not in ("world_id", "route_id", "instruction_id")
             }
-        if inst.get("template_version") in ("v2", "v3"):
+        if inst.get("template_version") in ("v2", "v3", "v4"):
             identity["template_version"] = inst["template_version"]
         if "landmark_planning" in inst:
             identity["landmark_planning"] = inst["landmark_planning"]

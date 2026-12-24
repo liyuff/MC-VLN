@@ -1,7 +1,7 @@
 """The same physical house count must drive turn cues and visibility checks."""
 import unittest
 
-from . import InstructionConfig, generate_from_data
+from . import InstructionConfig, generate_from_data, load_templates
 from .events import build_scene_context, extract_events
 from .landmarks import LandmarkPlanner
 from .validation import check_events
@@ -27,6 +27,42 @@ def street():
 
 
 class HouseInstructionTest(unittest.TestCase):
+    def test_stop_in_front_of_a_door_or_paved_entrance(self):
+        world, route = street()
+        house = world["buildings"][1]
+        entry = dict(id="front", approach_world_pos=route["path_world"][-1])
+        house["entrances"] = [entry]
+        for role in ("street_entrance", "street_connection"):
+            entry["role"] = role
+            if role == "street_connection":
+                house["approach_inset"] = 3
+            for granularity in ("anchor", "decision"):
+                config = InstructionConfig(".", seed=43, num_variants=12, granularity=granularity,
+                                           landmark_mode="semantic")
+                data = generate_from_data(world, [route], config)
+                self.assertEqual(data.template_version, "v4")
+                for variant in data.instructions:
+                    last = variant["sentences"][-1]
+                    self.assertEqual(last["group_id"], "ARRIVE_IN_FRONT")
+                    self.assertIn("in front of the entrance to that house", last["text"])
+                    self.assertIn("stop", last["text"].lower())
+                    self.assertEqual(last["text"], variant["text"][slice(*last["char_span"])])
+                previous = generate_from_data(world, [route], config, templates=load_templates(version="v3"))
+                self.assertNotIn("in front of", previous.instructions[0]["text"])
+                config.return_to_start = True
+                back = generate_from_data(world, [route], config)
+                old = generate_from_data(world, [route], config, templates=load_templates(version="v3"))
+                self.assertEqual([v["text"] for v in back.instructions], [v["text"] for v in old.instructions])
+
+    def test_unmarked_connections_and_virtual_front_do_not_imply_an_entrance(self):
+        world, route = street()
+        house = world["buildings"][1]
+        for role, extra in (("street_connection", {}), ("virtual_front", {"approach_inset": 2}),
+                            ("street_connection", {"approach_inset": 2, "structure_kind": "standalone_landmark"})):
+            house.update(extra, entrances=[dict(id="front", role=role, approach_world_pos=route["path_world"][-1])])
+            result = generate_from_data(world, [route], InstructionConfig(".", seed=43, landmark_mode="semantic"))
+            self.assertNotIn("entrance", result.instructions[0]["text"])
+
     def test_turn_then_stop_without_reusing_old_side(self):
         world, route = street()
         for granularity in ("anchor", "decision"):

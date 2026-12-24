@@ -284,8 +284,10 @@ class _InstructionBatch:
                 settings["interaction_hint"] = config.interaction_hint
             planned = planner is not None and bool(
                 route.get("edge_distances") or len(route.get("anchor_ids") or []) >= 2)
+            entrance_stops = "ARRIVE_IN_FRONT" in library.get("edge_templates", {}) and not config.return_to_start
             events = extract_events(route, scene, anchors=anchor_records, legacy=self.legacy, planned=planned,
-                                    turn_relations=library["template_version"] == "v3")
+                                    turn_relations=library["template_version"] in ("v3", "v4"),
+                                    entrance_stops=entrance_stops)
             if scene.ordinal_mode == "on" and not planned:
                 raise ValueError("ordinal_mode=on requires a planned route with anchor edges")
             if planned:

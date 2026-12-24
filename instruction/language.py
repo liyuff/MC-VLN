@@ -132,15 +132,17 @@ def load_templates(path: Optional[PathInput] = None, *, version=None) -> Dict[st
 
     自定义相对路径按当前工作目录解析。使用 InstructionConfig 时传入
     config.templates_path，该路径已由配置模块统一解析为绝对路径。
-    version="v2" 仅为内置模板恢复旧转弯句式，自定义模板按原文件读取。
+    复验旧版时恢复内置模板的到达和转弯句式，自定义模板按原文件读取。
     """
     bundled = Path(__file__).with_name("templates.json").resolve()
     template_path = bundled if path is None else Path(path).expanduser().resolve()
     with template_path.open("r", encoding="utf-8") as stream:
         library = json.load(stream)
-    if version == "v2" and template_path == bundled:
-        library["template_version"] = "v2"
-        library["edge_templates"]["TURN_BY"] = library.pop("v2_turn_by")
+    if template_path == bundled and version in ("v2", "v3"):
+        library["template_version"] = version
+        library["edge_templates"].pop("ARRIVE_IN_FRONT")
+        if version == "v2":
+            library["edge_templates"]["TURN_BY"] = library.pop("v2_turn_by")
     return library
 
 
@@ -298,12 +300,14 @@ def _spatial_match(window, target, landmark, groups, patterns):
         goal = facts.get("building_ref") or facts.get("goal_ref")
         if not goal:
             return None
+        group = "ARRIVE_AT"
         if target["metadata"]["goal_kind"] == "building_entrance":
             goal = "the entrance to " + goal
+            if "ARRIVE_IN_FRONT" in patterns:
+                group = "ARRIVE_IN_FRONT"
         slots["goal_ref"] = _road_feature(facts, goal)
         if "landmark_ref" in slots and facts.get("junction_kind"):
             slots["goal_ref"] += " by " + slots["landmark_ref"]
-        group = "ARRIVE_AT"
     else:
         direction = slots["direction"] = facts["direction"]
         if "diagonal_transition" in facts:

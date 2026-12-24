@@ -709,7 +709,7 @@ def _pass_events(
 
 
 def _arrival(route: Record, path: Sequence[Point3], target: Record, scene: SceneContext,
-             legacy: bool) -> NavigationEvent:
+             legacy: bool, entrance_stops: bool) -> NavigationEvent:
     source_ids = {}
     if route.get("goal_anchor_id") is not None:
         source_ids["goal_anchor_id"] = str(route["goal_anchor_id"])
@@ -721,10 +721,16 @@ def _arrival(route: Record, path: Sequence[Point3], target: Record, scene: Scene
         entrance = target.get("entrance")
         if entrance is not None and entrance.get("entrance_id") is not None:
             source_ids["entrance_id"] = str(entrance["entrance_id"])
-        slots["building_ref"] = _reference(scene.buildings[building_id], "building_ref", "the building")
+        building = scene.buildings[building_id]
+        slots["building_ref"] = _reference(building, "building_ref", "the building")
         goal_kind = target.get("goal_kind", "building")
-        if entrance and (entrance.get("role") == "street_connection"
-                         or (not legacy and entrance.get("role") == "virtual_front")):
+        # A street connection may only lead to a grove or a roadside prop.
+        # An inset spur extends to the building's reviewed entrance approach.
+        if entrance and entrance.get("role") == "street_connection":
+            frontage = "approach_inset" in building and building.get("structure_kind") != "standalone_landmark"
+            if legacy or not entrance_stops or not (frontage or entrance.get("door_world_positions")):
+                goal_kind = "building"
+        elif entrance and not legacy and entrance.get("role") == "virtual_front":
             goal_kind = "building"
     elif target.get("node_id") is not None:
         node_id = target["node_id"]
@@ -789,6 +795,7 @@ def extract_events(
     legacy: bool = False,
     planned: bool = False,
     turn_relations: bool = True,
+    entrance_stops: bool = True,
 ) -> List[NavigationEvent]:
     """提取单条完整路线的事件，输入数据保持不变。
 
@@ -798,6 +805,7 @@ def extract_events(
     这些参数控制事件生成规则，不执行输入正确性或可见性核验。
     legacy=True 仅用于原版指令的复验，按 v1 的分类和字段复现事件。
     turn_relations=False 用于复验没有转弯地标位置关系的旧版指令。
+    entrance_stops=False 保留旧版对建筑入口支路的泛称，用于复验和往返折返点。
 
     planned=True 时加入去程 BYPASS、JUMP、WAIT_AND_PASS 和 INTERACT，是否提示由语言层决定。
     点事件按路径下标排序；同一下标先列路口或障碍，再按建筑 ID 排列
@@ -847,7 +855,7 @@ def extract_events(
                     "", "INTERACT", index, (index, index), path[index], slots,
                     {"interaction_id": item["interaction_id"]},
                 ))
-    marks.append(_arrival(route, path, goal, scene, legacy))
+    marks.append(_arrival(route, path, goal, scene, legacy, entrance_stops))
     priority = {"JUNCTION": 0, "BYPASS": 0, "JUMP": 0, "INTERACT": 0,
                 "WAIT_AND_PASS": 0, "PASS_BUILDING": 1, "ARRIVE": 2}
     marks.sort(key=lambda event: (event.route_index, priority[event.type], str(event.source_ids.get("building_id", ""))))

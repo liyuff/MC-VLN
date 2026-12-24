@@ -417,16 +417,16 @@ class DatasetTests(unittest.TestCase):
         self.assertEqual((world / "world/level.dat").read_bytes(), b"42")
         self.assertEqual(verify_dataset(self.output)["episodes"], 1)
 
-    def test_turn_template_versions_share_a_path_without_overwriting_labels(self):
+    def test_template_versions_share_a_path_without_overwriting_labels(self):
         route, prompts = self.example(self.map_dir)
-        for i, version in enumerate(("v2", "v3", "v3")):
+        for i, version in enumerate(("v2", "v3", "v4", "v4")):
             prompts["instructions"][0]["template_version"] = version
             config = CaptureConfig(self.map_dir, output_dir=self.output, render_width=8,
                                    render_height=6, append=bool(i))
             capture_from_data([route], {"routes": [prompts]}, config, backend=TinyBackend())
-        a, b, c = rows(self.output / "index.jsonl")
-        self.assertNotEqual(a["route_id"], b["route_id"])
-        self.assertEqual(b["route_id"], c["route_id"])
+        a, b, c, d = rows(self.output / "index.jsonl")
+        self.assertEqual(len({a["route_id"], b["route_id"], c["route_id"]}), 3)
+        self.assertEqual(c["route_id"], d["route_id"])
         verify_dataset(self.output)
 
     def test_live_append_preserves_unseen_world_and_reuses_training_route(self):

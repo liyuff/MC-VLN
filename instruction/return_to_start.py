@@ -29,7 +29,7 @@ def _task_fields(route):
 
 def _approach(arrival, last):
     """Name the waypoint without rendering any of the one-way STOP templates."""
-    if last["group_id"] == "ARRIVE_AT":
+    if last["group_id"] in ("ARRIVE_AT", "ARRIVE_IN_FRONT"):
         slots = dict(last["slots"])
         text = "Continue to " + slots["goal_ref"] + "."
         if "approach_ref" in slots:

@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "template_version": "v3",
+  "template_version": "v4",
   "language": "en",
   "description": "按路形和地标选择分段指令，保留原有事件模板以复验历史指令。",
   "v2_turn_by": [
@@ -58,6 +58,11 @@
       "Stay on this road.",
       "Continue straight ahead.",
       "Go straight at the next junction."
+    ],
+    "ARRIVE_IN_FRONT": [
+      "Stop right in front of {goal_ref}.",
+      "Come to a stop directly in front of {goal_ref}.",
+      "Continue until you are right in front of {goal_ref}, then stop."
     ],
     "ARRIVE_AT": [
       "Stop at {goal_ref}.",

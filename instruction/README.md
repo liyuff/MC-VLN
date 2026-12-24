@@ -323,7 +323,9 @@ FOLLOW 填充点事件之间的区间。建筑“经过”使用前后关系和�
 
 路网信息充分时，合并重合出口后判断路形。两条垂直道路组成自然弯道，直行经过三岔口时可用 `slots.side_road` 描述支路所在侧。
 
-模板库 v3 用转弯前的行进方向判断地标位置。把地标占地的四角投影到来路方向，转弯点在占地前时用 “just before you reach”，在占地后时用 “just after you pass”，与占地并排时用 “when you are alongside”。地标在更早的路径点就已通过时，沿用 “Go past …, then …”。仅凭入口或中心点不判定前后。整块占地都在来路同一侧时才能补充该侧，例如 “Turn right just before you reach the striped sun umbrella on your left.”
+模板库 v4 在单程路线的建筑入口处使用 `ARRIVE_IN_FRONT`，例如 “Stop right in front of the entrance to the brick building.” 有门位置记录的支路和已铺到建筑入口的支路也按入口处理。虚拟朝向、普通道路连接点和独立地标的铺装不作为入口依据。终点坐标保持不变。往返任务到达折返点后原路返回，只在起点停止。自定义模板可通过 `edge_templates.ARRIVE_IN_FRONT` 提供自己的句式，`{goal_ref}` 已包含入口和建筑名称。未提供该组时沿用原有到达模板。
+
+从 v3 开始，模板库用转弯前的行进方向判断地标位置。把地标占地的四角投影到来路方向，转弯点在占地前时用 “just before you reach”，在占地后时用 “just after you pass”，与占地并排时用 “when you are alongside”。地标在更早的路径点就已通过时，沿用 “Go past …, then …”。仅凭入口或中心点不判定前后。整块占地都在来路同一侧时才能补充该侧，例如 “Turn right just before you reach the striped sun umbrella on your left.”
 
 这些关系保存在相关 `PASS_BUILDING` 事件的 `slots.turn_relation` 和 `slots.turn_side`。转弯句保留原有地标名称和事件编号，`TURN_BY` 通过 `{turn_locator}` 引用完整位置短语。`anchor` 和 `decision` 共用此规则。复验按文件中的模板版本还原原句。带序数的房屋指称已包含侧向信息，例如 “Make a left turn when you are alongside the third house on your left.”。复验 v2 文件时仍用旧版的 “by the third house on your left” 表述。
 
