@@ -18,6 +18,36 @@ from .pipeline import generate
 from .profiles import make_plan
 
 
+class RouteDiversityTest(unittest.TestCase):
+    def test_side_approach_keeps_the_fourth_windmill_and_batch_alignment(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory) / "wind_mid"
+            options = dict(seed=44, difficulty="medium", style="taiga", ordinal_mode="on",
+                           ordinal_template="windmill", ordinal_count=4, num_routes=2, num_variants=2)
+
+            def run(mode, reuse):
+                receipt = generate(root, make_plan(**options, route_diversity=mode), reuse_world=reuse)
+                data = json.loads(Path(receipt["routes_path"]).read_bytes())["routes"]
+                prompts = json.loads(Path(receipt["instructions_path"]).read_bytes())["routes"]
+                report = json.loads(Path(receipt["report_path"]).read_bytes())
+                self.assertEqual(report["sampling_config"]["route_diversity"], mode)
+                for route, record, stats in zip(data, prompts, report["difficulty"]["routes"], strict=True):
+                    self.assertEqual(route["route_id"], record["route_id"])
+                    self.assertEqual(stats["path"]["num_steps"], route["num_steps"])
+                    self.assertEqual(stats["instruction"]["ordinals"][0]["rank"], 4)
+                    self.assertTrue(all("fourth windmill" in i["text"] for i in record["instructions"]))
+                return data, prompts, report.get("diversity")
+
+            original, prior, disabled = run("off", False)
+            data, prompts, report = run("prefer", True)
+            self.assertIsNone(disabled)
+            self.assertEqual((data[0], prompts[0]), (original[0], prior[0]))
+            self.assertLess(report["after"]["max_directed_overlap"],
+                            report["before"]["max_directed_overlap"])
+            self.assertEqual(report["after"]["starts"], 2)
+            self.assertEqual((data, prompts, report), run("prefer", True))
+
+
 class OrdinalWorldTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

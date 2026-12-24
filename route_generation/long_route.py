@@ -1,7 +1,7 @@
 """在特征锚点图上生成并验收完整长距离路线。"""
 
 from collections import Counter, deque
-from dataclasses import dataclass, fields
+from dataclasses import dataclass, fields, replace
 import hashlib
 import heapq
 import json
@@ -11,8 +11,9 @@ import random
 from typing import Any
 
 from .anchors import Anchor
-from .ordinals import approach_prefixes
+from .ordinals import approach_prefixes, side_approaches
 from .config import RouteConfig
+from .diversity import diversify
 from .dynamic import dynamic_encounters
 from .road_graph import RoadEdge, RoadGraph
 
@@ -620,6 +621,7 @@ def _generate_one_route(
     landmarks: LandmarkDecisions | None,
     requirements: dict[str, int],
     accept=None,
+    branches=(),
 ) -> tuple[dict | None, Counter]:
     """随机采样起终点并搜索一条满足约束的完整路线。"""
     failures = Counter()
@@ -674,7 +676,7 @@ def _generate_one_route(
         prefix = ()
         if index.approaches and attempt % 4 != 3:
             # Leave some ordinary draws for routes that reach the row after a turn.
-            prefix = rng.choice(index.approaches)
+            prefix = rng.choice(branches if branches and attempt % 4 < 2 else index.approaches)
             start = prefix[0]
             if attempt % 4 == 0:
                 # A turn into the final entrance is an especially useful ordinal cue.
@@ -792,24 +794,39 @@ def _plan_routes(config, geometry, manifest, *, accept=None, scene=None, obstacl
     routes = []
     seen_routes: set[tuple] = set()
     failure_counts = Counter()
+    remaining = []
+    branches = ()
 
-    for route_index in range(1, config.num_routes + 1):
-        route, failures = _generate_one_route(
-            graph=graph,
-            geometry=geometry,
-            config=config,
-            rng=rng,
-            route_index=route_index,
-            seen_routes=seen_routes,
-            index=index,
-            landmarks=landmarks,
-            requirements=requirements,
-            accept=accept,
-        )
+    def draw(slot, budget, improves=None):
+        def qualify(route):
+            if improves is not None and not improves(route):
+                return "not_more_diverse"
+            return accept(route) if accept is not None else None
+
+        # An alternative rejected for one slot may improve a different slot.
+        seen = seen_routes if improves is None else seen_routes.copy()
+        options = config if improves is None else replace(config, max_sampling_attempts=budget)
+        return _generate_one_route(
+            graph=graph, geometry=geometry, config=options,
+            rng=rng, route_index=slot + 1, seen_routes=seen, index=index,
+            landmarks=landmarks, requirements=requirements, accept=qualify,
+            branches=branches if improves is not None else ())
+
+    for slot in range(config.num_routes):
+        route, failures = draw(slot, config.max_sampling_attempts)
         failure_counts.update(failures)
 
         if route is not None:
             routes.append(route)
+            remaining.append(max(0, config.max_sampling_attempts - sum(failures.values()) - 1))
+
+    diversity = None
+    if config.route_diversity == "prefer" and len(routes) == config.num_routes > 1:
+        branches = side_approaches(index, graph, config.max_steps)
+        context = world.scene if world is not None else scene
+        if context is None and landmarks is not None:
+            context = landmarks.scene
+        diversity = diversify(routes, remaining, context, draw)
 
     road_network = manifest.get("road_network", {})
     manifest_segments = road_network.get("segments", []) if isinstance(road_network, dict) else []
@@ -877,6 +894,8 @@ def _plan_routes(config, geometry, manifest, *, accept=None, scene=None, obstacl
     }
 
     report["sampling_config"] = sampling_options(config)
+    if diversity is not None:
+        report["diversity"] = diversity
     report["sampling_digest"] = sampling_digest(manifest, report["sampling_config"], routes_data)
     return routes_data, report
 

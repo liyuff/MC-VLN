@@ -25,6 +25,7 @@ _LANGUAGE = {
 
 def make_plan(difficulty="medium", *, overrides=None, seed=None, route_seed=None,
               instruction_seed=None, num_routes=1, num_variants=1, max_sampling_attempts=3000,
+              route_diversity="prefer",
               bypass_side=None, obstacle_hint=None, granularity=None, style=None,
               road_relation_probability=None, min_road_relation_decisions=None,
               min_road_relation_turns=None, interaction_mode=None, interaction_types=None,
@@ -41,6 +42,8 @@ def make_plan(difficulty="medium", *, overrides=None, seed=None, route_seed=None
         raise ValueError("Each axis must be easy, medium or hard")
     if any(type(n) is not int or n < 1 for n in (num_routes, num_variants, max_sampling_attempts)):
         raise ValueError("Route count, variant count and attempt limit must be positive integers")
+    if route_diversity not in ("prefer", "off"):
+        raise ValueError("route_diversity must be prefer or off")
     seed = randbits(63) if seed is None else seed
     if any(type(n) is not int or not -2**63 <= n < 2**63
            for n in (seed, route_seed, instruction_seed) if n is not None):
@@ -96,7 +99,7 @@ def make_plan(difficulty="medium", *, overrides=None, seed=None, route_seed=None
     elif ordinal_template is not None or ordinal_count is not None:
         raise ValueError("ordinal_template and ordinal_count require ordinal_mode=on")
     paths = dict(seed=seed if route_seed is None else route_seed, num_routes=num_routes,
-                 max_sampling_attempts=max_sampling_attempts,
+                 max_sampling_attempts=max_sampling_attempts, route_diversity=route_diversity,
                  min_landmark_decisions=turns, min_landmark_dependent_junctions=0,
                  **route_options(route), **route_obs)
     text = dict(seed=seed if instruction_seed is None else instruction_seed, num_variants=num_variants,

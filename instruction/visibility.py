@@ -155,11 +155,12 @@ class VisibilityIndex:
             cache.popitem(last=False)
         return ratio
 
-    def measure(self, building_id, position, yaw, pitch=None):
+    def measure(self, building_id, position, yaw, pitch=None, *, rays=None):
         """Return the visible fraction and half-open pixel bounds of those samples.
 
         The box covers projected evidence, not the estimated whole building.
         No visible points means no box. Image coordinates start at top left.
+        Optional ray counts cover only sampled points in range and in frame.
         """
         if building_id not in self.buildings:
             return 0.0, None
@@ -180,8 +181,13 @@ class VisibilityIndex:
             # At yaw 0, +X is left. Minecraft pitch increases downwards.
             left = dx * cy + dz * sy
             up = dy * cp + ahead * sp
-            if (depth <= 0 or abs(left) > depth * self.tan_h or abs(up) > depth * self.tan_v
-                    or not _clear(self.grid, eye, (x, y, z))):
+            if depth <= 0 or abs(left) > depth * self.tan_h or abs(up) > depth * self.tan_v:
+                return None
+            clear = _clear(self.grid, eye, (x, y, z))
+            if rays is not None:
+                label = "clear" if clear else "blocked"
+                rays[label] = rays.get(label, 0) + 1
+            if not clear:
                 return None
             u = floor((1 - left / (depth * self.tan_h)) * self.width / 2)
             v = floor((1 - up / (depth * self.tan_v)) * self.height / 2)

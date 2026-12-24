@@ -67,6 +67,20 @@ class ResampleTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Sampling settings"):
             _restore(self.root, self.manifest, data, report)
 
+    def test_older_sampler_settings_keep_original_selection_policy(self):
+        from .long_route import sampling_digest
+        from .resample import _restore
+        report = dict(self.batch.report)
+        options = dict(report["sampling_config"])
+        options.pop("route_diversity")
+        data = json.loads(self.batch.routes_path.read_bytes())
+        report.update(sampling_config=options, sampling_digest=sampling_digest(self.manifest, options, data))
+        restored, _ = _restore(self.root, self.manifest, data, report)
+        self.assertEqual(restored.route_diversity, "off")
+        options["route_diversity"] = "prefer"
+        with self.assertRaisesRegex(ValueError, "Sampling settings"):
+            _restore(self.root, self.manifest, data, report)
+
     def test_blocked_landmark_repairs_only_its_slot_and_replays(self):
         self.add_voxels({"5"})
         original = self.batch.routes_path.read_bytes()

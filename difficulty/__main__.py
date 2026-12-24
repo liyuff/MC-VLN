@@ -26,6 +26,8 @@ def main(argv=None):
     parser.add_argument("--num-routes", type=int, default=1)
     parser.add_argument("--num-variants", type=int, default=1)
     parser.add_argument("--max-sampling-attempts", type=int, default=3000)
+    parser.add_argument("--route-diversity", choices=("prefer", "off"), default="prefer",
+                        help="Prefer distinct paths within a batch, or keep the original draws.")
     parser.add_argument("--style", choices=("plains", "desert", "snowy", "taiga"))
     parser.add_argument("--bypass-side", choices=("left", "right", "either", "random"))
     parser.add_argument("--obstacle-hint", choices=("on", "off", "mixed"))

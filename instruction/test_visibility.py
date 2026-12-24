@@ -73,6 +73,14 @@ class VisibilityTests(unittest.TestCase):
         self.assertEqual(village().measure("inn", eye, 0),
                          village(vertical_fov=100).measure("inn", eye, 0))
 
+    def test_voxel_occlusion_is_distinct_from_out_of_frame(self):
+        for height, yaw, expected in ((0, 0, {"clear"}), (5, 0, {"blocked"}), (5, 180, set())):
+            index = village(wall=height)
+            rays = {}
+            measured = index.measure("inn", self.path[0], yaw, rays=rays)
+            self.assertEqual(measured, index.measure("inn", self.path[0], yaw))
+            self.assertEqual(set(rays), expected)
+
     def test_projected_samples_and_no_evidence(self):
         index = village(vertical_fov=70)
         eye = self.path[0]

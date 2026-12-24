@@ -20,6 +20,8 @@ def _restore(map_dir, manifest, data, report, world=None):
     defaults = RouteConfig.from_map_dir(map_dir)
     keys = sampling_options(defaults).keys()
     options = report.get("sampling_config")
+    if not isinstance(options, dict) or "route_diversity" not in options:
+        keys = keys - {"route_diversity"}
     if isinstance(options, dict) and "min_dynamic_obstacles" in options:
         keys = keys | {"min_dynamic_obstacles"}
     extra = {"min_interactions", "max_interactions", "required_interactions"}
@@ -37,7 +39,7 @@ def _restore(map_dir, manifest, data, report, world=None):
               or options.keys() != keys - {"min_diagonal_segments", "max_diagonal_segments"}))
           or sampling_digest(manifest, options, data) != report.get("sampling_digest")):
         raise ValueError("Sampling settings, manifest or routes changed. Regenerate the route batch.")
-    config = RouteConfig.from_map_dir(map_dir, **options)
+    config = RouteConfig.from_map_dir(map_dir, **{"route_diversity": "off", **options})
     if world is None:
         geometry, current = _load_inputs(config)
     else:
@@ -132,6 +134,9 @@ class BatchResampler:
     def publish(self, result):
         config = self.instruction
         report = self.report
+        if "diversity" in report:
+            # The old overlap statistics no longer describe the repaired paths.
+            report["diversity_before_resampling"] = report.pop("diversity")
         report.setdefault("instruction_resampling", []).append(dict(
             source=config.routes_path.parent.name, instruction_seed=config.seed,
             landmark_mode=result.config["landmark_mode"], changes=self.changes))

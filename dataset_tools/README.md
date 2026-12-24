@@ -36,6 +36,10 @@ dataset/
 
 `validation.json` 的 `landmark_quality` 汇总达到可见比例的地标数、连续可见行程达标数和转向前可见数。可见行程不足的事件列在 `review_event_ids` 中，留待抽查。复验会重新计算并比对这些记录。结果表示参考执行者视点下的几何证据，不能证明模型看到了这些帧或认出了建筑。旧指令、仅语义模式均不要求这些字段。
 
+新录制的序数指令还会在 `landmark_visibility[].counted_buildings` 中按顺序列出每栋建筑。例如“第四座风车”会有 4 条记录，每条只统计从计数起点和前视距离允许的位置到抵达该栋之前的帧。`checked_frame_span` 和 `visible_frame_spans` 用左闭右开区间，`visible_frames` 是达标帧数，`longest_distance` 是最长一段连续可见的水平行程（格）。`occlusion` 只统计进入视野且在检查距离内的射线，分别给出有采样点、至少一条射线受阻、全部射线受阻的帧数。转开镜头不会算作全部受阻。
+
+`landmark_quality` 的 `counted_buildings`、`counted_visible` 和 `counted_sustained` 按各次计数汇总，原有 `mentions` 仍按指令里的地标提及计数。`ordinal_review` 给出需要抽查的事件、序号和原因，区分无可见帧（`no_visible_frames`）和连续行程不足（`brief_view`）。两种情况都保留样本。
+
 编号在每个数据集内从 1 开始分配。原始世界、路线和指令编号在 `capture.json` 的 `source` 中。请按索引关联，避免根据编号相同推断关系。数据集整体移动后仍可读取。
 
 ## 首次采集
@@ -89,7 +93,9 @@ python -m dataset_tools verify
 
 验收会根据地图路网逐段核对锚点、编号、步长和行进方向，按路线复算序数建筑的计数依据，并检查指令中的地标、序数和方位。版本化提示按实际选择的指令难度导出。
 
-新采集在 `capture.json` 标注 `reference_version=1`，在 `validation.json` 的 `sha256` 中同时记录地图清单、路线、指令和采集文件的校验值。`load_sample` 在训练读取或评测启动之前核对清单、路线、指令、采集元数据和对齐记录。原始文件的空白和换行变化也会改变校验值。旧数据缺少这组校验值时，会重新验收该样本和世界，读取耗时更长，文件保持原样。若出现不一致，请恢复对应文件或从已核对的来源重新导出。
+新采集在 `capture.json` 标注 `reference_version=2`。`load_sample` 对照 `validation.json` 的 `sha256` 检查地图清单、`voxels.npz`、`save/` 下全部文件的相对路径与内容、路线、指令、采集元数据和对齐记录。完整验收还会核对状态、动作和帧。原始文件的空白和换行变化也会改变校验值。
+
+第 1 版的校验值未覆盖体素和存档，读取时额外运行 `verify-map`。没有版本号的数据会重新验收该样本和世界。旧采集保持原样，按原有地标记录复验。若出现不一致，请恢复对应文件或从已核对的来源重新导出。
 
 ```python
 from dataset_tools import load_sample

@@ -11,7 +11,7 @@ from PIL import Image
 from capture import CaptureConfig, Observation, Pose, RouteFollower, capture_from_data
 from .validation import world_geometry
 from .validation import verify_capture
-from . import build_dataset, load_sample, verify_dataset
+from . import WorldPreflight, build_dataset, load_sample, verify_dataset
 
 
 def read(path):
@@ -204,6 +204,76 @@ class DatasetTests(unittest.TestCase):
         write(sample["route_dir"] / "instruction.json", prompt)
         with self.assertRaisesRegex(ValueError, "Instruction text mismatch"):
             load_sample(self.output, "episode_000001")
+
+    def test_batch_preflight_reuses_only_identical_selected_worlds(self):
+        other = self.make_world("map_b", 43)
+        batches = [self.legacy_batch(self.map_dir), self.legacy_batch(other),
+                   self.legacy_batch(self.map_dir, "another", color=128)]
+        build_dataset([self.map_dir, other, self.map_dir], self.output, capture_dirs=batches)
+        first, second, third = ("episode_000001", "episode_000002", "episode_000003")
+        from . import validation
+        with patch.object(validation, "verify_world", wraps=validation.verify_world) as verify:
+            preflight = WorldPreflight.prepare(self.output, [first, third])
+            for eid in first, third:
+                data = load_sample(self.output, eid, preflight=preflight)
+                self.assertEqual(data["capture"]["reference_version"], 2)
+            self.assertEqual(verify.call_count, 1)
+            load_sample(self.output, second, preflight=preflight)
+            self.assertEqual(verify.call_count, 2)
+            WorldPreflight.prepare(self.output, first)
+            self.assertEqual(verify.call_count, 3)
+        with self.assertRaisesRegex(ValueError, "Unknown episodes"):
+            WorldPreflight.prepare(self.output, ["episode_999999"])
+        folder = data["world_dir"]
+        for name in ("save/level.dat", "voxels.npz", "save/region/r.0.0.mca"):
+            file = folder / name
+            original = file.read_bytes()
+            with self.subTest(name=name):
+                try:
+                    file.write_bytes(bytes([original[0] ^ 1]) + original[1:])
+                    with self.assertRaisesRegex(ValueError, "changed after validation"):
+                        load_sample(self.output, first, preflight=preflight)
+                finally:
+                    file.write_bytes(original)
+        (folder / "save/region/r.0.0.mca").unlink()
+        with self.assertRaisesRegex(ValueError, "save changed"):
+            WorldPreflight.prepare(self.output, [first])
+
+    def test_prior_reference_version_still_decodes_the_save(self):
+        self.live_batch("dataset", self.map_dir)
+        sample = load_sample(self.output, "episode_000001")
+        cap = sample["capture_dir"]
+        write(cap / "capture.json", dict(sample["capture"], reference_version=1))
+        report = verify_capture(self.output, sample["index"])
+        self.assertNotIn("save", report["sha256"])
+        write(cap / "validation.json", report)
+        with patch("dataset_tools.validation.verify_world", side_effect=ValueError("missing chunk")):
+            with self.assertRaisesRegex(ValueError, "missing chunk"):
+                load_sample(self.output, "episode_000001")
+        self.assertEqual(read(cap / "validation.json"), report)
+
+    def test_missing_region_stops_both_transports_before_backend_or_request(self):
+        from api_eval import server
+        from io import BytesIO
+        from unittest.mock import Mock
+
+        self.live_batch("dataset", self.map_dir)
+        (self.output / "worlds/world_000001/save/region/r.0.0.mca").unlink()
+        stream, model = BytesIO(), Mock()
+        with patch.object(server, "create_backend") as backend:
+            for mode in ("direct", "stream"):
+                args = server.parse_args(["--mock", "--model", "offline", "--dataset", str(self.output),
+                                          "--episode", "episode_000001", "--out", str(self.root / mode)])
+                with self.assertRaisesRegex(ValueError, "save changed"):
+                    if mode == "direct":
+                        server.evaluate(args, model)
+                    else:
+                        server.run(args, BytesIO(), stream)
+                self.assertFalse((args.out / "decisions.jsonl").exists())
+                self.assertFalse(read(args.out / "summary.json")["scored"])
+            backend.assert_not_called()
+            model.assert_not_called()
+            self.assertEqual(stream.getvalue(), b"")
 
     def test_same_local_route_id_in_two_worlds_and_repeated_recording(self):
         other = self.make_world("map_b", 43)

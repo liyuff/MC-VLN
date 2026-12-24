@@ -62,6 +62,7 @@ class RouteConfig:
     max_interactions: int | None = None
     required_interactions: tuple[str, ...] = ()
     min_dynamic_obstacles: int = 0
+    route_diversity: str = "prefer"
 
     @classmethod
     def from_map_dir(cls, map_dir: str | Path, **options):
@@ -109,6 +110,8 @@ class RouteConfig:
 
         if type(self.num_routes) is not int or self.num_routes <= 0:
             raise ValueError("num_routes must be a positive integer")
+        if self.route_diversity not in ("prefer", "off"):
+            raise ValueError("route_diversity must be prefer or off")
 
         if type(self.seed) is not int:
             raise ValueError("seed must be an integer")

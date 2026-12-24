@@ -23,6 +23,8 @@ python -B -m api_eval --dataset dataset --episode episode_000001 --mock --replay
 
 ## 2. 运行闭环
 
+每次评测在启动游戏、回放或发出第一条请求前，先检查所选样本引用的 `dataset/worlds/<世界编号>/`。程序核对清单、体素和导出的 `save/`，运行 `verify-map` 解码存档。校验失败时停止本局。单次命令自动执行检查，直连和标准输入输出协议使用同一入口。
+
 实时运行需要可用的 [MineStudio 渲染环境](../capture/README.md) 和样本对应的世界存档。请在已配置渲染环境的机器上执行。使用无显示器的 Linux 环境时，可在以下命令前加 `xvfb-run -a`。
 
 先试一次离线控制。去掉 `--replay` 后会启动游戏。下方模拟动作依次为前进 5 步、右转 90°、停止，预期共执行 14 个游戏步。
@@ -161,6 +163,22 @@ args = server.parse_args([
 ])
 print(server.evaluate(args, decide))
 ```
+
+同一进程连续评测多个样本时，可以先检查本批全部选中世界，再启动第一局。下例沿用上面的离线回调和数据集。每局应使用独立输出目录，若使用有记忆的模型适配器，请为每局重新创建适配器。
+
+```python
+from dataset_tools import WorldPreflight
+
+jobs = [server.parse_args([
+    "--episode", episode, "--model", "demo", "--mock", "--replay",
+    "--out", f"api_runs/batch-01/{episode}",
+]) for episode in ("episode_000001", "episode_000002")]
+batch = WorldPreflight.prepare(jobs[0].dataset, [job.episode for job in jobs])
+for job in jobs:
+    print(server.evaluate(job, decide, preflight=batch))
+```
+
+同一 `WorldPreflight` 内每个世界只完整解码一次。每局仍重新检查磁盘文件的内容摘要，批内文件有改动会停止。新批次或独立进程会重新检查，预检结果不会写入数据集。
 
 回调接收 `id`、`step`、`model`、`instruction`、`history` 和 `jpeg`（纯 Base64）。前三项原样返回，`mock` 必须与运行模式一致。接入真实服务时移除 `--mock` 与 `--replay`，设置 `mock=False` 和决策上限，填写耗时及服务提供的 `prompt_tokens`、`completion_tokens`。
 

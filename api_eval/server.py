@@ -19,7 +19,7 @@ from capture import CaptureConfig, Observation, Pose, RouteFollower, create_back
 from capture.obstacles import check_crossings
 from capture.gates import check_gate_passages
 from .mn import DEFAULT_EVAL_MODE, EVAL_MODES, MnStop
-from dataset_tools import load_sample
+from dataset_tools import WorldPreflight, load_sample
 
 STOP_RADIUS = 2.5
 TURNAROUND_RADIUS = 0.75
@@ -165,8 +165,9 @@ def record(stream, obs, decision, *, interactive=False):
     return jump
 
 
-def rollout(args, decide):
-    sample = load_sample(args.dataset, args.episode)
+def rollout(args, decide, *, preflight=None):
+    sample = load_sample(args.dataset, args.episode,
+                         preflight=preflight if preflight is not None else WorldPreflight())
     route = sample["route"]
     path = route["path_world"]
     is_return = route.get("task") == "return_to_start"
@@ -270,10 +271,10 @@ def rollout(args, decide):
     return summary
 
 
-def _evaluate(args, decide):
+def _evaluate(args, decide, *, preflight=None):
     args.out.mkdir(parents=True, exist_ok=False)
     try:
-        summary = rollout(args, decide)
+        summary = rollout(args, decide, preflight=preflight)
     except Exception as exc:
         failure = dict(episode=args.episode, model=args.model, mock=args.mock, replay=args.replay,
                        ending="error", error=type(exc).__name__, scored=False, success=None)
@@ -286,19 +287,19 @@ def _evaluate(args, decide):
     return summary
 
 
-def evaluate(args, exchange):
+def evaluate(args, exchange, *, preflight=None):
     """Run a callable model adapter with the same checks as the stream interface."""
     def decide(request):
         return validate_reply(exchange(request), request, args.mock)
-    return _evaluate(args, decide)
+    return _evaluate(args, decide, preflight=preflight)
 
 
-def run(args, reader, writer):
+def run(args, reader, writer, *, preflight=None):
     """Read one bounded reply for each observation on the standard I/O transport."""
     def decide(request):
         send(writer, b"MCVLN ", request)
         return receive(reader, request, args.mock)
-    summary = _evaluate(args, decide)
+    summary = _evaluate(args, decide, preflight=preflight)
     send(writer, b"MCVLN_RESULT ", summary)
 
 

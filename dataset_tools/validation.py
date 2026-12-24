@@ -9,6 +9,7 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+from threading import Lock
 
 from common.world_context import WorldContext
 from common.obstacle_labels import validate_obstacles
@@ -28,13 +29,21 @@ def read(path):
     return json.loads(path.read_text(encoding="utf-8"))
 
 
+def _file_digest(path):
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.digest()
+
+
 def save_hash(save):
     files = sorted(p for p in save.rglob("*") if p.is_file())
     require(files and (save / "level.dat").is_file(), "No world save")
     digest = hashlib.sha256()
     for path in files:
         digest.update(path.relative_to(save).as_posix().encode() + b"\0")
-        digest.update(hashlib.sha256(path.read_bytes()).digest())
+        digest.update(_file_digest(path))
     return digest.hexdigest()
 
 
@@ -192,33 +201,86 @@ def _load(root, row):
                 instruction=inst, capture=capture, alignment=timing)
 
 
-def load_sample(root, episode_id):
+def _world_hashes(folder):
+    return {"manifest.json": _file_digest(folder / "manifest.json").hex(),
+            "voxels.npz": _file_digest(folder / "voxels.npz").hex(),
+            "save": save_hash(folder / "save")}
+
+
+class WorldPreflight:
+    """One evaluation batch. Reuse expensive chunk decoding, never trust a directory name alone."""
+
+    def __init__(self):
+        self._verified = {}
+        self._lock = Lock()
+
+    def _check(self, folder, world_id, hashes):
+        with self._lock:
+            if folder not in self._verified:
+                verify_world(folder, world_id)
+                self._verified[folder] = hashes.copy()
+            else:
+                require(self._verified[folder] == hashes,
+                        f"{world_id}: world changed after preflight")
+
+    @classmethod
+    def prepare(cls, root, episode_ids):
+        """Check a selection before its first model call. No process-wide or persistent cache."""
+        root = Path(root).resolve()
+        pending = {episode_ids} if isinstance(episode_ids, str) else set(episode_ids)
+        require(pending, "No episodes selected for preflight")
+        batch, snapshots = cls(), {}
+        for row in _rows(root):
+            if row["episode_id"] in pending:
+                _checked_sample(root, row, batch, snapshots)
+                pending.remove(row["episode_id"])
+        require(not pending, f"Unknown episodes: {sorted(pending)}")
+        return batch
+
+
+def load_sample(root, episode_id, *, preflight=None):
     """Reject mismatched labels before simulation, image rendering or a paid request."""
     root = Path(root).resolve()
     for row in _rows(root):
         if row["episode_id"] == episode_id:
-            data = _load(root, row)
-            report = read(data["capture_dir"] / "validation.json")
-            if "reference_version" in data["capture"]:
-                for name, digest in _reference_hashes(data).items():
-                    require(report["sha256"].get(name) == digest,
-                            f"{episode_id}/{row['route_id']}: {name} changed after validation")
-            else:
-                # Old publications did not bind route or prompt bytes. Independently
-                # replay their checks instead of trusting or backfilling a digest.
-                scene = verify_world(data["world_dir"], row["world_id"])
-                check_path(scene, data["route"])
-                require(verify_capture(root, row) == report, "Validation report mismatch")
-            return data
+            return _checked_sample(root, row, preflight, {})
     raise KeyError(episode_id)
 
 
-def _reference_hashes(sample):
-    require(sample["capture"]["reference_version"] == 1, "Unsupported reference version")
-    paths = [sample["world_dir"] / "manifest.json", sample["route_dir"] / "route.json",
-             sample["route_dir"] / "instruction.json", sample["capture_dir"] / "capture.json",
-             sample["capture_dir"] / "alignment.json"]
-    return {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in paths}
+def _checked_sample(root, row, preflight, snapshots):
+    data = _load(root, row)
+    folder, wid = data["world_dir"], row["world_id"]
+    report = read(data["capture_dir"] / "validation.json")
+    version = data["capture"].get("reference_version")
+    if wid not in snapshots:
+        snapshots[wid] = _world_hashes(folder)
+    hashes = snapshots[wid]
+    if "reference_version" in data["capture"]:
+        for name, digest in _reference_hashes(data, hashes).items():
+            require(report["sha256"].get(name) == digest,
+                    f"{row['episode_id']}/{row['route_id']}: {name} changed after validation")
+    # v1 did not bind the voxels or playable save. Decode them even for legacy
+    # readers outside evaluation. Each rollout still checks current file bytes.
+    if preflight is not None or version != 2:
+        (preflight if preflight is not None else WorldPreflight())._check(folder, wid, hashes)
+    if version is None:
+        check_path(world_geometry(read(folder / "manifest.json")), data["route"])
+        require(verify_capture(root, row) == report, "Validation report mismatch")
+    return data
+
+
+def _reference_hashes(sample, world_hashes=None):
+    version = sample["capture"]["reference_version"]
+    require(type(version) is int and version in (1, 2), "Unsupported reference version")
+    folder = sample["world_dir"]
+    if version == 2:
+        hashes = dict(world_hashes if world_hashes is not None else _world_hashes(folder))
+    else:
+        hashes = {"manifest.json": _file_digest(folder / "manifest.json").hex()}
+    paths = [sample["route_dir"] / "route.json", sample["route_dir"] / "instruction.json",
+             sample["capture_dir"] / "capture.json", sample["capture_dir"] / "alignment.json"]
+    hashes.update({p.name: _file_digest(p).hex() for p in paths})
+    return hashes
 
 
 def _check_landmark_sources(sample):
@@ -321,7 +383,7 @@ def _check_labels(route, inst, timing, n):
     require((path, event, frame) == (route["num_steps"], len(events), n), "Incomplete labels")
 
 
-def verify_capture(root, row):
+def verify_capture(root, row, *, world_hashes=None):
     from PIL import Image
     from capture import CaptureConfig, Pose, RouteFollower
     from capture.obstacles import check_crossings
@@ -400,14 +462,15 @@ def verify_capture(root, row):
     for event, window in zip(timing["events"], expected["events"]):
         require(all(event[k] == v for k,v in window.items()), "Event timing mismatch")
     x, _, z = route["path_world"][-1]
-    checksums = _reference_hashes(sample) if "reference_version" in meta else {}
+    checksums = _reference_hashes(sample, world_hashes) if "reference_version" in meta else {}
     for name in ("states.jsonl", "actions.jsonl", "capture.json", "alignment.json"):
         if name not in checksums:
             checksums[name] = hashlib.sha256((cap / name).read_bytes()).hexdigest()
     report = dict(status="passed", capture_id=row["capture_id"], num_frames=n, num_actions=n-1,
                   num_sentences=len(inst["sentences"]), final_error_xz=round(math.hypot(pose.x-x, pose.z-z), 5),
                   frames_sha256_tree=digest.hexdigest(), sha256=checksums)
-    evidence = measure_recording(sample)
+    # Pre-v2 reports described only the spoken target. Do not rewrite old captures.
+    evidence = measure_recording(sample, include_ordinals=meta.get("reference_version") == 2)
     require(timing.get("landmark_visibility") == evidence, "Landmark exposure differs from recorded poses")
     if evidence is not None:
         report["landmark_quality"] = quality(evidence)
@@ -452,7 +515,7 @@ def _verify_splits(root, samples, outbound):
 def verify_dataset(directory):
     root = Path(directory).resolve()
     worlds, samples, routes, instructions, captures = {}, {}, {}, {}, set()
-    outbound = {}
+    outbound, snapshots = {}, {}
     for row in _rows(root):
         data = _load(root, row)
         eid, wid, rid, iid, cid = (row[k] for k in IDS)
@@ -463,9 +526,10 @@ def verify_dataset(directory):
                 "Conflicting global IDs")
         if wid not in worlds:
             worlds[wid] = verify_world(data["world_dir"], wid)
+            snapshots[wid] = _world_hashes(data["world_dir"])
         check_path(worlds[wid], data["route"])
         outbound[rid] = outbound_key(data["route"])
-        report = verify_capture(root, row)
+        report = verify_capture(root, row, world_hashes=snapshots[wid])
         require(read(data["capture_dir"] / "validation.json") == report, "Validation report mismatch")
     require(samples, "Empty dataset")
     _verify_splits(root, samples, outbound)

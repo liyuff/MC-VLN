@@ -122,13 +122,12 @@ def generate(map_dir, plan, *, reuse_world=False):
     instructions = InstructionConfig(root, routes_path=folder / "routes.json",
                                      ordinal_mode=plan["world"].get("ordinal_mode", "off"),
                                      **plan["instruction"])
-    accepted = []
-    combined = None
+    selected = {}
     trajectories = set()
     batch = None
 
     def accept(candidate):
-        nonlocal batch, combined
+        nonlocal batch
         # Multiple anchors may refer to the same cells. Keep one demonstration.
         key = tuple(map(tuple, candidate["path_world"]))
         if key in trajectories:
@@ -155,24 +154,23 @@ def generate(map_dir, plan, *, reuse_world=False):
         if labels["nearest_turns"] < plan["instruction_limits"]["min_road_relation_turns"]:
             return "too_few_road_relation_turns"
         trajectories.add(key)
-        accepted.append(dict(route_id=candidate["route_id"], path=path, environment=surroundings,
-                             obstacle=obstacle_stats(candidate, record), instruction=labels))
+        row = dict(route_id=candidate["route_id"], path=path, environment=surroundings,
+                   obstacle=obstacle_stats(candidate, record), instruction=labels)
         if manifest.get("dynamic_obstacles"):
-            accepted[-1]["dynamic_obstacles"] = [o["kind"] for o in candidate.get("dynamic_obstacles", ())]
+            row["dynamic_obstacles"] = [o["kind"] for o in candidate.get("dynamic_obstacles", ())]
         if manifest.get("interactions"):
-            accepted[-1]["interactions"] = dict(
+            row["interactions"] = dict(
                 kinds=[g["kind"] for g in candidate.get("interactions", ())],
                 hint=record.get("interaction_hint"))
-        if combined is None:
-            combined = output
-        else:
-            combined.routes.append(record)
+        # Replace a slot only after the alternative meets every original constraint.
+        selected[candidate["route_id"]] = row, output
         return None
 
     routes, report = _plan_routes(cfg, world.geometry, manifest, accept=accept, world=world)
     # Release the voxel grid and cached views before independent on-disk replay.
     batch = None
     world.release_visibility()
+    accepted = [selected[r["route_id"]][0] for r in routes["routes"]]
     report["difficulty"] = dict(plan=plan, environment=world.environment, routes=accepted)
     if report["failed_routes"]:
         # Deliberately leave no routes.json, instructions or .complete in this folder.
@@ -180,6 +178,9 @@ def generate(map_dir, plan, *, reuse_world=False):
         raise ValueError(f"Only {len(accepted)}/{cfg.num_routes} routes qualified. "
                          f"Original constraints retained. See {folder/'generation_report.json'} "
                          f"for rejection counts {report['failure_reasons']}")
+    outputs = [selected[r["route_id"]][1] for r in routes["routes"]]
+    combined = outputs[0]
+    combined.routes[:] = [o.routes[0] for o in outputs]
     report["difficulty"]["instructions_sha256"] = digest(combined.to_dict())
     write_batch(folder, routes, report)
     combined.save()

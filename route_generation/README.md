@@ -78,6 +78,7 @@ route_generation/
 ├── anchors.py         # 候选锚点提取、验证与采样
 ├── road_graph.py      # 构建几何验证后的锚点连接图
 ├── long_route.py      # 随机图遍历、路径展开与完整路线生成
+├── diversity.py       # 同批路线重合统计和候选比较
 └── README.md          # 模块说明
 ```
 
@@ -385,6 +386,10 @@ demo/
 
 ### 7.2 `generation_report.json`
 
+`--route-diversity prefer`（默认）在同批多条路线全部合格后生效。先固定首条路线，并保留同一目标计数不同、较短路线与较长路线尾段完全一致的对照。其余路线若与其他路线有至少一半的同向重合，或有同向重合且共用起点或终点，会尝试其他走法。每条最多使用剩余采样次数中的 512 次。替代路线要满足原有约束，保持不同起终点的数量，且最大同向重合不增加、综合重复程度下降。计数后的共同路段、相同转弯和重复起终点都会增加重复程度。找不到替代就保留原路线。
+
+`diversity.before` 和 `diversity.after` 分别记录起点数、终点数、路线对数、平均和最大同向重合率。重合按去程中相同方向的相邻网格步数除以较短路线的步数计算，同一路段反向走不计重合。`protected`、`replaced` 和 `kept` 分别列出保护的对照、已替换的路线和触发搜索但未替换的路线。`attempts` 和 `search_rejections` 单独记录额外尝试与拒绝原因。后续若因指令要求重新采样，原统计移至 `diversity_before_resampling`。
+
 记录每个世界的生成统计和失败原因，例如：
 
 ``` json
@@ -422,6 +427,7 @@ demo/
   `min_steps` / `max_steps`       单程网格步数默认 200～300 格（含两端），可用 `--min-steps` 和 `--max-steps` 调整。原路返回任务在指令阶段扩展，默认往返共 400～600 格。
   `min_anchors` / `max_anchors`   路线经过的锚点数量范围。
   `max_sampling_attempts`         起终点及锚点路线最大采样次数。
+  `route_diversity`               同批路线偏好，`prefer` 为默认值，`off` 沿用原抽样流程。
   `max_search_states`              单次候选路线搜索的最大 DFS 状态数，默认 `10000`。
   `no_revisit_anchors`            是否禁止重复访问锚点，第一版默认为 `true`。
   `no_revisit_grid`               是否禁止重复访问网格位置，第一版默认为 `true`。

@@ -166,7 +166,7 @@ class DatasetWriter:
         ids = dict(world_id=wid, route_id=rid, instruction_id=iid, capture_id=cid)
         row = dict(ids, episode_id=f"episode_{seq:06d}")
         skip = {"map_dir", "world_dir", "output_dir", "routes_path", "instructions_path", "route_ids", "append"}
-        metadata = dict(ids, reference_version=1, config={k: v for k, v in settings.items() if k not in skip},
+        metadata = dict(ids, reference_version=2, config={k: v for k, v in settings.items() if k not in skip},
                         backend={k: v for k, v in backend.items() if k != "world_source"},
                         source=dict(world_id=source_id, route_id=route["route_id"],
                                     instruction_id=inst["instruction_id"]))

@@ -1,4 +1,6 @@
 """Guide the existing constrained path search through repeated frontages."""
+from math import dist
+
 from instruction.config import VISIBILITY_DEFAULTS
 
 
@@ -27,3 +29,28 @@ def approach_prefixes(scene, graph):
                 if scene.ordinal_count is not None:
                     break
     return tuple(approaches)
+
+
+def side_approaches(index, graph, max_steps):
+    """Enter a counting row from a branch, with space for one earlier edge.
+
+    The extra anchors only guide the existing search. All edges, turns, visibility
+    and length constraints still need to pass its usual checks.
+    """
+    def pos(key):
+        return graph.anchors[key].grid_pos
+
+    options = set()
+    for row in index.approaches:
+        x, z = pos(row[0])
+        a, b = pos(row[1])
+        length = sum(dist(pos(u), pos(v)) for u, v in zip(row, row[1:]))
+        for entry, edge, _ in index.adj[row[0]]:
+            u, v = pos(entry)
+            if (u-x)*(b-z) == (v-z)*(a-x) or length + edge.length_blocks > max_steps:
+                continue
+            options.add((entry,) + row)
+            for start, approach, _ in index.adj[entry]:
+                if start not in row and length + edge.length_blocks + approach.length_blocks <= max_steps:
+                    options.add((start, entry) + row)
+    return tuple(sorted(options))
