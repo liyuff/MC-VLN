@@ -361,7 +361,7 @@ def _check_labels(route, inst, timing, n):
     # Old captures contain one label per anchor interval but may lack full
     # event metadata. New labels also carry their granularity and template IDs.
     if "granularity" in inst:
-        require(inst["granularity"] in ("anchor", "decision"), "Unknown instruction granularity")
+        require(inst["granularity"] in ("anchor", "natural", "decision"), "Unknown instruction granularity")
         path = route["path_world"]
         check_events(path[:turn+1] if turn is not None else path, events, turn is not None)
         ends = check_sentence_windows(route, inst, events, ends, turn is not None)

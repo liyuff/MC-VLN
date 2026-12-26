@@ -9,7 +9,7 @@
 - `counted_visible_spans` 按同一顺序记录逐座可见区间。复验重新读取地图和路线，重新计算可见性和文本。
 - 旧地图没有开关时可复验原来的房屋序号。使用旧图新建普通批次时，联合生成自动关闭建筑序号，分步生成指令可以显式传入 `--ordinal-mode off`。
 
-每条路线生成完整英文导航指令 `text`，`sentences` 记录每句话覆盖的路线与事件区间。
+每条路线生成完整英文导航指令 `text`，`sentences` 记录每段提示覆盖的路线与事件区间。
 
 ## 难度批次的指令版本
 
@@ -62,19 +62,26 @@ python -m instruction --map-dir dataset/.staging/maps/map_42 --verify-only
 
 ## 指令粒度和地标
 
-默认 `--granularity anchor` 保留每两个相邻特征点一句。可选 `--granularity decision` 在去程将 2～3 个连续直行区间合为一句，要求有完整的 `edge_distances`、实际路线保持直行，并且各区间都有明确的直行节点。自然弯道、转向、障碍所在区间（即使关闭提示）、到达终点或折返点的最后一段均独立保留。无法安全合并时维持原分段。
+单独生成指令时，默认 `--granularity anchor` 按相邻特征点分段。第二种模式 `--granularity natural` 用本地规则组织英文，不调用语言模型。联合生成时，指令难度 Easy、Medium 默认使用 `anchor`，Hard 默认使用 `natural`。可显式切换，两种模式使用相同的导航事件、选路约束和提示开关。
+
+- `natural` 要求完整的 `edge_distances`。通常合并 2～3 个连续直行区间。更长的连续同侧支路或十字路口仅在每个路口都可核实、没有其他提示时归纳为一个计数。转向、弯道、障碍、交互、选路、到达和折返保留各自的边界。
+- 两侧相继出现不同实例的同名商店时，可用 “Go straight past the shop with a green-and-white awning on your left, then past another on your right.” 隐藏的跳跃仍保留在事件和时间对齐中。开启提示时明确说出跳跃。
+- 只有路网确认前方没有直行出口、左右均有路时才会说 “When the road ends in a T, turn left.” 长地标或带障碍的转弯可先说 “Look for the gas station with a blue canopy on your left.” 再说 “Turn right just before you reach it.” 需要原有的转弯关系和转弯前可见性证据。
+- `sentences` 是对齐区间。一个区间内可以有两个短句，两个相邻区间也可以连成一句。采集时使用 `path_span` 和 `event_span`，不要按英文句号重新切分。
+
+旧命令或 Python 配置传入 `decision` 时，新生成的文件统一标为 `natural`。`--verify-only` 和历史采集仍识别已保存的 `decision` 标签，按旧规则复验。地标角色 `decision` 仍表示转向时需要的地标。
 
 在仓库根目录运行。比较同一批次时用不同的输出目录，避免后一份文件覆盖前一份。
 
 ```bash
 python -m instruction --map-dir dataset/.staging/maps/map_42 --seed 42 --granularity anchor --output-dir comparisons/anchor
-python -m instruction --map-dir dataset/.staging/maps/map_42 --seed 42 --granularity decision --output-dir comparisons/decision
-python -m instruction --map-dir dataset/.staging/maps/map_42 --output-dir comparisons/decision --verify-only
+python -m instruction --map-dir dataset/.staging/maps/map_42 --seed 42 --granularity natural --output-dir comparisons/natural
+python -m instruction --map-dir dataset/.staging/maps/map_42 --output-dir comparisons/natural --verify-only
 ```
 
-采集该对照版本时用 `--instructions-path comparisons/decision/instructions.json`。通常省略 `--output-dir` 即可沿用默认批次路径。两种粒度均可叠加障碍提示和原路返回，Python 入口为 `InstructionConfig(..., granularity="decision")`。复验使用保存的粒度。兼容此前按锚点分句、未记录粒度的 v1 文件。
+采集该对照版本时用 `--instructions-path comparisons/natural/instructions.json`。通常省略 `--output-dir` 即可沿用默认批次路径。两种粒度均可叠加障碍提示和原路返回，Python 入口为 `InstructionConfig(..., granularity="natural")`。复验使用保存的粒度。兼容此前按锚点分句、未记录粒度的 v1 文件。
 
-例如直行经过右侧农场和左侧农场，默认可生成 “Walk straight past the farm on your right. Continue straight past the farm on your left.”。选择 decision 时可合为 “Continue straight past the farm on your right, then past the one on your left.”。两种表述使用相同的路线坐标和事件。
+例如直行经过右侧农场和左侧农场，默认可生成 “Walk straight past the farm on your right. Continue straight past the farm on your left.”。选择 natural 时可合为 “Continue straight past the farm on your right, then past the one on your left.”。两种表述使用相同的路线坐标和事件。
 
 生成时自动核对路线、事件及全部语言版本。完整路线批次的地标验收未达标时，自动补采失败路线。其他错误会终止整批写入，保留原文件。
 
@@ -218,7 +225,7 @@ python -m instruction --map-dir dataset/.staging/maps/map_42 --seed 42 --num-var
 | `--obstacle-hint` | `off`（默认）、`on` 或 `mixed`，对应 Python 参数 `obstacle_hint`。 |
 | `--hint-probability` | `mixed` 模式下启用提示的路线抽样概率，默认 `0.5`，范围 `[0, 1]`，对应 Python 参数 `hint_probability`。 |
 | `--json-stdout` | 使用 JSON 输出成功回执。 |
-| `--granularity` | `anchor`（默认）或 `decision`。 |
+| `--granularity` | `anchor`（默认）或 `natural`。 |
 | `--verify-only` | 只读复核已保存的指令。使用文件内记录的种子、粒度、变体数和组合概率。 |
 
 路径约定：`map_dir` 相对构造配置时的工作目录解析；其他显式相对路径均相对 `map_dir` 解析。
@@ -344,7 +351,7 @@ FOLLOW 填充点事件之间的区间。建筑“经过”使用前后关系和�
 
 从 v3 开始，模板库用转弯前的行进方向判断地标位置。把地标占地的四角投影到来路方向，转弯点在占地前时用 “just before you reach”，在占地后时用 “just after you pass”，与占地并排时用 “when you are alongside”。地标在更早的路径点就已通过时，沿用 “Go past …, then …”。仅凭入口或中心点不判定前后。整块占地都在来路同一侧时才能补充该侧，例如 “Turn right just before you reach the striped sun umbrella on your left.”
 
-这些关系保存在相关 `PASS_BUILDING` 事件的 `slots.turn_relation` 和 `slots.turn_side`。转弯句保留原有地标名称和事件编号，`TURN_BY` 通过 `{turn_locator}` 引用完整位置短语。`anchor` 和 `decision` 共用此规则。复验按文件中的模板版本还原原句。带序数的房屋指称已包含侧向信息，例如 “Make a left turn when you are alongside the third house on your left.”。复验 v2 文件时仍用旧版的 “by the third house on your left” 表述。
+这些关系保存在相关 `PASS_BUILDING` 事件的 `slots.turn_relation` 和 `slots.turn_side`。转弯句保留原有地标名称和事件编号，`TURN_BY` 通过 `{turn_locator}` 引用完整位置短语。`anchor` 和 `natural` 共用此规则。复验按文件中的模板版本还原原句。带序数的房屋指称已包含侧向信息，例如 “Make a left turn when you are alongside the third house on your left.”。复验 v2 文件时仍用旧版的 “by the third house on your left” 表述。
 
 模板库 v2 在 `edge_templates` 中增加弯道、支路、地标直行、地标转向及到达表述。原有 13 组事件模板保留如下。
 
@@ -364,7 +371,7 @@ FOLLOW 填充点事件之间的区间。建筑“经过”使用前后关系和�
 
 ## 6. 分段与模板选择
 
-按 `edge_distances` 的累积步数切分区间。默认 anchor 为每段生成一句，decision 在规划时检查可合并的连续区间。缺少步数时，anchor 可根据有序 `anchor_ids` 及锚点的 `route_index` 或位置定位区间。相邻区间共享边界坐标，边界上的路口和建筑事件只归入到达该点的区间。
+按 `edge_distances` 的累积步数切分区间。默认 `anchor` 为每段生成一句，`natural` 检查可合并的连续区间，再根据地标、路形和上下文组织措辞。缺少步数时，anchor 可根据有序 `anchor_ids` 及锚点的 `route_index` 或位置定位区间。相邻区间共享边界坐标，边界上的路口和建筑事件只归入到达该点的区间。
 
 每个区间保留全部原始事件并标记从 0 开始的 `metadata.edge_index`。每个区间最多选取一个有具体称呼的沿途地标，优先使用靠近区间终点的地标，例如 “Turn left just before you reach the farm on your right.”。地标和障碍按路径下标排序。合并后的 `STRAIGHT_RUN` 可以覆盖多个地标，`event_ids`、`event_span` 和 `path_span` 覆盖全部原始区间，`char_span` 以最终文本为准。
 

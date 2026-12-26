@@ -5,6 +5,7 @@ from pathlib import Path
 
 from .profiles import AXES, LEVELS, make_plan
 from .pipeline import generate
+from instruction.config import GRANULARITIES, resolve_granularity
 from world_generation.obstacles import GAP_MODES
 from world_generation.trigger_limits import DEFAULT_MAX_TRIGGER_DISTANCE, MIN_TRIGGER_DISTANCE
 from common.interactions import KINDS
@@ -55,7 +56,7 @@ def main(argv=None):
     parser.add_argument("--max-interactions", type=int)
     parser.add_argument("--required-interactions", nargs="+", choices=KINDS)
     parser.add_argument("--interaction-hint", choices=("explicit", "partial", "off", "mixed"), default="explicit")
-    parser.add_argument("--granularity", choices=("anchor", "decision"))
+    parser.add_argument("--granularity", type=resolve_granularity, choices=GRANULARITIES)
     parser.add_argument("--road-relation-probability", type=float)
     parser.add_argument("--min-road-relation-decisions", type=int)
     parser.add_argument("--min-road-relation-turns", type=int,

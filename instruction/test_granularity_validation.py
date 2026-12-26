@@ -31,14 +31,14 @@ class IntervalValidationTests(TestCase):
             dict(id=key, kind="intersection", world_pos=self.path[i*2])
             for i, key in enumerate("abcdef")
         ]}}
-        self.config = InstructionConfig(".", seed=12, granularity="decision")
+        self.config = InstructionConfig(".", seed=12, granularity="natural")
 
     def merged(self, count=2, returning=False):
         # Deliberately produce a proposal independently of the planning code.
         cfg = replace(self.config, granularity="anchor", return_to_start=returning)
         record = generate_from_data(self.manifest, [self.route], cfg).routes[0]
         inst = record["instructions"][0]
-        record["granularity"] = inst["granularity"] = "decision"
+        record["granularity"] = inst["granularity"] = "natural"
         sentences = inst["sentences"]
         last = sentences[count-1]["event_span"][1]
         merged = dict(group_id="STRAIGHT_RUN", template_id="straight_run",

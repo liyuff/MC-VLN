@@ -18,7 +18,8 @@ import json
 import sys
 from typing import Optional, Sequence
 
-from .config import InstructionConfig, ROAD_DEFAULTS, ROAD_PRESETS, VISIBILITY_DEFAULTS
+from .config import (GRANULARITIES, InstructionConfig, ROAD_DEFAULTS, ROAD_PRESETS,
+                     VISIBILITY_DEFAULTS, resolve_granularity)
 from .generator import generate_instructions
 from .verify import verify_instructions
 
@@ -85,8 +86,8 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Combination probability for legacy routes without anchor intervals only.",
     )
     parser.add_argument(
-        "--granularity", choices=("anchor", "decision"), default="anchor",
-        help="Use one sentence per anchor interval or combine consecutive straight intervals.",
+        "--granularity", type=resolve_granularity, choices=GRANULARITIES, default="anchor",
+        help="Use one cue per anchor interval or contextual, rule-based directions.",
     )
     roads = parser.add_argument_group("Road comparisons")
     roads.add_argument("--instruction-difficulty", "--difficulty", choices=tuple(ROAD_PRESETS),

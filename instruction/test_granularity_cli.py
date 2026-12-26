@@ -38,15 +38,28 @@ class GranularityCliTests(unittest.TestCase):
         self.assertEqual(error.exception.code, 2)
         self.assertFalse(self.config.output_path.exists())
 
+    def test_instruction_level_controls_the_default_but_allows_overrides(self):
+        from difficulty.profiles import make_plan
+
+        def mode(level, **options):
+            return make_plan(level, seed=42, **options)["instruction"]["granularity"]
+
+        self.assertEqual(mode("easy"), "anchor")
+        self.assertEqual(mode("medium"), "anchor")
+        self.assertEqual(mode("hard"), "natural")
+        self.assertEqual(mode("easy", overrides={"instruction": "hard"}), "natural")
+        self.assertEqual(mode("easy", granularity="decision"), "natural")
+        self.assertEqual(mode("hard", granularity="anchor"), "anchor")
+
     def test_generation_and_replay_use_saved_granularity(self):
         with redirect_stdout(io.StringIO()):
-            for choice in ("anchor", "decision"):
+            for choice, expected in (("anchor", "anchor"), ("natural", "natural"), ("decision", "natural")):
                 self.assertEqual(main(self.args + ["--granularity", choice, "--seed", "42"]), 0)
                 raw = self.config.output_path.read_bytes()
                 saved = json.loads(raw)
                 record = saved["routes"][0]
                 for obj in (saved["config"], record, record["instructions"][0]):
-                    self.assertEqual(obj["granularity"], choice)
+                    self.assertEqual(obj["granularity"], expected)
                 self.assertEqual(main(self.args + ["--verify-only"]), 0)
                 self.assertEqual(self.config.output_path.read_bytes(), raw)
                 record["instructions"][0]["granularity"] = "bad"

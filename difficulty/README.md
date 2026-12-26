@@ -48,7 +48,7 @@ python -m difficulty --difficulty easy --instruction-difficulty hard --memory-di
 | 开关 | Easy | Medium | Hard |
 |---|---|---|---|
 | `--route-difficulty` | 去程 60–100 步，1–3 转，无斜路 | 110–180 步，2–5 转，0–1 斜段 | 200–300 步，至少 4 转，1–2 斜段 |
-| `--instruction-difficulty` | 0% 按建筑选路，按锚点分句 | 30%，至少 1 次选路、1 次地标转弯，按锚点分句 | 70%，至少 2 次选路，其中至少 1 次转弯，按决策合并直行段 |
+| `--instruction-difficulty` | 0% 按建筑选路，按锚点分句 | 30%，至少 1 次选路、1 次地标转弯，按锚点分句 | 70%，至少 2 次选路，其中至少 1 次转弯，默认使用 `natural` |
 | `--environment-difficulty` | 36 栋，最小间距 4 格，目标重复 0%，沿途复杂路口占比至多一半 | 50 栋，最小间距 4 格，目标重复 15%，至少 1 处可选路口 | 60 栋，最小间距 4 格，目标重复 30%，至少 1 处四岔及以上路口 |
 | `--obstacle-difficulty` | 不放障碍 | 去程 1–2 个，有提示，允许两侧绕行 | 2–4 个，跳跃和绕行都要出现，参考侧随机，默认不提示 |
 | `--memory-difficulty` | 单程，无最低决策密度 | 单程，存在一段 64 格内至少 2 次选路 | 至少 3 次选路集中在 64 格内，终点只给一句原路返回指令 |
@@ -57,7 +57,7 @@ python -m difficulty --difficulty easy --instruction-difficulty hard --memory-di
 - 记忆难度看去程里最密集的一段。只要有一段沿路线走不超过 64 格，经过至少两个需要选路的路口，就满足 Medium 的条件。例如第 20 格和第 50 格各有一个岔路口，相隔 30 格，即使其他路段没有岔路也合格。刚好相隔 64 格也算。经过岔路时选择直行算一次，只有唯一出口的弯道不算。这里衡量的是路口密集程度，模型实际记忆能力还需另行评测。
 - 三档主体建筑占地之间至少留 4 格，实际可以更宽。道具的间隔仍按世界生成器原有规则处理。
 - [按建筑选最近的路](../instruction/README.md#在路口选离指定建筑最近的路)时排除来路。从主路进入还要排除当前主路的直行方向，左右转入其他主路仍可参与。剩余至少两个候选且包含参考出口时才可选用此提示。该规则只影响指令选路，不改变记忆难度的路口计数。
-- 选路概率只作用于可见、可区分、距离合格的候选路口。使用建筑轮廓和各条候选道路路面的最短距离，计入道路宽度和实际端点。最优距离最多 12 格，比第二近至少近 3 格。先按概率抽取，再补至最低次数。用 `--road-relation-probability`、`--min-road-relation-decisions`、`--min-road-relation-turns` 覆盖。最低转弯次数不能高于最低选路次数。可用 `--granularity anchor|decision` 切换粒度。
+- 选路概率只作用于可见、可区分、距离合格的候选路口。使用建筑轮廓和各条候选道路路面的最短距离，计入道路宽度和实际端点。最优距离最多 12 格，比第二近至少近 3 格。先按概率抽取，再补至最低次数。用 `--road-relation-probability`、`--min-road-relation-decisions`、`--min-road-relation-turns` 覆盖。最低转弯次数不能高于最低选路次数。可用 `--granularity anchor` 或 `--granularity natural` 独立切换[指令模式](../instruction/README.md)。旧命令里的 `decision` 会生成 `natural` 指令。
 - 环境的目标重复率表示同模板建筑的额外实例占比。新模板优先选用不同的审核后名称。受整数取整和可用模板数量影响，实际重复率可能更高。报告分别记录模板与名称重复数。每张地图只用一种风格，`--style` 可选 `plains`、`desert`、`snowy`、`taiga`。
 - 单独运行 `python -m instruction` 时，`--instruction-difficulty` 只控制[按建筑选路](../instruction/README.md)的概率与最低次数。若希望同时筛选地标转弯、路线长度和记忆等条件，请使用本页的生成入口。
 - 障碍开启后可选 `--bypass-side left|right|random|either` 和 `--obstacle-hint on|off|mixed`。未提示时侧别控制参考演示，模型允许从可行的另一侧绕行。指定左右侧时至少有一个绕行障碍。

@@ -6,9 +6,10 @@ import re
 
 from .events import _anchor_lookup
 from .house_ordinals import ordinal
-from .intervals import can_merge
+from .intervals import can_merge, counted_run
 from .landmarks import sentence_mentions
-from .obstacles import check_obstacle_hints, interaction_hint, route_hint
+from .natural import paired_pass, preview_forms
+from .obstacles import _action, _spoken, check_obstacle_hints, interaction_hint, route_hint
 from .return_to_start import RETURN_CUE, TASK
 from .road_choices import winning_gap
 
@@ -169,7 +170,7 @@ _TURN = re.compile(
 def _decision_ends(route, variant, events, ends):
     """Consume whole reference edges, including a standalone return if present."""
     if not ends:
-        raise ValueError("decision granularity requires anchor intervals")
+        raise ValueError(f"{variant['granularity']} granularity requires anchor intervals")
     stops = []
     edge = start = 0
     for sentence in variant["sentences"]:
@@ -178,7 +179,11 @@ def _decision_ends(route, variant, events, ends):
             raise ValueError("non-contiguous decision intervals")
         merged = stop != ends[edge]
         if merged:
-            if (not can_merge(route, events, start, stop)
+            allowed = can_merge(route, events, start, stop)
+            if not allowed and variant["granularity"] == "natural":
+                wording = counted_run(route, events, start, stop)
+                allowed = bool(wording and wording == sentence["text"])
+            if (not allowed
                     or sentence.get("group_id") != "STRAIGHT_RUN"
                     or sentence.get("template_id") != "straight_run"
                     or sentence.get("slots", {}).get("direction") != "straight"
@@ -223,11 +228,40 @@ def _check_nearest(sentence, event, variant):
         raise ValueError("invalid nearest-road decision")
 
 
+def _check_natural(route, variant, events, index, window):
+    """Validate cross-cue references and split turns even in a packaged capture."""
+    cues = variant["sentences"]
+    cue = cues[index]
+    tag = cue["template_id"]
+    if variant["granularity"] != "natural":
+        raise ValueError("natural template outside natural granularity")
+    if tag == "natural_pair":
+        if index + 1 == len(cues) or cues[index+1]["template_id"] != "natural_another":
+            raise ValueError("missing second landmark")
+    elif tag == "natural_another":
+        previous = cues[index-1] if index else None
+        if (not previous or previous["template_id"] != "natural_pair"
+                or paired_pass(route, events, variant, previous, cue) != (previous["text"], cue["text"])):
+            raise ValueError("unresolved reference to another landmark")
+    elif tag.startswith("natural_preview_"):
+        slots = cue["slots"]
+        source = next((e for e in window if e["type"] == "PASS_BUILDING"
+                       and e["event_id"] == slots.get("landmark_event_id")), None)
+        start, end = cue["path_span"]
+        spoken = _spoken(route, variant.get("obstacle_hint"), variant.get("interaction_hint", "off"))
+        actions = [_action(x) for x in spoken if start <= x["path_index"] < end]
+        if (not source or cue["group_id"] != "TURN_BY"
+                or source["slots"]["building_ref"] != slots.get("landmark_ref")
+                or not source["metadata"].get("landmark", {}).get("expected_visible_span")
+                or cue["text"] not in preview_forms(slots.get("direction"), source["slots"], actions)):
+            raise ValueError("invalid landmark preview or turn relation")
+
+
 def check_sentence_windows(route, variant, events, ends, returning):
     """Validate text and event coverage and return the accepted sentence endpoints."""
     sentences = variant["sentences"]
     granularity = variant.get("granularity", "anchor")
-    if granularity == "decision":
+    if granularity in ("natural", "decision"):
         ends = _decision_ends(route, variant, events, ends)
     elif (granularity != "anchor" or any(s.get("group_id") == "STRAIGHT_RUN"
                                          or s.get("template_id") == "straight_run" for s in sentences)):
@@ -249,10 +283,15 @@ def check_sentence_windows(route, variant, events, ends, returning):
         if (first != cursor or not first < last <= len(events)
                 or sentence["event_ids"] != [e["event_id"] for e in window]):
             raise ValueError(f"{name}: missing, repeated or out-of-order events")
+        if sentence["template_id"].startswith("natural_"):
+            _check_natural(route, variant, events, index, window)
         for event in window:
             meta = event["metadata"]
             if (meta.get("landmark", {}).get("status") == "selected"
                     and "building_ref" in event["slots"]):
+                if (sentence["template_id"] == "natural_another"
+                        and sentence["slots"]["landmark_event_id"] == event["event_id"]):
+                    continue  # The exact pair, sides and antecedent were checked above.
                 _check_landmark_text(sentence, event, sentences[index-1] if index else None)
         if variant.get("landmark_planning"):
             mentions = sentence_mentions(window)
@@ -278,7 +317,7 @@ def check_sentence_windows(route, variant, events, ends, returning):
                     raise ValueError(f"{name}: ambiguous landmark or invalid visibility window")
         span = [window[0]["path_span"][0], window[-1]["path_span"][1]]
         if (sentence["path_span"] != span
-                or (granularity == "decision" and window[0]["type"] not in ("FOLLOW", "RETURN_TO_START"))
+                or (granularity != "anchor" and window[0]["type"] not in ("FOLLOW", "RETURN_TO_START"))
                 or (ends and span != [ends[index-1] if index else 0, ends[index]])):
             raise ValueError(f"{name}: path_span does not match events or anchors")
         if sentence["group_id"] == "NEAREST_ROAD" and not any(

@@ -2,7 +2,7 @@
 
 from secrets import randbits
 
-from instruction.config import ROAD_PRESETS
+from instruction.config import ROAD_PRESETS, resolve_granularity
 from common.interactions import KINDS, REMOTE
 from world_generation.dynamic_types import parse_dynamic
 from world_generation.trigger_limits import DEFAULT_MAX_TRIGGER_DISTANCE, MIN_TRIGGER_DISTANCE
@@ -19,7 +19,7 @@ LEVELS = ("easy", "medium", "hard")
 _LANGUAGE = {
     "easy":   (0, 0, "anchor"),
     "medium": (1, 0, "anchor"),
-    "hard":   (1, 1, "decision"),
+    "hard":   (1, 1, "natural"),
 }
 
 
@@ -64,8 +64,8 @@ def make_plan(difficulty="medium", *, overrides=None, seed=None, route_seed=None
         if obstacle_hint not in ("on", "off", "mixed"):
             raise ValueError("Invalid obstacle_hint")
         prompt_obs["obstacle_hint"] = obstacle_hint
-    if granularity not in (None, "anchor", "decision"):
-        raise ValueError("Invalid granularity")
+    if granularity is not None:
+        granularity = resolve_granularity(granularity)
     if style not in (None, "desert", "plains", "snowy", "taiga"):
         raise ValueError("Invalid single-world style")
     turns, required_turns, default_granularity = _LANGUAGE[language]

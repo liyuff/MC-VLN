@@ -6,6 +6,7 @@ from .config import VISIBILITY_DEFAULTS
 from .events import PASS_DISTANCE, _position, _road_heading, _xz, build_scene_context, extract_events
 from .landmarks import LandmarkPlanner, _distance, _key
 from .language import turn_locator
+from .natural import preview_forms
 from .obstacles import _action, _maneuver_link
 from .relations import _axis, _cross, _delta
 
@@ -47,6 +48,8 @@ def _direction_only(cue, direction, crossings, landmark):
     start, end = cue["path_span"]
     actions = [_action(item) for item in crossings
                if start <= item["path_index"] < end]
+    if cue.get("template_id", "").startswith("natural_preview_"):
+        return cue["text"] in preview_forms(direction, landmark.slots, actions)
     if actions:
         prefix = ", ".join(actions)
         text = text.removeprefix(prefix + _maneuver_link(prefix))

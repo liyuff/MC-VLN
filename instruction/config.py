@@ -31,6 +31,18 @@ __all__ = ["InstructionConfig"]
 
 PathInput = Union[str, PathLike[str]]
 
+GRANULARITIES = ("anchor", "natural")
+
+
+def resolve_granularity(value: str) -> str:
+    """New requests use two modes. Old commands still select the second mode."""
+    if value == "decision":
+        return "natural"
+    if value not in GRANULARITIES:
+        raise ValueError("granularity must be anchor or natural")
+    return value
+
+
 VISIBILITY_DEFAULTS = dict(landmark_max_distance=24, visibility_lookahead=16,
                            visibility_sample_step=1, min_visible_ratio=0.25,
                            min_visible_distance=3, width=640, height=360, pitch=0.0,
@@ -64,7 +76,7 @@ class InstructionConfig:
     独立随机状态由后续语言生成模块根据这个基础种子派生。
 
     num_variants 是每条路线生成的英文版本数，默认 1，版本从 0 编号。
-    granularity 默认为 anchor，每个锚点区间一句。decision 可合并连续直行区间。
+    granularity 默认为 anchor，每个锚点区间一句。natural 按路形和上下文组织指令。
     combine_probability 仅控制缺少区间信息的旧数据中相邻事件的组合概率。
     instruction_difficulty 省略时沿用原有措辞。指定难度时可分别覆盖空间关系概率与最低次数。
     """
@@ -115,8 +127,7 @@ class InstructionConfig:
             raise ValueError("interaction_hint must be explicit, partial, off or mixed")
         if type(self.hint_probability) not in (int, float) or not 0 <= self.hint_probability <= 1:
             raise ValueError("hint_probability must be between 0 and 1")
-        if self.granularity not in ("anchor", "decision"):
-            raise ValueError("granularity must be anchor or decision")
+        self.granularity = resolve_granularity(self.granularity)
         if self.ordinal_mode not in (None, "off", "on"):
             raise ValueError("ordinal_mode must be on or off")
         if self.landmark_mode not in ("auto", "voxel", "semantic", "legacy"):

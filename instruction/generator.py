@@ -343,8 +343,8 @@ class _InstructionBatch:
             if config.return_to_start:
                 add_return_cue(route, record)
             add_obstacle_hints(route, record, config, planned=planned)
-            if config.granularity == "decision":
-                merge_straights(route, record)
+            if config.granularity in ("natural", "decision"):
+                merge_straights(route, record, scene=scene if config.granularity == "natural" else None)
             if planned:
                 for variant in record["instructions"]:
                     variant["landmark_planning"] = dict(

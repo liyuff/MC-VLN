@@ -139,8 +139,8 @@ class DatasetWriter:
             identity["landmark_planning"] = inst["landmark_planning"]
         # A different sentence partition needs its own instruction and timing.
         # outbound_key still puts both versions in the same data split.
-        if inst.get("granularity", "anchor") == "decision":
-            identity["granularity"] = "decision"
+        if inst.get("granularity", "anchor") != "anchor":
+            identity["granularity"] = inst["granularity"]
         if route.get("obstacles"):
             # Distinct targets/prompts may share a centerline and split, but not a label.
             identity.update(obstacles=route["obstacles"], obstacle_hint=inst.get("obstacle_hint"))

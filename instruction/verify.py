@@ -59,10 +59,14 @@ def verify_instructions(config: InstructionConfig, *, anchors=None, _publishing=
                      granularity=settings.get("granularity", "anchor"),
                      obstacle_hint=settings.get("obstacle_hint", "off"),
                      road_choice_version=settings.get("road_choice_version", 1),
-                      spur_turn_version=settings.get("spur_turn_version", 1),
+                     spur_turn_version=settings.get("spur_turn_version", 1),
                      interaction_hint=settings.get("interaction_hint", "explicit"),
                      hint_probability=settings.get("hint_probability", 0.5),
                      **{key: settings.get(key, default) for key, default in ROAD_DEFAULTS.items()})
+    # New commands accept the old spelling as an alias. Archived labels must
+    # still replay under their original renderer and original granularity ID.
+    if settings.get("granularity") == "decision":
+        replay.granularity = "decision"
     # The bundled library keeps the v1 groups. Replay pre-granularity
     # batches with those groups and the original event extraction rules.
     legacy = "granularity" not in settings and saved.get("template_version") == "v1"

@@ -38,3 +38,29 @@ def can_merge(route, events, start, end):
         path[i+1][0] - path[i][0] == dx and path[i+1][2] - path[i][2] == dz
         for i in range(start+1, end+1)
     )
+
+
+def counted_run(route, events, start, end):
+    """Longer runs need a single verifiable count, never a list of missing cues."""
+    bounds = [i for i in accumulate(route["edge_distances"], initial=0) if start <= i <= end]
+    n = len(bounds) - 1
+    if n <= 3 or bounds[0] != start or bounds[-1] != end:
+        return None
+    points = [e for e in events if start < e["route_index"] <= end and e["type"] != "FOLLOW"]
+    if ([e["route_index"] for e in points] != bounds[1:]
+            or any(e["type"] != "JUNCTION" for e in points)):
+        return None
+    # Overlapping pairs certify the entire run, including obstacles, heading
+    # and the onward step at its final boundary.
+    if not all(can_merge(route, events, a, b) for a, b in zip(bounds, bounds[2:])):
+        return None
+    kinds = {(e["slots"].get("junction_kind"), e["slots"].get("side_road")) for e in points}
+    if len(kinds) != 1:
+        return None
+    shape, side = kinds.pop()
+    count = {4: "four", 5: "five", 6: "six", 7: "seven", 8: "eight", 9: "nine", 10: "ten"}.get(n, str(n))
+    if shape == "t_junction" and side in ("left", "right"):
+        return f"Go straight past the next {count} side roads on your {side}."
+    if shape == "crossroads" and side is None:
+        return f"Go straight through the next {count} crossroads."
+    return None
