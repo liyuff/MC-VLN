@@ -140,6 +140,8 @@ def load_templates(path: Optional[PathInput] = None, *, version=None) -> Dict[st
         library = json.load(stream)
     if template_path == bundled and version in ("v2", "v3"):
         library["template_version"] = version
+        for group in ("SPUR_TURN", "SPUR_TURN_STOP", "SPUR_STOP", "SPUR_PATH"):
+            library["edge_templates"].pop(group)
         library["edge_templates"].pop("ARRIVE_IN_FRONT")
         if version == "v2":
             library["edge_templates"]["TURN_BY"] = library.pop("v2_turn_by")
@@ -300,7 +302,7 @@ def _spatial_match(window, target, landmark, groups, patterns):
         goal = facts.get("building_ref") or facts.get("goal_ref")
         if not goal:
             return None
-        group = "ARRIVE_AT"
+        group = "SPUR_STOP" if target["metadata"].get("stop_after_turn") else "ARRIVE_AT"
         if target["metadata"]["goal_kind"] == "building_entrance":
             goal = "the entrance to " + goal
             if "ARRIVE_IN_FRONT" in patterns:
@@ -321,6 +323,11 @@ def _spatial_match(window, target, landmark, groups, patterns):
             group = "PAST_LANDMARK" if direction == "straight" else "TURN_BY"
             if group == "TURN_BY" and any("{turn_locator}" in t for t in patterns[group]):
                 slots["turn_locator"] = locator
+        elif target["metadata"].get("spur_turn"):
+            group = "SPUR_PATH"
+            if "building_ref" in facts:
+                slots.update(landmark_ref=facts["building_ref"], landmark_event_id=target["event_id"])
+                group = "SPUR_TURN_STOP" if target["metadata"].get("joined_stop") else "SPUR_TURN"
         elif facts.get("junction_kind") == "straight" and direction == "straight":
             # Two opposite exits can still carry a legacy intersection ID.
             group = "STRAIGHT_ROAD"

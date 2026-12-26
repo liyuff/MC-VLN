@@ -9,6 +9,18 @@
     "Take a {direction} by {landmark_ref}."
   ],
   "edge_templates": {
+    "SPUR_TURN": [
+      "Turn {direction} onto the short path leading to {landmark_ref}."
+    ],
+    "SPUR_TURN_STOP": [
+      "Turn {direction} onto the short path leading to {landmark_ref}"
+    ],
+    "SPUR_STOP": [
+      "and stop there."
+    ],
+    "SPUR_PATH": [
+      "Turn {direction} onto the short path."
+    ],
     "NEAREST_ROAD": [
       "Take the road closest to {landmark_ref}.",
       "Choose the road nearest to {landmark_ref}.",

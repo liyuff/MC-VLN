@@ -1,5 +1,6 @@
 """Select at most one optional landmark per edge, before picking any wording."""
 
+from dataclasses import replace
 from itertools import groupby
 from math import hypot
 
@@ -85,6 +86,66 @@ class LandmarkPlanner:
         info = dict(role=role, unique=unique, expected_visible_span=span, status=reason)
         event.metadata["landmark"] = info
         return info
+
+    def plan_spur_turn(self, route, events, *, returning):
+        """Describe a final move off the main road, keeping the original path and timing."""
+        if len(events) < 3 or self.scene.ordinal_mode == "on":
+            return
+        # A single uninterrupted path, with the turn at the previous anchor.
+        turn, last, goal = events[-3:]
+        if (turn.type != "JUNCTION" or last.type != "FOLLOW" or goal.type != "ARRIVE"
+                or turn.route_index != last.route_index
+                or turn.metadata["edge_index"] + 1 != last.metadata["edge_index"]
+                or turn.slots.get("direction") not in ("left", "right")
+                or turn.slots.get("junction_kind") not in ("t_junction", "crossroads")
+                or "road_relation" in turn.metadata or "diagonal_transition" in turn.slots):
+            return
+        incoming = self.scene.segments.get(turn.source_ids.get("incoming_segment_id"), {})
+        sid = turn.source_ids.get("outgoing_segment_id")
+        spur = self.scene.segments.get(sid, {})
+        if (incoming.get("kind") != "main" or spur.get("kind") != "spur"
+                or last.source_ids.get("road_segment_ids") != [sid]):
+            return
+        bid = spur.get("target_building_id")
+        building = self.scene.buildings.get(bid)
+        # A turnaround may be recorded as a road endpoint, without a building ID.
+        if (not building or building.get("worldgen_tier") == "prop" or building.get("structure_kind") == "prop"
+                or goal.source_ids.get("building_id", bid) != bid
+                or not any(e.get("connected_road_segment_id") == sid
+                           and tuple(e.get("approach_world_pos") or ()) == tuple(goal.world_pos)
+                           for e in self.scene.building_entrances.get(bid, ()))):
+            return
+        # Keep existing turn landmarks and ordinals. An earlier "go past …"
+        # confirmation is retained as the prefix of the new maneuver.
+        edge = [e for e in events if e.metadata["edge_index"] == turn.metadata["edge_index"]]
+        if sum(e.type == "JUNCTION" for e in edge) != 1:
+            return
+        for event in edge:
+            if event.metadata.get("landmark", {}).get("status") != "selected":
+                continue
+            if (event.route_index == turn.route_index or event.source_ids.get("building_id") == bid
+                    or event.slots.get("turn_relation") in ("before", "alongside")
+                    or "building_ordinal" in event.metadata or "house_ordinal" in event.metadata):
+                return
+        turn.metadata["spur_turn"] = True
+        if goal.metadata["goal_kind"] == "road_endpoint" and goal.slots.get("goal_ref") == "the end of the road":
+            goal.slots["goal_ref"] = "the end of the path"
+        # A view after turning cannot justify naming the destination beforehand.
+        ref = building["building_ref"]
+        if self.visibility is None or _key(ref) == "house":
+            return
+        candidate = replace(turn, source_ids={"building_id": bid}, slots={"building_ref": ref}, metadata={})
+        info = self._assess(candidate, "decision", route["path_world"], edge[0].route_index, {})
+        if info["status"] != "eligible":
+            return
+        turn.source_ids["building_id"] = bid
+        turn.slots["building_ref"] = ref
+        turn.metadata["landmark"] = dict(info, status="selected")
+        # Preserve separate time spans for the turn and stop, even in one sentence.
+        if (not returning and goal.metadata["goal_kind"] == "building"
+                and goal.slots.get("building_ref") == ref):
+            turn.metadata["joined_stop"] = True
+            goal.metadata["stop_after_turn"] = turn.event_id
 
     def plan(self, route, events):
         path = route["path_world"]

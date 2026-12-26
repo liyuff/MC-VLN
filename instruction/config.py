@@ -91,6 +91,7 @@ class InstructionConfig:
     interaction_hint: str = "explicit"
     ordinal_mode: Optional[str] = None  # Inherit the world plan unless explicitly checked.
     road_choice_version: int = 2  # v1 is for replaying batches saved before main-road filtering.
+    spur_turn_version: int = 2  # v1 predates destination paths and uses the junction shape.
 
     def __post_init__(self) -> None:
         map_dir = Path(self.map_dir).expanduser().resolve()
@@ -133,6 +134,8 @@ class InstructionConfig:
             raise ValueError("invalid visibility settings")
 
     def _resolve_road_options(self) -> None:
+        if type(self.spur_turn_version) is not int or self.spur_turn_version not in (1, 2):
+            raise ValueError("unsupported spur_turn_version")
         if type(self.road_choice_version) is not int or self.road_choice_version not in (1, 2):
             raise ValueError("unsupported road_choice_version")
         if self.instruction_difficulty is None and (
@@ -202,6 +205,7 @@ class InstructionConfig:
             "landmark_mode": self.landmark_mode,
             **({"ordinal_mode": self.ordinal_mode} if self.ordinal_mode is not None else {}),
             "visibility": dict(self.visibility),
+            "spur_turn_version": self.spur_turn_version,
             **({"road_choice_version": self.road_choice_version} if self.instruction_difficulty else {}),
             **{key: getattr(self, key) for key, default in ROAD_DEFAULTS.items()
                if self.instruction_difficulty is not None or getattr(self, key) != default},

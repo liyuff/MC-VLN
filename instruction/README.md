@@ -54,6 +54,12 @@ python -m instruction --map-dir dataset/.staging/maps/map_42 --verify-only
 
 每个选路事件中的 `metadata.road_relation` 记录目标建筑、各候选出口距离和距离差。排除直行主路时，`excluded_straight_segment_id` 记录被排除的路段。指定指令难度的新批次保存 `config.road_choice_version = 2`。复验没有此字段的历史批次时，按旧规则重放。
 
+### 转入终点或折返点的入口小路
+
+从主路转入直达目标的 `spur` 时，普通转向提示使用 “short path”。只有路线、支路和入口接近点一致，且目标在转弯前持续可见、附近没有同名干扰时，才在转向句中点名目标。例如 “Turn right onto the short path leading to the palm trees and stop there.” 转向和停靠仍保留两个时间段。往返任务到小路尽头后按原指令掉头。
+
+普通主路路口、直行、序数地标、按地标选路和门前停靠要求沿用原规则。新批次使用 `config.spur_turn_version = 2`，复验缺少此字段的批次时仍使用旧措辞。
+
 ## 指令粒度和地标
 
 默认 `--granularity anchor` 保留每两个相邻特征点一句。可选 `--granularity decision` 在去程将 2～3 个连续直行区间合为一句，要求有完整的 `edge_distances`、实际路线保持直行，并且各区间都有明确的直行节点。自然弯道、转向、障碍所在区间（即使关闭提示）、到达终点或折返点的最后一段均独立保留。无法安全合并时维持原分段。

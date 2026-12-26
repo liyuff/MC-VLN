@@ -80,10 +80,19 @@ def _check_ordinal(event):
         raise ValueError(f"{event['event_id']}: inconsistent house ordinal")
 
 
-def _check_landmark_text(sentence, event):
+def _check_landmark_text(sentence, event, previous=None):
     """Bind selected names and ordinals to the utterance, allowing coordinated references."""
     slots = event["slots"]
     label = slots["building_ref"].casefold()
+    if sentence["group_id"] == "SPUR_STOP" or "stop_after_turn" in event["metadata"]:
+        if (event["type"] != "ARRIVE" or event["metadata"]["goal_kind"] != "building"
+                or sentence["group_id"] != "SPUR_STOP" or sentence["text"] != "and stop there."
+                or not previous or previous["group_id"] != "SPUR_TURN_STOP"
+                or previous["slots"].get("landmark_event_id") != event["metadata"].get("stop_after_turn")
+                or previous["slots"].get("landmark_ref") != slots["building_ref"]
+                or not previous["text"].casefold().endswith("leading to " + label)):
+            raise ValueError("spur stop does not refer to the preceding destination")
+        return
     numbered = "building_ordinal" in event["metadata"] or "house_ordinal" in event["metadata"]
     if not numbered and event["type"] == "PASS_BUILDING":
         side = slots.get("turn_side") or slots.get("side")
@@ -244,7 +253,7 @@ def check_sentence_windows(route, variant, events, ends, returning):
             meta = event["metadata"]
             if (meta.get("landmark", {}).get("status") == "selected"
                     and "building_ref" in event["slots"]):
-                _check_landmark_text(sentence, event)
+                _check_landmark_text(sentence, event, sentences[index-1] if index else None)
         if variant.get("landmark_planning"):
             mentions = sentence_mentions(window)
             if sentence.get("landmark_mentions", []) != mentions:
