@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>MC-VLN · 开发工作台</title>
+  <link rel="icon" href="/logo.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/ui.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <img width="34" height="36" src="/logo.svg" alt="">
+      MC-VLN
+    </div>
+    <nav aria-label="工作区">
+      <button data-view="batch" aria-pressed="true"><i data-icon="map"></i>路线检查</button>
+      <button data-view="episode"><i data-icon="film"></i>采集回放</button>
+      <button data-view="run"><i data-icon="chart"></i>评测分析</button>
+    </nav>
+    <div class="tools">
+      <button id="job" class="quiet"><span class="dot"></span><span id="job-label">本地任务</span></button>
+      <button id="new" class="primary"><i data-icon="plus"></i>新建批次</button>
+    </div>
+  </header>
+
+  <main>
+    <section class="bar" aria-label="数据选择">
+      <label class="picker"><span id="source-label">地图与批次</span><select id="source"></select></label>
+      <button id="refresh" class="icon" title="重新扫描本地目录" aria-label="重新扫描本地目录"><i data-icon="refresh"></i></button>
+      <label id="route-wrap">路线<select id="route"></select></label>
+      <span class="spacer"></span>
+      <button id="related" hidden></button>
+      <button id="capture" title="查看与所选路线匹配的采集命令"><i data-icon="terminal"></i>采集命令</button>
+      <button id="verify"><i data-icon="check"></i>复验批次</button>
+      <button id="report"><i data-icon="file"></i><span>生成报告</span></button>
+    </section>
+    <section id="empty" class="card" hidden>
+      <i data-icon="layers"></i><h2></h2><p></p><code></code><button class="primary"></button>
+    </section>
+    <section class="workspace" hidden>
+      <article class="map-card card">
+        <div class="panel-head">
+          <h2 id="map-title">路线地图</h2>
+          <span id="meta"></span>
+          <span class="spacer"></span>
+          <button id="fit" class="quiet"><i data-icon="fit"></i>聚焦路线</button>
+          <button id="world" class="quiet"><i data-icon="map"></i>全图</button>
+        </div>
+        <div class="canvas-wrap">
+          <canvas id="map" aria-label="地图与路线的 XZ 俯视图，可拖动、缩放和点选路线"></canvas>
+          <div class="zoom">
+            <button class="icon" id="in" title="放大" aria-label="放大"><i data-icon="plus"></i></button>
+            <button class="icon" id="out" title="缩小" aria-label="缩小"><i data-icon="minus"></i></button>
+          </div>
+          <span id="scale"></span>
+          <span id="building" hidden></span>
+          <div class="legend">
+            <span><b class="line"></b>参考路线</span>
+            <span id="current"><b class="line active"></b>当前句段</span>
+            <span id="actual"><b class="line trace"></b>实走轨迹</span>
+            <span><b class="square"></b>障碍</span>
+          </div>
+        </div>
+        <div class="timeline">
+          <div class="controls">
+            <button class="icon" id="prev" title="后退一步" aria-label="后退一步"><i data-icon="prev"></i></button>
+            <button class="icon primary" id="play" title="播放" aria-label="播放"><i data-icon="play"></i></button>
+            <button class="icon" id="next" title="前进一步" aria-label="前进一步"><i data-icon="next"></i></button>
+            <input type="range" id="seek" value="0" min="0" max="0" aria-label="回放进度">
+            <output id="counter"></output>
+            <select id="speed" title="播放速度" aria-label="播放速度">
+              <option value="0.5">0.5×</option><option value="1" selected>1×</option>
+              <option value="2">2×</option><option value="4">4×</option>
+            </select>
+          </div>
+          <div class="status"><span id="location"></span><span id="action"></span></div>
+        </div>
+      </article>
+      <aside class="card">
+        <div class="panel-head">
+          <h2 id="side-title">导航指令</h2>
+          <span class="count" id="count"></span>
+          <span class="spacer"></span>
+          <select id="variant" title="语言变体" aria-label="语言变体"></select>
+          <button id="copy" class="icon quiet" title="复制完整指令" aria-label="复制完整指令"><i data-icon="copy"></i></button>
+        </div>
+        <section id="media" hidden>
+          <img id="frame" alt="所选帧的第一人称画面">
+          <span id="no-frame" hidden></span>
+        </section>
+        <div id="summary" hidden></div>
+        <div id="items"></div>
+        <button id="inspect" class="foot"><i data-icon="code"></i><span>检查句段与事件</span><i data-icon="right"></i></button>
+      </aside>
+    </section>
+  </main>
+
+  <dialog id="create">
+    <div class="panel-head"><h2>新建生成批次</h2><button class="icon quiet close" aria-label="关闭"><i data-icon="x"></i></button></div>
+    <form id="settings">
+      <div class="fields">
+        <div class="group">
+          <label>基础难度<select name="difficulty"><option value="easy">简单</option><option value="medium" selected>中等</option><option value="hard">困难</option></select></label>
+          <label>地图风格<select name="style"><option value="">自动选择</option><option value="plains">平原</option><option value="desert">沙漠</option><option value="snowy">雪地</option><option value="taiga">针叶林</option></select></label>
+          <label>路线数<input type="number" name="num_routes" min="1" max="100" value="1" required></label>
+          <label>每条路线的指令数<input type="number" name="num_variants" min="1" max="20" value="1" required></label>
+        </div>
+        <div class="group thirds">
+          <label>世界种子<input name="seed" placeholder="随机" maxlength="20"></label>
+          <label>路线种子<input name="route_seed" placeholder="跟随世界" maxlength="20"></label>
+          <label>指令种子<input name="instruction_seed" placeholder="跟随世界" maxlength="20"></label>
+        </div>
+        <details>
+          <summary>五维难度与语言设置</summary>
+          <div id="axes" class="group thirds">
+            <label>指令粒度<select name="granularity"><option value="">自动</option><option value="anchor">按锚点</option><option value="natural">自然语言</option></select></label>
+          </div>
+          <div class="group thirds">
+            <label>建筑序数<select name="ordinal_mode"><option value="off">关闭</option><option value="on">开启</option></select></label>
+            <label>目标建筑<input name="ordinal_template" placeholder="如 windmill" disabled></label>
+            <label>指定序号<input name="ordinal_count" type="number" min="2" max="60" placeholder="自动" disabled></label>
+          </div>
+        </details>
+        <div id="preview" hidden></div>
+        <p class="warning" id="missing" hidden></p>
+        <p class="warning" id="invalid" role="alert" hidden></p>
+      </div>
+      <div class="form-actions">
+        <button id="plan" type="submit">预览参数</button>
+        <button id="start" class="primary" type="button" disabled><i data-icon="play"></i>开始生成</button>
+      </div>
+    </form>
+  </dialog>
+  <dialog id="details">
+    <div class="panel-head"><h2></h2><button class="icon quiet close" aria-label="关闭"><i data-icon="x"></i></button></div>
+    <div id="content"></div>
+  </dialog>
+  <div id="toast" role="status" hidden></div>
+</body>
+</html>
