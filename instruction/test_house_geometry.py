@@ -1,6 +1,7 @@
 """Only order single houses whose position on the current approach is known."""
 import unittest
 
+from .events import build_scene_context
 from .house_ordinals import count_houses, ordinal
 
 
@@ -67,6 +68,28 @@ class HouseGeometryTest(unittest.TestCase):
         self.assertEqual(on[-1]["house_reference"], "frontage")
         off = self.hits(path, house, {"h": (3, 5)})[0]
         self.assertEqual((off[0], off[-1]["house_reference"]), (5, "center"))
+
+    def test_grid_matches_full_scan_for_projected_footprints(self):
+        # The diagonal run starts at x=6. Its 6-block bounding margin misses
+        # the first footprint, but the two independent projections admit it.
+        scene = build_scene_context(dict(buildings=[
+            dict(id="z", footprint_xz=[-3, 1, -1, 39]),
+            dict(id="a", center=[12, 8]),
+            dict(id="far", center=[100, 99]),
+        ]))
+        path = [(x, x) for x in range(6, 20)]
+        expected = self.hits(path, scene.spatial)
+        self.assertEqual([bid for _, bid, *_ in expected], ["z", "a"])
+        self.assertEqual(list(count_houses(path, scene.spatial, {}, 6, scene=scene)), expected)
+
+    def test_explicit_landmark_outside_the_footprint(self):
+        scene = build_scene_context(dict(buildings=[
+            dict(id="x", center=[5, 3], footprint_xz=[90, 2, 94, 6]),
+        ]))
+        path = [(x, 0) for x in range(10)]
+        expected = self.hits(path, scene.spatial)
+        self.assertEqual(len(expected), 1)
+        self.assertEqual(list(count_houses(path, scene.spatial, {}, 6, scene=scene)), expected)
 
     def test_sparse_or_tied_locations_cannot_support_later_ranks(self):
         houses = {"a": ((2, 3), None), "b": ((6, 3), None)}

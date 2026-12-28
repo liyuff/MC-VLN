@@ -99,6 +99,21 @@ class NearestCueTests(unittest.TestCase):
             self.assertNotRegex(sentence["text"], r"\b(left|right)\b")
             self.assertEqual(sentence["landmark_mentions"][0]["building_id"], "bakery")
 
+    def test_custom_radius_uses_the_nearest_footprint_edge(self):
+        self.cfg.min_road_relation_decisions = 0
+        self.cfg.road_relation_probability = 1
+        for node in self.manifest["road_network"]["nodes"]:
+            node["world_pos"][0] += 7
+        for point in self.route["path_world"]:
+            point[0] += 7
+        # 7 - (-1e-16) rounds to exactly 7. The footprint is in the negative cell.
+        self.manifest["buildings"][0]["footprint_xz"] = [-42, 0, -1e-16, 1]
+        for radius, expected in ((6., 0), (7., 1), (24., 1)):
+            with self.subTest(radius=radius):
+                self.cfg.visibility["landmark_max_distance"] = radius
+                variant = self.output()["instructions"][0]
+                self.assertEqual(variant["road_relation_counts"]["eligible"], expected)
+
     def test_gap_hint_does_not_replace_nearest_road_decision(self):
         from world_generation.obstacles import template_fields
 

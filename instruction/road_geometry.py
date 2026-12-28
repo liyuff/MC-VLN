@@ -1,6 +1,6 @@
 """Compare finite outgoing streets in XZ. Visibility and wording are separate."""
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from itertools import pairwise, product
 from math import hypot, isfinite
 
@@ -171,12 +171,17 @@ def _measurements(scene, exits, candidates):
 class _RoadOptions:
     measures: dict
     excluded_straight: str | None = None
+    _cache: dict = field(default_factory=dict, init=False, repr=False, compare=False)
 
     def __call__(self, box):
         if (not box or len(box) != 4 or not all(isinstance(v, (int, float)) and isfinite(v) for v in box)
                 or box[0] > box[2] or box[1] > box[3]):
             return {}
-        return {sid: gap(box) for sid, gap in self.measures.items()}
+        key = tuple(box)
+        if key not in self._cache:
+            self._cache[key] = {sid: gap(key) for sid, gap in self.measures.items()}
+        # Road evidence is mutable and belongs to just one navigation event.
+        return self._cache[key].copy()
 
 
 def _prepare(scene, ids, exclude_main_straight):

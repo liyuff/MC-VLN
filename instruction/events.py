@@ -40,8 +40,10 @@ from collections import defaultdict
 from dataclasses import asdict, dataclass, field, is_dataclass
 from functools import cached_property
 from itertools import accumulate
-from math import atan2, degrees
+from math import atan2, degrees, floor, inf, isfinite, nextafter, sqrt
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple, Union
+
+from common.spatial_index import SpatialGrid
 
 from .house_ordinals import count_houses, count_templates
 from .relations import junction_slots, landmark_side, road_exits, turn_landmark_relation
@@ -132,6 +134,36 @@ class SceneContext:
         return {bid: _geometry(bid, self) for bid in self.buildings}
 
     @cached_property
+    def building_grid(self):
+        return SpatialGrid({bid: box or (*center, *center)
+                            for bid, (center, box) in self.spatial.items() if center is not None})
+
+    @cached_property
+    def road_nearby_buildings(self):
+        return {}
+
+    def _road_candidates(self, segment_id, radius):
+        """Cache road bounds and candidates for all path samples in the same cells."""
+        key = segment_id, radius
+        cache = self.road_nearby_buildings
+        if key not in cache:
+            segment = self.segments.get(segment_id, {})
+            box = segment.get("bbox_xz")
+            line = segment.get("cells_xz") or segment.get("centerline")
+            if box:
+                bounds = _box(box)
+            elif line:
+                xs, zs = zip(*map(_xz, line))
+                bounds = min(xs), min(zs), max(xs), max(zs)
+            else:
+                return None, ()
+            grid = self.building_grid
+            # Include entire cells, since lane changes and bypasses can leave the road.
+            nearby = grid.near_box(*bounds, radius=nextafter(radius + grid.cell_size, inf))
+            cache[key] = bounds, tuple(nearby)
+        return cache[key]
+
+    @cached_property
     def frontages(self):
         return {s["target_building_id"]: _position(self.nodes.get(str(s["from_node"]), {}))
                 for s in self.segments.values()
@@ -200,7 +232,7 @@ def _index(values: Any, names: Sequence[str]) -> Dict[str, Dict[str, Any]]:
 
 
 def _xz(value: Any) -> Point2:
-    if isinstance(value, Mapping):
+    if not isinstance(value, (tuple, list)) and isinstance(value, Mapping):
         return float(value["x"]), float(value["z"])
     return float(value[0]), float(value[2] if len(value) == 3 else value[1])
 
@@ -383,11 +415,11 @@ def _resolve_target(
 
 
 def _node_visits(
-    route: Record, path: Sequence[Point3], scene: SceneContext, anchors: Mapping[str, Record]
+    route: Record, points: Sequence[Point2], scene: SceneContext, anchors: Mapping[str, Record]
 ) -> Dict[str, List[int]]:
     positions: Dict[Point2, List[int]] = defaultdict(list)
-    for index, point in enumerate(path):
-        positions[_xz(point)].append(index)
+    for index, point in enumerate(points):
+        positions[point].append(index)
     visits: Dict[str, List[int]] = defaultdict(list)
     overridden = set()
     selected = set(str(value) for value in route.get("anchor_ids", []))
@@ -428,7 +460,7 @@ def _node_visits(
     return {key: sorted(set(value)) for key, value in visits.items()}
 
 
-def _edge_ends(route: Record, path: Sequence[Point3], lookup: Mapping[str, Record]) -> List[int]:
+def _edge_ends(route: Record, points: Sequence[Point2], lookup: Mapping[str, Record]) -> List[int]:
     """按访问顺序定位相邻锚点。道路名称、沿途建筑和语言模板都不决定分段。"""
     ids = route.get("anchor_ids") or []
     if "edge_distances" in route:
@@ -438,7 +470,7 @@ def _edge_ends(route: Record, path: Sequence[Point3], lookup: Mapping[str, Recor
         if ids and len(ids) != len(distances) + 1:
             raise ValueError("edge_distances must have one entry per adjacent anchor pair")
         ends = list(accumulate(distances))
-        if sum(distances) != len(path) - 1:
+        if sum(distances) != len(points) - 1:
             raise ValueError("edge_distances do not cover path_world")
         return ends
     if len(ids) < 2:
@@ -451,12 +483,12 @@ def _edge_ends(route: Record, path: Sequence[Point3], lookup: Mapping[str, Recor
         index = anchor.get("route_index")
         if index is None:
             pos = _position(anchor)
-            index = next((i for i in range(prev + 1, len(path) - 1) if _xz(path[i]) == pos), None)
-        if type(index) is not int or not prev < index < len(path) - 1:
+            index = next((i for i in range(prev + 1, len(points) - 1) if points[i] == pos), None)
+        if type(index) is not int or not prev < index < len(points) - 1:
             raise ValueError(f"Cannot locate intermediate anchor {anchor_id!r} in path order")
         ends.append(index)
         prev = index
-    return ends + [len(path) - 1]
+    return ends + [len(points) - 1]
 
 
 def _road_spans(route: Record, visits: Mapping[str, Sequence[int]], scene: SceneContext,
@@ -529,7 +561,7 @@ def _road_heading(
 
 
 def _junction_events(
-    path: Sequence[Point3], scene: SceneContext, visits: Mapping[str, Sequence[int]],
+    path: Sequence[Point3], points: Sequence[Point2], scene: SceneContext, visits: Mapping[str, Sequence[int]],
     spans: Sequence[Tuple[int, int, str]], heading_window: int, straight_angle: float,
     legacy: bool,
 ) -> Tuple[List[NavigationEvent], Dict[int, Point2]]:
@@ -559,8 +591,9 @@ def _junction_events(
         exits = () if legacy else scene.exits.get(node_id, ())
         if exits:
             before, after = index - 1, index + 1
-        a = _road_heading(scene, incoming_id, node_id, True, _xz(path[index])) or _sub(_xz(path[index]), _xz(path[before]))
-        b = _road_heading(scene, outgoing_id, node_id, False, _xz(path[index])) or _sub(_xz(path[after]), _xz(path[index]))
+        point = points[index]
+        a = _road_heading(scene, incoming_id, node_id, True, point) or _sub(point, points[before])
+        b = _road_heading(scene, outgoing_id, node_id, False, point) or _sub(points[after], point)
         angle = degrees(atan2(a[0] * b[1] - a[1] * b[0], _dot(a, b)))
         direction = "straight" if abs(angle) <= straight_angle else "right" if angle > 0 else "left"
         if direction != "straight":
@@ -622,18 +655,17 @@ def _numbered(building):
     return building.get("ordinal_house") and building["building_ref"].casefold() == "the house"
 
 
-def _house_events(path, scene, junctions, start_id, goal_id, pass_distance):
+def _house_events(path, points, scene, junctions, start_id, goal_id, pass_distance):
     """Supply candidates to the normal landmark planner, including turns into a driveway."""
     if scene.ordinal_mode == "off":
         return
-    points = [_xz(p) for p in path]
     if scene.ordinal_mode == "on":
         hits = count_templates(points, scene, pass_distance)
     else:
         houses = {bid: scene.spatial[bid] for bid, b in scene.buildings.items() if _numbered(b)}
         if not houses:
             return
-        hits = count_houses(points, houses, scene.frontages, pass_distance)
+        hits = count_houses(points, houses, scene.frontages, pass_distance, scene=scene)
     turns = {e.route_index: e for e in junctions if e.slots["direction"] != "straight"}
     for at, bid, phrase, evidence in hits:
         if at == len(path) - 1 or bid == start_id:
@@ -655,23 +687,67 @@ def _house_events(path, scene, junctions, start_id, goal_id, pass_distance):
                               {"building_ref": phrase, "side": side}, {"building_id": bid}, evidence)
 
 
+def _pass_candidates(points, scene, radius, spans=()):
+    """Yield nearby building IDs and the interior samples worth checking for each."""
+    if len(points) < 3:
+        return
+    # Round the squared threshold outwards before converting it back to a
+    # distance. This covers both underflow and ties such as 16 - (-1e-16) == 16.
+    reach = nextafter(sqrt(nextafter(radius * radius, inf)), inf)
+    if not isfinite(reach):
+        # An unbounded threshold admits every sample in the original squared test.
+        for bid in sorted(scene.buildings):
+            if scene.spatial[bid][0] is not None:
+                yield bid, range(1, len(points) - 1)
+        return
+
+    grid = scene.building_grid
+    size = grid.cell_size
+    path_cells = defaultdict(list)
+    for index in range(1, len(points) - 1):
+        x, z = points[index]
+        path_cells[floor(x / size), floor(z / size)].append(index)
+
+    # The original distance test squares the threshold, even for negative input.
+    radius = abs(radius)
+    nearby = set()
+    remaining = set(path_cells)
+    for _, _, sid in spans:
+        bounds, buildings = scene._road_candidates(sid, radius)
+        if bounds is None:
+            continue
+        nearby.update(buildings)
+        remaining.difference_update(grid.cells_for_box(*bounds, occupied=path_cells))
+    # Roads are optional and do not necessarily cover the actual trajectory.
+    for cx, cz in remaining:
+        nearby.update(grid.near_box(cx * size, cz * size, (cx + 1) * size, (cz + 1) * size, reach))
+
+    for bid in sorted(nearby):
+        center, box = scene.spatial[bid]
+        cells = grid.cells_for_box(*(box or (*center, *center)), radius=reach, occupied=path_cells)
+        # Each sample belongs to just one cell, including on repeated visits.
+        indices = sorted(i for cell in cells for i in path_cells[cell])
+        if indices:
+            yield bid, indices
+
+
 def _pass_events(
-    path: Sequence[Point3], scene: SceneContext, excluded: set,
+    path: Sequence[Point3], points: Sequence[Point2], spans: Sequence[Tuple[int, int, str]],
+    scene: SceneContext, excluded: set,
     pass_distance: float, heading_window: int, legacy: bool,
 ) -> List[NavigationEvent]:
     events = []
-    for building_id in sorted(scene.buildings):
+    limit2 = pass_distance * pass_distance
+    for building_id, indices in _pass_candidates(points, scene, pass_distance, spans):
         item = scene.buildings[building_id]
         if (building_id in excluded or not item.get("navigation", {}).get("can_be_landmark", True)
                 or (not legacy and scene.ordinal_mode == "legacy" and _numbered(item))
                 or (scene.ordinal_mode == "on" and building_id in scene.ordinal_candidates)):
             continue
         center, box = _building_geometry(building_id, scene)
-        if center is None:
-            continue
         candidates = []
-        for index in range(1, len(path) - 1):
-            point = _xz(path[index])
+        for index in indices:
+            point = points[index]
             offset = _sub(center, point)
             if box is None:
                 distance2 = _dot(offset, offset)
@@ -679,15 +755,15 @@ def _pass_events(
                 dx = max(box[0] - point[0], 0.0, point[0] - box[2])
                 dz = max(box[1] - point[1], 0.0, point[1] - box[3])
                 distance2 = dx * dx + dz * dz
-            if distance2 > pass_distance * pass_distance:
+            if distance2 > limit2:
                 continue
             if legacy:
-                before = _xz(path[max(0, index - heading_window)])
-                after = _xz(path[min(len(path) - 1, index + heading_window)])
+                before = points[max(0, index - heading_window)]
+                after = points[min(len(path) - 1, index + heading_window)]
                 incoming = outgoing = _sub(after, before)
             else:
                 # 两侧分别取切向。跨弯道取平均会把路口旁的地标移到另一条街的区间。
-                before, after = _xz(path[index - 1]), _xz(path[index + 1])
+                before, after = points[index - 1], points[index + 1]
                 incoming, outgoing = _sub(point, before), _sub(after, point)
             if _dot(_sub(center, before), incoming) > EPS and _dot(_sub(center, after), outgoing) < -EPS:
                 candidates.append((_dot(offset, offset), index))
@@ -698,7 +774,7 @@ def _pass_events(
             # An entrance approach alone locates the road, not the building.
             explicit_center = any(building.get(k) for k in ("landmark_world_pos", "center_world_pos", "center"))
             if not legacy and (box is not None or explicit_center):
-                side = landmark_side(_xz(path[index - 1]), _xz(path[index]), _xz(path[index + 1]), center, box)
+                side = landmark_side(points[index - 1], points[index], points[index + 1], center, box)
                 if side:
                     slots["side"] = side
             events.append(NavigationEvent(
@@ -708,8 +784,8 @@ def _pass_events(
     return events
 
 
-def _arrival(route: Record, path: Sequence[Point3], target: Record, scene: SceneContext,
-             legacy: bool, entrance_stops: bool) -> NavigationEvent:
+def _arrival(route: Record, path: Sequence[Point3], points: Sequence[Point2], target: Record,
+             scene: SceneContext, legacy: bool, entrance_stops: bool) -> NavigationEvent:
     source_ids = {}
     if route.get("goal_anchor_id") is not None:
         source_ids["goal_anchor_id"] = str(route["goal_anchor_id"])
@@ -739,7 +815,7 @@ def _arrival(route: Record, path: Sequence[Point3], target: Record, scene: Scene
         kind = _kind(node)
         exits = () if legacy else scene.exits.get(node_id, ())
         if exits and len(path) >= 2:
-            slots.update(junction_slots(exits, _sub(_xz(path[-1]), _xz(path[-2]))))
+            slots.update(junction_slots(exits, _sub(points[-1], points[-2])))
         if "junction_kind" in slots:
             shape = slots["junction_kind"]
             goal_kind = "road_node" if shape == "straight" else "junction"
@@ -814,21 +890,22 @@ def extract_events(
     """
     scene = manifest_or_context if isinstance(manifest_or_context, SceneContext) else build_scene_context(manifest_or_context)
     path = [tuple(float(value) for value in point) for point in route["path_world"]]
+    points = [_xz(point) for point in path]
     lookup = _anchor_lookup(route, anchors)
-    visits = _node_visits(route, path, scene, lookup)
-    edge_ends = _edge_ends(route, path, lookup)
+    visits = _node_visits(route, points, scene, lookup)
+    edge_ends = _edge_ends(route, points, lookup)
     spans = _road_spans(route, visits, scene, edge_ends)
-    start = _resolve_target(route.get("start_anchor_id"), _xz(path[0]), scene, lookup, route.get("start_building_id"))
-    goal = _resolve_target(route.get("goal_anchor_id"), _xz(path[-1]), scene, lookup, route.get("goal_building_id"))
+    start = _resolve_target(route.get("start_anchor_id"), points[0], scene, lookup, route.get("start_building_id"))
+    goal = _resolve_target(route.get("goal_anchor_id"), points[-1], scene, lookup, route.get("goal_building_id"))
 
-    marks, turn_headings = _junction_events(path, scene, visits, spans, heading_window, straight_angle, legacy)
+    marks, turn_headings = _junction_events(path, points, scene, visits, spans, heading_window, straight_angle, legacy)
     if include_pass_buildings:
         excluded = {target["building_id"] for target in (start, goal) if target.get("building_id") is not None}
         if not legacy:
-            houses = _house_events(path, scene, marks, start.get("building_id"), goal.get("building_id"),
+            houses = _house_events(path, points, scene, marks, start.get("building_id"), goal.get("building_id"),
                                    pass_distance)
             marks.extend(houses)
-        marks.extend(_pass_events(path, scene, excluded, pass_distance, heading_window, legacy))
+        marks.extend(_pass_events(path, points, spans, scene, excluded, pass_distance, heading_window, legacy))
     if planned:
         for item in route.get("obstacles", ()):
             index = item["path_index"]
@@ -855,7 +932,7 @@ def extract_events(
                     "", "INTERACT", index, (index, index), path[index], slots,
                     {"interaction_id": item["interaction_id"]},
                 ))
-    marks.append(_arrival(route, path, goal, scene, legacy, entrance_stops))
+    marks.append(_arrival(route, path, points, goal, scene, legacy, entrance_stops))
     priority = {"JUNCTION": 0, "BYPASS": 0, "JUMP": 0, "INTERACT": 0,
                 "WAIT_AND_PASS": 0, "PASS_BUILDING": 1, "ARRIVE": 2}
     marks.sort(key=lambda event: (event.route_index, priority[event.type], str(event.source_ids.get("building_id", ""))))
@@ -882,7 +959,7 @@ def extract_events(
                     # A pass can peak before the turn while a long building
                     # still extends across it. Preserve its actual event index.
                     _, box = _building_geometry(event.source_ids["building_id"], scene)
-                    event.slots.update(turn_landmark_relation(_xz(path[end]), turn_headings[end], box))
+                    event.slots.update(turn_landmark_relation(points[end], turn_headings[end], box))
     for index, event in enumerate(events, 1):
         event.event_id = "event_{:04d}".format(index)
     return events

@@ -5,7 +5,7 @@ This module orders physical footprints. Visibility is checked by the planner.
 from bisect import bisect_left
 from collections import defaultdict
 from itertools import groupby
-from math import hypot
+from math import hypot, isfinite
 
 from .relations import _axis, _delta
 
@@ -48,14 +48,44 @@ def _extent(axis, box):
     return x0 * dx + z0 * dz, x1 * dx + z1 * dz
 
 
-def _prefixes(points, houses, frontages, radius):
+def _projection_margin(houses):
+    """Conservative extra reach for the independent projections of a diagonal run."""
+    size = 0
+    for center, bounds in houses.values():
+        if center is None or bounds is None:
+            continue
+        x0, z0, x1, z1 = bounds
+        if not (x0 <= center[0] <= x1 and z0 <= center[1] <= z1):
+            # An explicit landmark can project onto the run even if its footprint
+            # is arbitrarily far along the street. Keep the full scan in that case.
+            return None
+        size = max(size, x1 - x0, z1 - z0)
+    # On a diagonal, combining extrema of x+z and x-z can overshoot the
+    # footprint in X by half its depth, or in Z by half its width.
+    return size / 2
+
+
+def _prefixes(points, houses, frontages, radius, *, scene=None):
     """Yield ordered prefixes, independently of spelling and template type.
 
     Points and frontage nodes are XZ pairs. Houses map IDs to (center, bounds).
     Prefer a street-facing entrance's spur over the center projection. Count
     both sides independently, even if only one clue is spoken.
     """
+    if not houses or radius <= 0:
+        return
+    margin = _projection_margin(houses) if scene is not None and isfinite(radius) else None
+    if margin is not None:
+        order = {bid: i for i, bid in enumerate(houses)}
     for forward, indices in _runs(points):
+        candidates = houses
+        if margin is not None:
+            x, z = points[indices[0]]
+            u, v = points[indices[-1]]
+            padding = radius + margin if all(forward) else radius
+            nearby = scene.building_grid.near_box(min(x, u), min(z, v), max(x, u), max(z, v), padding)
+            # Keep manifest order for the two sides and tied projections.
+            candidates = sorted((bid for bid in nearby if bid in houses), key=order.__getitem__)
         # In Minecraft XZ, turning right maps east (+X) to south (+Z).
         # Keep unnormalised projections to compare grid positions exactly.
         right = -forward[1], forward[0]
@@ -64,7 +94,8 @@ def _prefixes(points, houses, frontages, radius):
         step = _dot(forward, forward)  # One grid step projects to 2 on a diagonal.
         stations = [_dot(forward, points[i]) for i in indices]
         sides = defaultdict(list)
-        for bid, (center, bounds) in houses.items():
+        for bid in candidates:
+            center, bounds = houses[bid]
             if center is None:
                 continue
             box = bounds or (*center, *center)
@@ -104,9 +135,9 @@ def _prefixes(points, houses, frontages, radius):
                        "frontage" if on_street else "center")
 
 
-def count_houses(points, houses, frontages, radius):
+def count_houses(points, houses, frontages, radius, *, scene=None):
     """Replay the exact evidence and wording of pre-switch house manifests."""
-    for ids, steps, side, start, ref in _prefixes(points, houses, frontages, radius):
+    for ids, steps, side, start, ref in _prefixes(points, houses, frontages, radius, scene=scene):
         phrase = f"the {ordinal(len(ids))} house on your {side}"
         evidence = dict(house_ordinal=len(ids), house_side=side, count_from_index=start,
                         counted_house_ids=ids, counted_house_indices=steps, house_reference=ref)
@@ -115,7 +146,8 @@ def count_houses(points, houses, frontages, radius):
 
 def count_templates(points, scene, radius):
     """A namesake of another design must never be silently skipped while counting."""
-    for ids, steps, side, start, ref in _prefixes(points, scene.ordinal_candidates, scene.frontages, radius):
+    for ids, steps, side, start, ref in _prefixes(points, scene.ordinal_candidates, scene.frontages, radius,
+                                                 scene=scene):
         n = len(ids)
         if n < 2 or (scene.ordinal_count is not None and n != scene.ordinal_count):
             continue
