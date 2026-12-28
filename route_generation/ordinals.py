@@ -1,7 +1,56 @@
 """Guide the existing constrained path search through repeated frontages."""
+from collections import Counter, defaultdict
+from itertools import pairwise
 from math import dist
 
 from instruction.config import VISIBILITY_DEFAULTS
+from instruction.events import PASS_DISTANCE
+from instruction.house_ordinals import _prefixes
+
+
+def ordinal_opportunity(index, origin, scene, views, geometry=None):
+    """Is a visible ordinal even possible on the union of all directed road steps?
+
+    Every straight part of a route is a subpath of one of these maximal runs.
+    Ignore turns, ordering conflicts and all other constraints so the count can
+    only overestimate what is achievable. A positive result still needs full
+    per-route planning. Do not extrapolate this bound to sparse camera samples.
+    """
+    if views.step != 1:
+        return True
+    by_heading = defaultdict(set)
+    ox, y, oz = origin
+    feet = geometry.feet_at if getattr(geometry, "pavement", None) else None
+    for options in index.adj.values():
+        for _, _, cells in options:
+            for (x, z), (u, v) in pairwise(cells):
+                if max(abs(u-x), abs(v-z)) != 1:
+                    return True
+                by_heading[u-x, v-z].add((x+ox, z+oz))
+    need = scene.ordinal_count or 2
+    for (dx, dz), cells in by_heading.items():
+        for x, z in cells:
+            if (x-dx, z-dz) in cells:
+                continue
+            path = [(x, feet(x, z) if feet else y, z)]
+            while (x, z) in cells:
+                x += dx
+                z += dz
+                path.append((x, feet(x, z) if feet else y, z))
+            points = [(a, b) for a, _, b in path]
+            counts = Counter()
+            for bid, geometry in scene.ordinal_candidates.items():
+                if scene.buildings[bid].get("template_id") != scene.ordinal_template:
+                    continue
+                # Count each building independently, even if a real instruction
+                # would have to reject the approach due to an earlier namesake.
+                hits = _prefixes(points, {bid: geometry}, scene.frontages, PASS_DISTANCE)
+                for _, steps, side, _, _ in hits:
+                    if views.visible_span(bid, path, 0, steps[0]):
+                        counts[side] += 1
+                        if counts[side] >= need:
+                            return True
+    return False
 
 
 def approach_prefixes(scene, graph):

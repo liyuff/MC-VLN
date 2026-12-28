@@ -302,6 +302,7 @@ def extract_candidate_anchors(
 
     node_positions: dict[str, WorldPoint] = {}
     node_records_by_id: dict[str, dict] = {}
+    graded = "terrain" in manifest.get("spec", {}) or "bridge_mode" in manifest.get("spec", {})
 
     for mapping_id, node in node_records:
         node_id_value = node.get("node_id", node.get("id", mapping_id))
@@ -311,7 +312,7 @@ def extract_candidate_anchors(
 
         node_id = str(node_id_value)
         node_records_by_id[node_id] = node
-        position = _node_position(node, feet_y)
+        position = (_world_position(node.get("world_pos"), feet_y) if graded else _node_position(node, feet_y))
         if position is not None:
             node_positions[node_id] = position
 
@@ -386,13 +387,24 @@ def validate_anchors(
     ox, _, oz = origin
     valid_anchors: list[Anchor] = []
     issues: list[AnchorIssue] = []
+    skipped: list[AnchorIssue] = []
 
     for anchor in candidates:
         wx, wy, wz = anchor.world_pos
 
-        if wy != feet_y:
-            issues.append(
-                AnchorIssue(anchor.anchor_id, f"anchor y={wy}, expected feet_y={feet_y}")
+        expected_y = feet_y
+        if getattr(geometry, "pavement", None):
+            if (wx, wz) not in geometry.pavement:
+                collection = skipped if anchor.metadata.get("optional_entrance") else issues
+                collection.append(AnchorIssue(anchor.anchor_id, "missing pavement at graded anchor"))
+                continue
+            expected_y = geometry.feet_at(wx, wz)
+        if wy != expected_y:
+            # A secondary exterior marker can touch a nearby half slab on a
+            # different road. Never advertise that as a connected entrance.
+            skip = getattr(geometry, "pavement", None) and anchor.metadata.get("optional_entrance")
+            (skipped if skip else issues).append(
+                AnchorIssue(anchor.anchor_id, f"anchor y={wy}, expected feet_y={expected_y}")
             )
             continue
 
@@ -420,7 +432,7 @@ def validate_anchors(
             )
         )
 
-    return AnchorResult(valid_anchors, issues)
+    return AnchorResult(valid_anchors, issues, skipped)
 
 
 def extract_and_validate_anchors(
@@ -435,5 +447,5 @@ def extract_and_validate_anchors(
     return AnchorResult(
         anchors=validated.anchors,
         issues=extracted.issues + validated.issues,
-        skipped_entrances=extracted.skipped_entrances,
+        skipped_entrances=extracted.skipped_entrances + validated.skipped_entrances,
     )

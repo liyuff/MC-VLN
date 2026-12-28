@@ -1,4 +1,5 @@
 import json
+from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -109,8 +110,13 @@ class ResampleTests(unittest.TestCase):
         self.assertEqual(json.loads(Path(again.config["routes_path"]).read_bytes()), data)
 
     def test_multiple_rejections_reserve_other_paths_and_recheck_all_variants(self):
+        # The original fixture needs both directions of the street at node 7.
+        # Default diversity now avoids that pair before landmark resampling.
+        self.assertEqual(self.batch.report["diversity"]["road_overlap"]["after"]["maximum"], 0)
+        self.batch = generate_routes(replace(self.config, route_diversity="off"))
+        self.assertEqual(self.batch.routes[0]["path_grid"], self.batch.routes[2]["path_grid"][::-1])
         self.add_voxels({"7"})
-        self.input.return_to_start = True
+        self.input = InstructionConfig(self.root, seed=7, num_variants=2, return_to_start=True)
         result = generate_instructions(self.input)
         latest = InstructionConfig(self.root, return_to_start=True)
         self.assertEqual(verify_instructions(latest)["num_instructions"], 6)

@@ -140,6 +140,7 @@ def load_templates(path: Optional[PathInput] = None, *, version=None) -> Dict[st
         library = json.load(stream)
     if template_path == bundled and version in ("v2", "v3"):
         library["template_version"] = version
+        library["edge_templates"].pop("DIAGONAL_ENTER_BY", None)
         for group in ("SPUR_TURN", "SPUR_TURN_STOP", "SPUR_STOP", "SPUR_PATH"):
             library["edge_templates"].pop(group)
         library["edge_templates"].pop("ARRIVE_IN_FRONT")
@@ -262,11 +263,17 @@ def _with_side(ref, side):
     return f"{ref} on your {side}"
 
 
+def turn_timing(facts, *, contracted=False):
+    """Reserve 'just' for turns close to the visible structure."""
+    link = {"before": "just before you reach", "after": "just after you pass",
+            "alongside": "when you're alongside" if contracted else "when you are alongside"}.get(
+                facts.get("turn_relation"), "by")
+    return link.removeprefix("just ") if facts.get("turn_proximity") == "distant" else link
+
+
 def turn_locator(ref, facts):
     """Use only the physical relation and side established before turning."""
-    link = {"before": "just before you reach", "after": "just after you pass",
-            "alongside": "when you are alongside"}.get(facts.get("turn_relation"), "by")
-    return link + " " + _with_side(ref, facts.get("turn_side"))
+    return turn_timing(facts) + " " + _with_side(ref, facts.get("turn_side"))
 
 
 def _spatial_match(window, target, landmark, groups, patterns):
@@ -315,7 +322,12 @@ def _spatial_match(window, target, landmark, groups, patterns):
         if "diagonal_transition" in facts:
             transition = slots["diagonal_transition"] = facts["diagonal_transition"]
             group = "DIAGONAL_ENTER" if transition == "enter" else "DIAGONAL_EXIT"
-            slots["nearby"] = " " + locator if locator else ""
+            if transition == "enter" and locator and patterns.get("DIAGONAL_ENTER_BY"):
+                # Keep the destination road next to the maneuver. The named
+                # landmark's side need not be the direction of the turn.
+                slots["locator"] = locator[:1].upper() + locator[1:]
+            else:
+                slots["nearby"] = " " + locator if locator else ""
         elif facts.get("junction_kind") == "bend":
             group = "BEND"
             slots["nearby"] = " " + locator if locator else ""
@@ -357,6 +369,15 @@ def _edge_matches(
     if follow["type"] != "FOLLOW":
         raise ValueError("An anchor interval must start with a FOLLOW event")
     end = window[-1]["path_span"][1]
+    connector = next((e for e in window if e["type"] == "CONNECTOR_TURN"), None)
+    if connector:
+        slots = dict(connector["slots"])
+        if slots["connector"] == "join":
+            phrase = "Walk to the road and turn {direction} onto it."
+        else:
+            phrase = "When you reach {building_ref}, turn {direction} off the road toward it."
+        template = {"template_id": "connector_" + slots["connector"], "text": phrase}
+        return [_GroupMatch("CONNECTOR_TURN", len(window), (template,), slots)]
     target = next((e for e in window if e["type"] in ("JUNCTION", "ARRIVE")
                    and e["route_index"] == end), None)
     # 每段最多提及一处可指称的地标。路口同位置的地标用于限定路口，
@@ -437,6 +458,12 @@ def _render_records(
             raise TemplateMatchError(cursor, events[cursor])
         match = candidates[0] if len(candidates) == 1 else rng.choice(candidates)
         template = cycles.draw(match)
+        if match.group_id == "DIAGONAL_ENTER" and "locator" in match.slots:
+            # Keep one shuffle sequence for marked and unmarked entries so
+            # the new word order cannot perturb later, unrelated decisions.
+            patterns = templates["edge_templates"]["DIAGONAL_ENTER_BY"]
+            i = match.templates.index(template) % len(patterns)
+            template = {"template_id": f"diagonal_enter_by_{i+1:03d}", "text": patterns[i]}
         text = template["text"].format_map(match.slots).strip()
         slots = dict(match.slots)
         if "approach_ref" in slots:

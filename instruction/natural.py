@@ -1,7 +1,7 @@
 """English directions from planned cues. Never change the route or select new landmarks."""
 
 from .events import _road_heading, _xz
-from .language import _make_rng, _with_side
+from .language import _make_rng, _with_side, turn_timing
 from .obstacles import _action, _crossings, _spoken
 from .relations import _axis, _delta
 
@@ -74,8 +74,7 @@ def preview_forms(direction, facts, actions):
         return ()
     name = _with_side(ref, facts.get("turn_side"))
     pronoun = "them" if plural_reference(ref) else "it"
-    when = {"before": "just before you reach", "after": "just after you pass",
-            "alongside": "when you're alongside"}[relation]
+    when = turn_timing(facts, contracted=True)
     lead = "".join(action[:1].upper() + action[1:] + ". " for action in actions)
     return tuple(f"{lead}{look} {name}. Turn {direction} {when} {pronoun}."
                  for look in ("Look for", "Watch for"))

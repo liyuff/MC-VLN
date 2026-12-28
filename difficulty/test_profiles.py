@@ -17,6 +17,79 @@ from .pipeline import _map_fingerprint, _world
 
 
 class CombinedProfileTests(unittest.TestCase):
+    def test_interaction_mode_resolves_effective_settings(self):
+        kinds = "wooden_door,pressure_plate,button,lever"
+        for level in LEVELS:
+            plain = make_plan(level, seed=0, obstacle_mode="gaps", obstacle_hint="on")
+            disabled = make_plan(level, seed=0, obstacle_mode="gaps", obstacle_hint="on",
+                                 interaction_mode="off", interaction_types="button", button_side="left",
+                                 min_interactions=4, max_interactions=0, required_interactions=["wooden_door"],
+                                 interaction_hint="partial")
+            self.assertEqual(plain, disabled)
+            self.assertNotIn("interaction", json.dumps(plain))
+            enabled = make_plan(level, seed=0, interaction_mode="on")
+            self.assertEqual(enabled, make_plan(level, seed=0, interaction_types=kinds))
+            self.assertEqual(enabled["world"]["interaction_types"], kinds)
+            self.assertEqual(enabled["world"]["button_side"], "random")
+            self.assertEqual(enabled["route"]["min_interactions"], 1)
+            self.assertEqual(enabled["route"]["max_interactions"], 2)
+            self.assertEqual(enabled["instruction"]["interaction_hint"], "explicit")
+        selected = make_plan(interaction_mode="on", interaction_types=["button"], button_side="right",
+                             required_interactions=["button"], interaction_hint="off")
+        self.assertEqual(selected["world"]["interaction_types"], "button")
+        self.assertEqual(selected["world"]["button_side"], "right")
+        self.assertEqual(selected["instruction"]["interaction_hint"], "off")
+        self.assertEqual(selected["route"]["required_interactions"], ("button",))
+        for settings in (dict(interaction_mode="yes"), dict(interaction_types="invalid"),
+                         dict(interaction_types="wooden_door", button_side="left"),
+                         dict(interaction_mode="on", min_interactions=2, max_interactions=1),
+                         dict(interaction_types="button", required_interactions=["pressure_plate"])):
+            with self.subTest(settings=settings), self.assertRaises(ValueError):
+                make_plan(**settings)
+
+    def test_trigger_distance_only_affects_worlds_with_remote_controls(self):
+        for kinds in ("pressure_plate", "lever", "button,lever", "pressure_plate,lever"):
+            defaults = make_plan(seed=32, interaction_types=kinds)
+            self.assertEqual(defaults["world"]["max_trigger_distance"], 5)
+            for limit in (2, 3, 4, 5, 8, 12, 100000):
+                plan = make_plan(seed=32, interaction_types=kinds, max_trigger_distance=limit)
+                self.assertEqual(plan, dict(defaults, world=dict(defaults["world"], max_trigger_distance=limit)))
+        for invalid in (None, 1, 0, -1, True, 5.0, "12"):
+            with self.subTest(invalid=invalid), self.assertRaisesRegex(ValueError, "max_trigger_distance"):
+                make_plan(interaction_mode="on", max_trigger_distance=invalid)
+        self.assertEqual(make_plan(seed=32, interaction_types="lever", interaction_mode="off",
+                                   max_trigger_distance=0), make_plan(seed=32))
+        for kinds in (None, "wooden_door", "button", "wooden_door,button"):
+            self.assertEqual(make_plan(seed=32, interaction_types=kinds, max_trigger_distance=15),
+                             make_plan(seed=32, interaction_types=kinds))
+
+    def test_interaction_cli_and_obstacles_are_independent(self):
+        def preview(*args):
+            stdout = StringIO()
+            with redirect_stdout(stdout):
+                main(["--seed", "32", "--plan-only", "--obstacle-mode", "lava", *args])
+            return json.loads(stdout.getvalue())
+
+        plain = preview()
+        self.assertEqual(preview("--interaction-mode", "off", "--interaction-types", "wooden_door",
+                                 "--button-side", "right", "--interaction-hint", "mixed",
+                                 "--required-interactions", "button", "--min-interactions", "3",
+                                 "--max-interactions", "0", "--max-trigger-distance", "1"), plain)
+        active = preview("--interaction-mode", "on", "--interaction-hint", "off")
+        self.assertEqual(active["world"]["obstacle_mode"], "lava")
+        self.assertEqual(active["world"]["interaction_types"], "wooden_door,pressure_plate,button,lever")
+        self.assertEqual(active["world"]["max_trigger_distance"], 5)
+        closest = preview("--interaction-types", "lever", "--max-trigger-distance", "2")
+        self.assertEqual(closest["world"]["max_trigger_distance"], 2)
+        remote = preview("--interaction-types", "pressure_plate,lever", "--required-interactions", "lever",
+                         "--interaction-hint", "mixed", "--max-trigger-distance", "14")
+        self.assertEqual(remote["world"]["max_trigger_distance"], 14)
+        self.assertEqual(remote["world"]["interaction_types"], "pressure_plate,lever")
+        self.assertEqual(remote["route"]["required_interactions"], ["lever"])
+        self.assertEqual(remote["instruction"]["interaction_hint"], "mixed")
+        self.assertEqual(active["instruction"]["interaction_hint"], "off")
+        self.assertEqual(preview("--interaction-types", "button")["world"]["interaction_types"], "button")
+
     def test_explicit_gap_mode(self):
         for level in LEVELS:
             for mode in ("pit", "lava", "gaps"):

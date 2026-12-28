@@ -134,3 +134,91 @@ def quality(rows):
                       counted_visible=sum(bool(b["visible_frames"]) for _, b in counted),
                       counted_sustained=sum(b["sustained"] for _, b in counted), ordinal_review=review)
     return report
+
+
+class RecordingAudit:
+    """Group verified captures by their actual and planned cameras, without filtering them."""
+
+    def __init__(self):
+        self.cameras = {}
+        self.review = []
+        self.paired_ids = {}
+        self.rechecked = []
+
+    def _recheck_pairs(self, sample, planning):
+        """Keep legacy reports reproducible and separately check their named pairs."""
+        from instruction.paired import PAIRED_TEMPLATES
+        evidence = sample.get("alignment", {}).get("landmark_visibility")
+        if not evidence:
+            return []
+        root = sample["world_dir"]
+        if root not in self.paired_ids:
+            buildings = json.loads((root / "manifest.json").read_bytes())["buildings"]
+            if isinstance(buildings, dict):
+                buildings = [dict(b, instance_id=key) for key, b in buildings.items()]
+            self.paired_ids[root] = {b.get("instance_id", b.get("building_id", b.get("id")))
+                                     for b in buildings if b.get("template_id") in PAIRED_TEMPLATES}
+        targets = {e["event_id"] for e in evidence if e["building_id"] in self.paired_ids[root]}
+        if not targets:
+            return []
+        inst = dict(sample["instruction"], landmark_planning=dict(planning, feature_version=2))
+        updated = measure_recording(dict(sample, instruction=inst),
+                                    include_ordinals=sample["capture"].get("reference_version") == 2)
+        affected = [row for row in updated if row["event_id"] in targets]
+        review = quality(affected)["review_event_ids"]
+        self.rechecked.append(dict(episode_id=sample["index"]["episode_id"],
+                                   event_ids=sorted(targets), review_event_ids=review))
+        return review
+
+    def add(self, sample, report):
+        meta = sample["capture"]
+        planning = sample["instruction"].get("landmark_planning", {})
+        expected = planning.get("vertical_fov") if planning.get("mode") == "voxel" else None
+        version = planning.get("feature_version", 1) if planning.get("mode") == "voxel" else None
+        actual = meta.get("backend", {}).get("fov")
+        width, height = (meta["config"][key] for key in ("render_width", "render_height"))
+        camera = (width, height, actual, expected, version)
+        group = self.cameras.setdefault(camera, dict(
+            width=width, height=height, recorded_vertical_fov=actual, planned_vertical_fov=expected,
+            landmark_feature_version=version,
+            episodes=0, frames=0, actions=0, assessed=0, flagged=0,
+            mentions=0, sustained=0, decisions=0, visible_before_decision=0,
+            counted_buildings=0, counted_visible=0, counted_sustained=0))
+        group["episodes"] += 1
+        group["frames"] += report["num_frames"]
+        group["actions"] += report["num_actions"]
+        measured = report.get("landmark_quality")
+        flags = []
+        affected = []
+        if measured is None:
+            flags.append("no_voxel_review")
+        else:
+            group["assessed"] += 1
+            for key in ("mentions", "sustained", "decisions", "visible_before_decision",
+                        "counted_buildings", "counted_visible", "counted_sustained"):
+                group[key] += measured.get(key, 0)
+            if measured["review_event_ids"]:
+                flags.append("brief_or_missing_view")
+            if version == 1:
+                affected = self._recheck_pairs(sample, planning)
+                if affected:
+                    flags.append("paired_feature_not_sustained")
+            if meta.get("reference_version") != 2 and any(
+                    "building_ordinal" in e.get("metadata", {}) or "house_ordinal" in e.get("metadata", {})
+                    for e in sample["alignment"]["events"]):
+                flags.append("legacy_ordinal_not_measured")
+        if actual is None:
+            flags.append("unknown_recorded_fov")
+        elif expected is not None and actual != expected:
+            flags.append("fov_mismatch")
+        if "duplicate_of" in sample["instruction"]:
+            flags.append("duplicate_wording")
+        if flags:
+            group["flagged"] += 1
+            events = list(dict.fromkeys((measured or {}).get("review_event_ids", []) + affected))
+            self.review.append(dict(episode_id=sample["index"]["episode_id"], flags=flags,
+                                    events=events))
+
+    def summary(self):
+        return dict(cameras=list(self.cameras.values()), review=self.review,
+                    legacy_pair_rechecks=self.rechecked)

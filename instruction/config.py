@@ -27,7 +27,9 @@ from common.camera_defaults import DEFAULT_VERTICAL_FOV
 from common.route_batches import route_inputs
 
 
-__all__ = ["InstructionConfig"]
+__all__ = ["InstructionConfig", "WORDING_SETS"]
+
+WORDING_SETS = ("classic", "expanded")
 
 PathInput = Union[str, PathLike[str]]
 
@@ -104,8 +106,14 @@ class InstructionConfig:
     ordinal_mode: Optional[str] = None  # Inherit the world plan unless explicitly checked.
     road_choice_version: int = 2  # v1 is for replaying batches saved before main-road filtering.
     spur_turn_version: int = 2  # v1 predates destination paths and uses the junction shape.
+    connector_turn_version: int = 2  # v1 replay keeps the old unsplit entrance edges.
+    variant_version: int = 2  # v1 replay allows repeated final text without a retry.
+    feature_version: int = 2  # v1 replay checks the building as a whole.
+    wording_set: str = "classic"
 
     def __post_init__(self) -> None:
+        if self.wording_set not in WORDING_SETS:
+            raise ValueError(f"wording_set must be one of {WORDING_SETS}")
         map_dir = Path(self.map_dir).expanduser().resolve()
         self.map_dir = map_dir
         self.routes_path, instructions = route_inputs(map_dir, self.routes_path)
@@ -145,6 +153,12 @@ class InstructionConfig:
             raise ValueError("invalid visibility settings")
 
     def _resolve_road_options(self) -> None:
+        if type(self.feature_version) is not int or self.feature_version not in (1, 2):
+            raise ValueError("unsupported feature_version")
+        if type(self.variant_version) is not int or self.variant_version not in (1, 2):
+            raise ValueError("unsupported variant_version")
+        if type(self.connector_turn_version) is not int or self.connector_turn_version not in (1, 2):
+            raise ValueError("unsupported connector_turn_version")
         if type(self.spur_turn_version) is not int or self.spur_turn_version not in (1, 2):
             raise ValueError("unsupported spur_turn_version")
         if type(self.road_choice_version) is not int or self.road_choice_version not in (1, 2):
@@ -217,6 +231,10 @@ class InstructionConfig:
             **({"ordinal_mode": self.ordinal_mode} if self.ordinal_mode is not None else {}),
             "visibility": dict(self.visibility),
             "spur_turn_version": self.spur_turn_version,
+            "connector_turn_version": self.connector_turn_version,
+            "variant_version": self.variant_version,
+            "feature_version": self.feature_version,
+            **({"wording_set": self.wording_set} if self.wording_set != "classic" else {}),
             **({"road_choice_version": self.road_choice_version} if self.instruction_difficulty else {}),
             **{key: getattr(self, key) for key, default in ROAD_DEFAULTS.items()
                if self.instruction_difficulty is not None or getattr(self, key) != default},

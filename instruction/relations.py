@@ -1,6 +1,6 @@
 """Road and landmark geometry in Minecraft XZ. These facts do not imply visibility."""
 from collections import defaultdict
-from math import isfinite
+from math import hypot, isfinite
 
 
 def _axis(delta):
@@ -81,7 +81,7 @@ def junction_slots(exits, incoming, outgoing=None):
     return {}
 
 
-def turn_landmark_relation(point, incoming, footprint):
+def turn_landmark_relation(point, incoming, footprint, *, near_distance=None):
     """Locate the turn relative to the full footprint in the approach frame."""
     heading = _axis(incoming)
     if not heading or not footprint or not all(map(isfinite, (*point, *footprint))):
@@ -105,6 +105,8 @@ def turn_landmark_relation(point, incoming, footprint):
         # Its near and far edges straddle the turn. Do not use its center
         # to tell the player to pass the entire building before turning.
         facts["turn_relation"] = "alongside"
+    if near_distance is not None and max(min(forward), -max(forward)) > near_distance * hypot(*heading):
+        facts["turn_proximity"] = "distant"
     return facts
 
 

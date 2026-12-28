@@ -1,9 +1,10 @@
-"""Geometry of the verified superflat world, queried in local (x, z) coordinates."""
+"""Verified walkable geometry, queried in local (x, z) coordinates."""
 
 from functools import cached_property
 
 from world_generation.trigger_limits import DEFAULT_MAX_TRIGGER_DISTANCE
 from world_generation.frontage import checked_frontage
+from world_generation.grades import read_pavement
 from world_generation.obstacles import gap_offsets, verify_obstacles
 
 
@@ -33,6 +34,7 @@ class NavigationGeometry:
             raise ValueError("Invalid navigation bounds or feet height")
         ox, _, oz = low
         self.origin = (ox, y, oz)
+        self.pavement = read_pavement(manifest)
         self.width, _, self.length = size
         roads = manifest["road_network"]
         segments = roads.get("segments", [])
@@ -101,6 +103,22 @@ class NavigationGeometry:
                 footprint = {(x+s, z) if across_x else (x, z+s)
                              for x, z in rows for s in (-1, 0, 1)}
             self.blocked.update(footprint)
+
+    def feet_at(self, x, z):
+        """Height under the player's feet at an integer world coordinate.
+
+        The game places the body on the corner of four cells. A foot touching
+        the higher half of a ramp rests there even when travelling downhill.
+        """
+        base = self.origin[1]
+        if not self.pavement:
+            return base
+        value = self.pavement.get((x, z))
+        if value is None:
+            raise ValueError(f"no grade recorded at {(x, z)}")
+        value = max(value, self.pavement.get((x-1, z), 0),
+                    self.pavement.get((x, z-1), 0), self.pavement.get((x-1, z-1), 0))
+        return base + (value/2 if value % 2 else value//2)
 
     def in_bounds(self, point):
         x, z = point

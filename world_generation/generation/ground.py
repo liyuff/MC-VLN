@@ -44,6 +44,9 @@ def available(origin, shape, buildings, roads):
     for building in buildings:
         box = building["footprint_xz"]
         clear(*box["min"], *box["max"], 2)
+    if "bridge" in roads:
+        box = roads["bridge"]["bbox_xz"]
+        clear(*box["min"], *box["max"], 1)
     degree = Counter()
     for segment in roads["segments"]:
         if segment["kind"] == "main":

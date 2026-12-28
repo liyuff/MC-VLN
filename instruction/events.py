@@ -43,6 +43,7 @@ from itertools import accumulate
 from math import atan2, degrees
 from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple, Union
 
+from .connectors import AmbiguousConnector, entrance_turns
 from .house_ordinals import count_houses, count_templates
 from .relations import junction_slots, landmark_side, road_exits, turn_landmark_relation
 
@@ -310,6 +311,14 @@ def _anchor_lookup(route: Record, anchors: Any) -> Dict[str, Dict[str, Any]]:
             if anchor_id is not None:
                 lookup.setdefault(str(anchor_id), {}).update(row)
     return lookup
+
+
+def with_shared_anchors(route, anchors):
+    """Resolve a batch lookup without rewriting the source or its visit order."""
+    if not anchors or route.get("anchors") or not route.get("anchor_ids"):
+        return route
+    lookup = _anchor_lookup(route, anchors)
+    return dict(route, anchors=[lookup.get(str(key), {}) for key in route["anchor_ids"]])
 
 
 def _entrance_position(entrance: Record) -> Optional[Point2]:
@@ -660,6 +669,12 @@ def _pass_events(
     pass_distance: float, heading_window: int, legacy: bool,
 ) -> List[NavigationEvent]:
     events = []
+    # All buildings share the same walk. Convert positions once, then skip
+    # distant points before the exact rectangle and heading tests.
+    points = [_xz(p) for p in path]
+    interior = points[1:-1]
+    radius2 = pass_distance * pass_distance
+    margin = abs(pass_distance) + EPS
     for building_id in sorted(scene.buildings):
         item = scene.buildings[building_id]
         if (building_id in excluded or not item.get("navigation", {}).get("can_be_landmark", True)
@@ -670,26 +685,26 @@ def _pass_events(
         if center is None:
             continue
         candidates = []
-        for index in range(1, len(path) - 1):
-            point = _xz(path[index])
-            offset = _sub(center, point)
-            if box is None:
-                distance2 = _dot(offset, offset)
-            else:
-                dx = max(box[0] - point[0], 0.0, point[0] - box[2])
-                dz = max(box[1] - point[1], 0.0, point[1] - box[3])
-                distance2 = dx * dx + dz * dz
-            if distance2 > pass_distance * pass_distance:
+        x0, z0, x1, z1 = box if box is not None else (*center, *center)
+        left, right = x0 - margin, x1 + margin
+        top, bottom = z0 - margin, z1 + margin
+        for index, point in enumerate(interior, 1):
+            if not (left <= point[0] <= right and top <= point[1] <= bottom):
+                continue
+            dx = max(x0 - point[0], 0.0, point[0] - x1)
+            dz = max(z0 - point[1], 0.0, point[1] - z1)
+            if dx * dx + dz * dz > radius2:
                 continue
             if legacy:
-                before = _xz(path[max(0, index - heading_window)])
-                after = _xz(path[min(len(path) - 1, index + heading_window)])
+                before = points[max(0, index - heading_window)]
+                after = points[min(len(path) - 1, index + heading_window)]
                 incoming = outgoing = _sub(after, before)
             else:
                 # 两侧分别取切向。跨弯道取平均会把路口旁的地标移到另一条街的区间。
-                before, after = _xz(path[index - 1]), _xz(path[index + 1])
+                before, after = points[index - 1], points[index + 1]
                 incoming, outgoing = _sub(point, before), _sub(after, point)
             if _dot(_sub(center, before), incoming) > EPS and _dot(_sub(center, after), outgoing) < -EPS:
+                offset = _sub(center, point)
                 candidates.append((_dot(offset, offset), index))
         if candidates:
             _, index = min(candidates)
@@ -698,7 +713,7 @@ def _pass_events(
             # An entrance approach alone locates the road, not the building.
             explicit_center = any(building.get(k) for k in ("landmark_world_pos", "center_world_pos", "center"))
             if not legacy and (box is not None or explicit_center):
-                side = landmark_side(_xz(path[index - 1]), _xz(path[index]), _xz(path[index + 1]), center, box)
+                side = landmark_side(points[index - 1], points[index], points[index + 1], center, box)
                 if side:
                     slots["side"] = side
             events.append(NavigationEvent(
@@ -796,6 +811,7 @@ def extract_events(
     planned: bool = False,
     turn_relations: bool = True,
     entrance_stops: bool = True,
+    connector_turns: Optional[bool] = None,
 ) -> List[NavigationEvent]:
     """提取单条完整路线的事件，输入数据保持不变。
 
@@ -806,6 +822,7 @@ def extract_events(
     legacy=True 仅用于原版指令的复验，按 v1 的分类和字段复现事件。
     turn_relations=False 用于复验没有转弯地标位置关系的旧版指令。
     entrance_stops=False 保留旧版对建筑入口支路的泛称，用于复验和往返折返点。
+    connector_turns 默认为 planned。启用时，建筑接路处的折弯有独立指令边界，原始道路和锚点保持不变。
 
     planned=True 时加入去程 BYPASS、JUMP、WAIT_AND_PASS 和 INTERACT，是否提示由语言层决定。
     点事件按路径下标排序；同一下标先列路口或障碍，再按建筑 ID 排列
@@ -829,6 +846,24 @@ def extract_events(
                                    pass_distance)
             marks.extend(houses)
         marks.extend(_pass_events(path, scene, excluded, pass_distance, heading_window, legacy))
+    if connector_turns is None:
+        connector_turns = planned
+    if connector_turns and not legacy:
+        for at, direction, joining, bid, sid in entrance_turns(with_shared_anchors(route, lookup), scene):
+            if (at in edge_ends or any(e.type == "JUNCTION" and e.route_index == at for e in marks)):
+                raise AmbiguousConnector("entrance bend overlaps a junction")
+            slots = {"direction": direction, "connector": "join" if joining else "leave"}
+            if not joining:
+                slots["building_ref"] = scene.buildings[bid]["building_ref"]
+            marks.append(NavigationEvent(
+                "", "CONNECTOR_TURN", at, (at, at), path[at], slots,
+                {"building_id": bid, "road_segment_id": sid},
+                {"turn_angle_degrees": 90 if direction == "right" else -90},
+            ))
+            # Split only the language intervals. The graph edge and the
+            # physical road segment remain intact for capture and scoring.
+            edge_ends.append(at)
+        edge_ends.sort()
     if planned:
         for item in route.get("obstacles", ()):
             index = item["path_index"]
@@ -856,7 +891,7 @@ def extract_events(
                     {"interaction_id": item["interaction_id"]},
                 ))
     marks.append(_arrival(route, path, goal, scene, legacy, entrance_stops))
-    priority = {"JUNCTION": 0, "BYPASS": 0, "JUMP": 0, "INTERACT": 0,
+    priority = {"JUNCTION": 0, "CONNECTOR_TURN": 0, "BYPASS": 0, "JUMP": 0, "INTERACT": 0,
                 "WAIT_AND_PASS": 0, "PASS_BUILDING": 1, "ARRIVE": 2}
     marks.sort(key=lambda event: (event.route_index, priority[event.type], str(event.source_ids.get("building_id", ""))))
 
@@ -881,8 +916,17 @@ def extract_events(
                         and event.type == "PASS_BUILDING"):
                     # A pass can peak before the turn while a long building
                     # still extends across it. Preserve its actual event index.
-                    _, box = _building_geometry(event.source_ids["building_id"], scene)
-                    event.slots.update(turn_landmark_relation(_xz(path[end]), turn_headings[end], box))
+                    bid = event.source_ids["building_id"]
+                    _, box = _building_geometry(bid, scene)
+                    # A long paved forecourt can extend beyond a turn even
+                    # when the statue has been passed. Keep frontage-based
+                    # counting, pass events and navigation anchors unchanged.
+                    body = scene.buildings[bid].get("landmark_body_xz")
+                    use_body = body and "building_ordinal" not in event.metadata
+                    if use_body:
+                        box = _box(body)
+                    event.slots.update(turn_landmark_relation(
+                        _xz(path[end]), turn_headings[end], box, near_distance=PASS_DISTANCE if use_body else None))
     for index, event in enumerate(events, 1):
         event.event_id = "event_{:04d}".format(index)
     return events

@@ -1,0 +1,2020 @@
+{
+  "schema_version": 1,
+  "minecraft_version": "1.16.5",
+  "entries": [
+    {
+      "record": {
+        "template_id": "mcvln:local_landmarks/snowy/blue_base_igloo",
+        "structure_path": "structures/mcvln/local_landmarks/snowy/blue_base_igloo.nbt",
+        "category": "local_landmarks",
+        "subcategory": "hut",
+        "style": "snowy",
+        "suitable_environments": [
+          "snowy"
+        ],
+        "abandoned": false,
+        "placeable": true,
+        "standalone_candidate": true,
+        "selection_reasons": [
+          "within_48_blocks_per_axis",
+          "path_use:hut"
+        ],
+        "allowed_rotations": [
+          0,
+          90,
+          180,
+          270
+        ],
+        "size": [
+          15,
+          11,
+          24
+        ],
+        "volume": 3960,
+        "recorded_block_count": 765,
+        "overwritten_block_count": 0,
+        "block_count": 765,
+        "blocks": {
+          "minecraft:blue_ice": 163,
+          "minecraft:glowstone": 1,
+          "minecraft:jigsaw": 1,
+          "minecraft:lantern": 1,
+          "minecraft:packed_ice": 163,
+          "minecraft:polished_diorite": 36,
+          "minecraft:sea_lantern": 2,
+          "minecraft:smooth_stone": 18,
+          "minecraft:snow_block": 370,
+          "minecraft:spruce_planks": 10
+        },
+        "void_count": 3195,
+        "doors": [],
+        "jigsaws": [
+          {
+            "pos": [
+              7,
+              1,
+              23
+            ],
+            "orientation": "south_up",
+            "name": "minecraft:building_entrance",
+            "pool": "minecraft:empty",
+            "target": "minecraft:empty",
+            "final_state": "minecraft:air"
+          }
+        ],
+        "entrances": [
+          {
+            "pos": [
+              7,
+              1,
+              23
+            ],
+            "door_positions": [],
+            "role": "street_connection",
+            "door_facing": null,
+            "outdoor_facing": "south",
+            "side_connectivity": {},
+            "connector_positions": [
+              [
+                7,
+                1,
+                23
+              ]
+            ]
+          }
+        ],
+        "entrance_status": "street_connected",
+        "ground_level_y": 1,
+        "ground_level_source": "street_connector",
+        "ground_level_evidence": [
+          {
+            "pos": [
+              7,
+              1,
+              23
+            ],
+            "feet_y": 1,
+            "basis": "street_connector"
+          }
+        ],
+        "entity_count": 0,
+        "palette_count": 1,
+        "palette_variants": [
+          {
+            "palette_index": 0,
+            "block_count": 765,
+            "blocks": {
+              "minecraft:blue_ice": 163,
+              "minecraft:glowstone": 1,
+              "minecraft:jigsaw": 1,
+              "minecraft:lantern": 1,
+              "minecraft:packed_ice": 163,
+              "minecraft:polished_diorite": 36,
+              "minecraft:sea_lantern": 2,
+              "minecraft:smooth_stone": 18,
+              "minecraft:snow_block": 370,
+              "minecraft:spruce_planks": 10
+            },
+            "void_count": 3195,
+            "navigation_override": null
+          }
+        ],
+        "name_en": "igloo with a blue base",
+        "building_ref": "the igloo with a blue base",
+        "worldgen_tier": "special_landmark",
+        "structure_kind": "standalone_landmark",
+        "placement_ground_y": 1,
+        "placement_ground_source": "street_connector",
+        "placement_verified": false,
+        "has_structure_block": false,
+        "has_jigsaw": true,
+        "has_lava": false,
+        "has_water": false,
+        "malformed_final_state_count": 0,
+        "keywords": [
+          "blue_base_igloo",
+          "custom",
+          "hut",
+          "local_landmarks",
+          "mcvln",
+          "normal",
+          "snowy",
+          "special_landmark",
+          "standalone_landmark"
+        ]
+      },
+      "structure_sha256": "68d1394ea92b54771f3c2fc2dd9e17bcfc5553bb719279d965d7f80ada008867",
+      "navigation_ref": "the igloo with a blue base",
+      "navigation": {
+        "ordinary_house": false,
+        "can_be_landmark": true,
+        "can_be_destination": true,
+        "can_be_ordinal": true,
+        "entrance_type": "street"
+      },
+      "visual": {
+        "distinctiveness": "high",
+        "main_color": "white",
+        "features": [
+          "round snow dome",
+          "blue ice base",
+          "short entrance tunnel",
+          "ice windows"
+        ]
+      }
+    },
+    {
+      "record": {
+        "template_id": "mcvln:local_landmarks/desert/camel_monument",
+        "structure_path": "structures/mcvln/local_landmarks/desert/camel_monument.nbt",
+        "category": "local_landmarks",
+        "subcategory": "statue",
+        "style": "desert",
+        "suitable_environments": [
+          "desert"
+        ],
+        "abandoned": false,
+        "placeable": true,
+        "standalone_candidate": true,
+        "selection_reasons": [
+          "within_48_blocks_per_axis",
+          "path_use:statue"
+        ],
+        "allowed_rotations": [
+          0,
+          90,
+          180,
+          270
+        ],
+        "size": [
+          23,
+          16,
+          16
+        ],
+        "volume": 5888,
+        "recorded_block_count": 624,
+        "overwritten_block_count": 0,
+        "block_count": 624,
+        "blocks": {
+          "minecraft:black_concrete": 2,
+          "minecraft:brown_terracotta": 72,
+          "minecraft:cut_sandstone": 146,
+          "minecraft:dark_oak_wood": 9,
+          "minecraft:jigsaw": 1,
+          "minecraft:orange_wool": 2,
+          "minecraft:red_sandstone": 161,
+          "minecraft:red_wool": 22,
+          "minecraft:sea_lantern": 2,
+          "minecraft:stripped_spruce_wood": 6,
+          "minecraft:terracotta": 191,
+          "minecraft:yellow_wool": 10
+        },
+        "void_count": 5264,
+        "doors": [],
+        "jigsaws": [
+          {
+            "pos": [
+              11,
+              1,
+              15
+            ],
+            "orientation": "south_up",
+            "name": "minecraft:building_entrance",
+            "pool": "minecraft:empty",
+            "target": "minecraft:empty",
+            "final_state": "minecraft:air"
+          }
+        ],
+        "entrances": [
+          {
+            "pos": [
+              11,
+              1,
+              15
+            ],
+            "door_positions": [],
+            "role": "street_connection",
+            "door_facing": null,
+            "outdoor_facing": "south",
+            "side_connectivity": {},
+            "connector_positions": [
+              [
+                11,
+                1,
+                15
+              ]
+            ]
+          }
+        ],
+        "entrance_status": "street_connected",
+        "ground_level_y": 1,
+        "ground_level_source": "street_connector",
+        "ground_level_evidence": [
+          {
+            "pos": [
+              11,
+              1,
+              15
+            ],
+            "feet_y": 1,
+            "basis": "street_connector"
+          }
+        ],
+        "entity_count": 0,
+        "palette_count": 1,
+        "palette_variants": [
+          {
+            "palette_index": 0,
+            "block_count": 624,
+            "blocks": {
+              "minecraft:black_concrete": 2,
+              "minecraft:brown_terracotta": 72,
+              "minecraft:cut_sandstone": 146,
+              "minecraft:dark_oak_wood": 9,
+              "minecraft:jigsaw": 1,
+              "minecraft:orange_wool": 2,
+              "minecraft:red_sandstone": 161,
+              "minecraft:red_wool": 22,
+              "minecraft:sea_lantern": 2,
+              "minecraft:stripped_spruce_wood": 6,
+              "minecraft:terracotta": 191,
+              "minecraft:yellow_wool": 10
+            },
+            "void_count": 5264,
+            "navigation_override": null
+          }
+        ],
+        "name_en": "camel statue",
+        "building_ref": "the camel statue",
+        "worldgen_tier": "special_landmark",
+        "structure_kind": "standalone_landmark",
+        "placement_ground_y": 1,
+        "placement_ground_source": "street_connector",
+        "placement_verified": false,
+        "has_structure_block": false,
+        "has_jigsaw": true,
+        "has_lava": false,
+        "has_water": false,
+        "malformed_final_state_count": 0,
+        "keywords": [
+          "camel_monument",
+          "custom",
+          "desert",
+          "local_landmarks",
+          "mcvln",
+          "normal",
+          "special_landmark",
+          "standalone_landmark",
+          "statue"
+        ]
+      },
+      "structure_sha256": "8db0a3e1b83bf7419bc7699282bb34fccdcfb93ecfe41724061aa27b9f697175",
+      "navigation_ref": "the camel statue",
+      "navigation": {
+        "ordinary_house": false,
+        "can_be_landmark": true,
+        "can_be_destination": true,
+        "can_be_ordinal": true,
+        "entrance_type": "street"
+      },
+      "visual": {
+        "distinctiveness": "high",
+        "main_color": "brown",
+        "features": [
+          "two humps",
+          "long bent neck",
+          "stone plinth"
+        ]
+      }
+    },
+    {
+      "record": {
+        "template_id": "mcvln:local_landmarks/desert/draw_well",
+        "structure_path": "structures/mcvln/local_landmarks/desert/draw_well.nbt",
+        "category": "local_landmarks",
+        "subcategory": "well",
+        "style": "desert",
+        "suitable_environments": [
+          "desert"
+        ],
+        "abandoned": false,
+        "placeable": true,
+        "standalone_candidate": true,
+        "selection_reasons": [
+          "within_48_blocks_per_axis",
+          "path_use:well"
+        ],
+        "allowed_rotations": [
+          0,
+          90,
+          180,
+          270
+        ],
+        "size": [
+          13,
+          11,
+          14
+        ],
+        "volume": 2002,
+        "recorded_block_count": 270,
+        "overwritten_block_count": 0,
+        "block_count": 270,
+        "blocks": {
+          "minecraft:acacia_planks": 49,
+          "minecraft:cauldron": 1,
+          "minecraft:chain": 2,
+          "minecraft:chiseled_sandstone": 22,
+          "minecraft:cut_sandstone": 25,
+          "minecraft:dark_oak_log": 12,
+          "minecraft:dark_oak_planks": 14,
+          "minecraft:jigsaw": 1,
+          "minecraft:lantern": 2,
+          "minecraft:oak_log": 1,
+          "minecraft:sandstone_slab": 22,
+          "minecraft:sea_lantern": 2,
+          "minecraft:smooth_sandstone": 76,
+          "minecraft:spruce_planks": 2,
+          "minecraft:stripped_dark_oak_log": 10,
+          "minecraft:stripped_spruce_log": 8,
+          "minecraft:water": 21
+        },
+        "void_count": 1732,
+        "doors": [],
+        "jigsaws": [
+          {
+            "pos": [
+              6,
+              1,
+              13
+            ],
+            "orientation": "south_up",
+            "name": "minecraft:building_entrance",
+            "pool": "minecraft:empty",
+            "target": "minecraft:empty",
+            "final_state": "minecraft:air"
+          }
+        ],
+        "entrances": [
+          {
+            "pos": [
+              6,
+              1,
+              13
+            ],
+            "door_positions": [],
+            "role": "street_connection",
+            "door_facing": null,
+            "outdoor_facing": "south",
+            "side_connectivity": {},
+            "connector_positions": [
+              [
+                6,
+                1,
+                13
+              ]
+            ]
+          }
+        ],
+        "entrance_status": "street_connected",
+        "ground_level_y": 1,
+        "ground_level_source": "street_connector",
+        "ground_level_evidence": [
+          {
+            "pos": [
+              6,
+              1,
+              13
+            ],
+            "feet_y": 1,
+            "basis": "street_connector"
+          }
+        ],
+        "entity_count": 0,
+        "palette_count": 1,
+        "palette_variants": [
+          {
+            "palette_index": 0,
+            "block_count": 270,
+            "blocks": {
+              "minecraft:acacia_planks": 49,
+              "minecraft:cauldron": 1,
+              "minecraft:chain": 2,
+              "minecraft:chiseled_sandstone": 22,
+              "minecraft:cut_sandstone": 25,
+              "minecraft:dark_oak_log": 12,
+              "minecraft:dark_oak_planks": 14,
+              "minecraft:jigsaw": 1,
+              "minecraft:lantern": 2,
+              "minecraft:oak_log": 1,
+              "minecraft:sandstone_slab": 22,
+              "minecraft:sea_lantern": 2,
+              "minecraft:smooth_sandstone": 76,
+              "minecraft:spruce_planks": 2,
+              "minecraft:stripped_dark_oak_log": 10,
+              "minecraft:stripped_spruce_log": 8,
+              "minecraft:water": 21
+            },
+            "void_count": 1732,
+            "navigation_override": null
+          }
+        ],
+        "name_en": "well",
+        "building_ref": "the well",
+        "worldgen_tier": "special_landmark",
+        "structure_kind": "standalone_landmark",
+        "placement_ground_y": 1,
+        "placement_ground_source": "street_connector",
+        "placement_verified": false,
+        "has_structure_block": false,
+        "has_jigsaw": true,
+        "has_lava": false,
+        "has_water": true,
+        "malformed_final_state_count": 0,
+        "keywords": [
+          "custom",
+          "desert",
+          "draw_well",
+          "local_landmarks",
+          "mcvln",
+          "normal",
+          "special_landmark",
+          "standalone_landmark",
+          "well"
+        ]
+      },
+      "structure_sha256": "6e078d7026bc1b08c7e14f9b6fa6c794dbfec532e53bd0904abfb892fef03396",
+      "navigation_ref": "the well",
+      "navigation": {
+        "ordinary_house": false,
+        "can_be_landmark": true,
+        "can_be_destination": true,
+        "can_be_ordinal": true,
+        "entrance_type": "street"
+      },
+      "visual": {
+        "distinctiveness": "high",
+        "main_color": "sandstone",
+        "features": [
+          "round stone well",
+          "bucket on a rope",
+          "wooden roof"
+        ]
+      }
+    },
+    {
+      "record": {
+        "template_id": "mcvln:local_landmarks/desert/flower_cactus",
+        "structure_path": "structures/mcvln/local_landmarks/desert/flower_cactus.nbt",
+        "category": "local_landmarks",
+        "subcategory": "cactus",
+        "style": "desert",
+        "suitable_environments": [
+          "desert"
+        ],
+        "abandoned": false,
+        "placeable": true,
+        "standalone_candidate": true,
+        "selection_reasons": [
+          "within_48_blocks_per_axis",
+          "path_use:cactus"
+        ],
+        "allowed_rotations": [
+          0,
+          90,
+          180,
+          270
+        ],
+        "size": [
+          17,
+          19,
+          18
+        ],
+        "volume": 5814,
+        "recorded_block_count": 595,
+        "overwritten_block_count": 0,
+        "block_count": 595,
+        "blocks": {
+          "minecraft:coarse_dirt": 37,
+          "minecraft:green_concrete": 32,
+          "minecraft:green_terracotta": 123,
+          "minecraft:green_wool": 40,
+          "minecraft:jigsaw": 1,
+          "minecraft:magenta_wool": 12,
+          "minecraft:orange_terracotta": 23,
+          "minecraft:pink_concrete": 12,
+          "minecraft:pink_wool": 12,
+          "minecraft:red_terracotta": 32,
+          "minecraft:sea_lantern": 2,
+          "minecraft:smooth_sandstone": 63,
+          "minecraft:terracotta": 151,
+          "minecraft:yellow_concrete": 3,
+          "minecraft:yellow_terracotta": 49,
+          "minecraft:yellow_wool": 3
+        },
+        "void_count": 5219,
+        "doors": [],
+        "jigsaws": [
+          {
+            "pos": [
+              8,
+              1,
+              17
+            ],
+            "orientation": "south_up",
+            "name": "minecraft:building_entrance",
+            "pool": "minecraft:empty",
+            "target": "minecraft:empty",
+            "final_state": "minecraft:air"
+          }
+        ],
+        "entrances": [
+          {
+            "pos": [
+              8,
+              1,
+              17
+            ],
+            "door_positions": [],
+            "role": "street_connection",
+            "door_facing": null,
+            "outdoor_facing": "south",
+            "side_connectivity": {},
+            "connector_positions": [
+              [
+                8,
+                1,
+                17
+              ]
+            ]
+          }
+        ],
+        "entrance_status": "street_connected",
+        "ground_level_y": 1,
+        "ground_level_source": "street_connector",
+        "ground_level_evidence": [
+          {
+            "pos": [
+              8,
+              1,
+              17
+            ],
+            "feet_y": 1,
+            "basis": "street_connector"
+          }
+        ],
+        "entity_count": 0,
+        "palette_count": 1,
+        "palette_variants": [
+          {
+            "palette_index": 0,
+            "block_count": 595,
+            "blocks": {
+              "minecraft:coarse_dirt": 37,
+              "minecraft:green_concrete": 32,
+              "minecraft:green_terracotta": 123,
+              "minecraft:green_wool": 40,
+              "minecraft:jigsaw": 1,
+              "minecraft:magenta_wool": 12,
+              "minecraft:orange_terracotta": 23,
+              "minecraft:pink_concrete": 12,
+              "minecraft:pink_wool": 12,
+              "minecraft:red_terracotta": 32,
+              "minecraft:sea_lantern": 2,
+              "minecraft:smooth_sandstone": 63,
+              "minecraft:terracotta": 151,
+              "minecraft:yellow_concrete": 3,
+              "minecraft:yellow_terracotta": 49,
+              "minecraft:yellow_wool": 3
+            },
+            "void_count": 5219,
+            "navigation_override": null
+          }
+        ],
+        "name_en": "flowering cactus in a pot",
+        "building_ref": "the flowering cactus in a pot",
+        "worldgen_tier": "special_landmark",
+        "structure_kind": "standalone_landmark",
+        "placement_ground_y": 1,
+        "placement_ground_source": "street_connector",
+        "placement_verified": false,
+        "has_structure_block": false,
+        "has_jigsaw": true,
+        "has_lava": false,
+        "has_water": false,
+        "malformed_final_state_count": 0,
+        "keywords": [
+          "cactus",
+          "custom",
+          "desert",
+          "flower_cactus",
+          "local_landmarks",
+          "mcvln",
+          "normal",
+          "special_landmark",
+          "standalone_landmark"
+        ]
+      },
+      "structure_sha256": "44d193b573a05340afb6900c47b86f5a22700e1dcfca7aac658ee7c04faf8ba4",
+      "navigation_ref": "the flowering cactus in a pot",
+      "navigation": {
+        "ordinary_house": false,
+        "can_be_landmark": true,
+        "can_be_destination": true,
+        "can_be_ordinal": true,
+        "entrance_type": "street"
+      },
+      "visual": {
+        "distinctiveness": "high",
+        "main_color": "green",
+        "features": [
+          "large clay pot",
+          "raised arms",
+          "pink cactus flowers"
+        ]
+      }
+    },
+    {
+      "record": {
+        "template_id": "mcvln:local_landmarks/snowy/holiday_tree",
+        "structure_path": "structures/mcvln/local_landmarks/snowy/holiday_tree.nbt",
+        "category": "local_landmarks",
+        "subcategory": "tree",
+        "style": "snowy",
+        "suitable_environments": [
+          "snowy"
+        ],
+        "abandoned": false,
+        "placeable": true,
+        "standalone_candidate": true,
+        "selection_reasons": [
+          "within_48_blocks_per_axis",
+          "path_use:tree"
+        ],
+        "allowed_rotations": [
+          0,
+          90,
+          180,
+          270
+        ],
+        "size": [
+          15,
+          22,
+          21
+        ],
+        "volume": 6930,
+        "recorded_block_count": 998,
+        "overwritten_block_count": 0,
+        "block_count": 998,
+        "blocks": {
+          "minecraft:blue_wool": 10,
+          "minecraft:dark_oak_planks": 23,
+          "minecraft:gold_block": 19,
+          "minecraft:green_concrete": 10,
+          "minecraft:jigsaw": 1,
+          "minecraft:light_blue_concrete": 8,
+          "minecraft:magenta_wool": 6,
+          "minecraft:orange_wool": 9,
+          "minecraft:purple_wool": 10,
+          "minecraft:red_concrete": 6,
+          "minecraft:red_wool": 27,
+          "minecraft:sea_lantern": 2,
+          "minecraft:shroomlight": 20,
+          "minecraft:snow": 50,
+          "minecraft:spruce_leaves": 656,
+          "minecraft:spruce_log": 27,
+          "minecraft:spruce_planks": 63,
+          "minecraft:white_wool": 9,
+          "minecraft:yellow_concrete": 10,
+          "minecraft:yellow_wool": 32
+        },
+        "void_count": 5932,
+        "doors": [],
+        "jigsaws": [
+          {
+            "pos": [
+              7,
+              1,
+              20
+            ],
+            "orientation": "south_up",
+            "name": "minecraft:building_entrance",
+            "pool": "minecraft:empty",
+            "target": "minecraft:empty",
+            "final_state": "minecraft:air"
+          }
+        ],
+        "entrances": [
+          {
+            "pos": [
+              7,
+              1,
+              20
+            ],
+            "door_positions": [],
+            "role": "street_connection",
+            "door_facing": null,
+            "outdoor_facing": "south",
+            "side_connectivity": {},
+            "connector_positions": [
+              [
+                7,
+                1,
+                20
+              ]
+            ]
+          }
+        ],
+        "entrance_status": "street_connected",
+        "ground_level_y": 1,
+        "ground_level_source": "street_connector",
+        "ground_level_evidence": [
+          {
+            "pos": [
+              7,
+              1,
+              20
+            ],
+            "feet_y": 1,
+            "basis": "street_connector"
+          }
+        ],
+        "entity_count": 0,
+        "palette_count": 1,
+        "palette_variants": [
+          {
+            "palette_index": 0,
+            "block_count": 998,
+            "blocks": {
+              "minecraft:blue_wool": 10,
+              "minecraft:dark_oak_planks": 23,
+              "minecraft:gold_block": 19,
+              "minecraft:green_concrete": 10,
+              "minecraft:jigsaw": 1,
+              "minecraft:light_blue_concrete": 8,
+              "minecraft:magenta_wool": 6,
+              "minecraft:orange_wool": 9,
+              "minecraft:purple_wool": 10,
+              "minecraft:red_concrete": 6,
+              "minecraft:red_wool": 27,
+              "minecraft:sea_lantern": 2,
+              "minecraft:shroomlight": 20,
+              "minecraft:snow": 50,
+              "minecraft:spruce_leaves": 656,
+              "minecraft:spruce_log": 27,
+              "minecraft:spruce_planks": 63,
+              "minecraft:white_wool": 9,
+              "minecraft:yellow_concrete": 10,
+              "minecraft:yellow_wool": 32
+            },
+            "void_count": 5932,
+            "navigation_override": null
+          }
+        ],
+        "name_en": "Christmas tree",
+        "building_ref": "the Christmas tree",
+        "worldgen_tier": "special_landmark",
+        "structure_kind": "standalone_landmark",
+        "placement_ground_y": 1,
+        "placement_ground_source": "street_connector",
+        "placement_verified": false,
+        "has_structure_block": false,
+        "has_jigsaw": true,
+        "has_lava": false,
+        "has_water": false,
+        "malformed_final_state_count": 0,
+        "keywords": [
+          "custom",
+          "holiday_tree",
+          "local_landmarks",
+          "mcvln",
+          "normal",
+          "snowy",
+          "special_landmark",
+          "standalone_landmark",
+          "tree"
+        ]
+      },
+      "structure_sha256": "117edb265fa7b2647ac1fc415d1cb7f020673e9b614668f2a53091043b5917e9",
+      "navigation_ref": "the Christmas tree",
+      "navigation": {
+        "ordinary_house": false,
+        "can_be_landmark": true,
+        "can_be_destination": true,
+        "can_be_ordinal": true,
+        "entrance_type": "street"
+      },
+      "visual": {
+        "distinctiveness": "high",
+        "main_color": "green",
+        "features": [
+          "star on top",
+          "colored ornaments",
+          "snowy evergreen",
+          "wrapped gifts"
+        ]
+      }
+    },
+    {
+      "record": {
+        "template_id": "mcvln:local_landmarks/desert/hourglass",
+        "structure_path": "structures/mcvln/local_landmarks/desert/hourglass.nbt",
+        "category": "local_landmarks",
+        "subcategory": "hourglass",
+        "style": "desert",
+        "suitable_environments": [
+          "desert"
+        ],
+        "abandoned": false,
+        "placeable": true,
+        "standalone_candidate": true,
+        "selection_reasons": [
+          "within_48_blocks_per_axis",
+          "path_use:hourglass"
+        ],
+        "allowed_rotations": [
+          0,
+          90,
+          180,
+          270
+        ],
+        "size": [
+          13,
+          18,
+          21
+        ],
+        "volume": 4914,
+        "recorded_block_count": 775,
+        "overwritten_block_count": 0,
+        "block_count": 775,
+        "blocks": {
+          "minecraft:chiseled_sandstone": 114,
+          "minecraft:cut_sandstone": 63,
+          "minecraft:dark_oak_log": 8,
+          "minecraft:dark_oak_planks": 95,
+          "minecraft:gold_block": 8,
+          "minecraft:jigsaw": 1,
+          "minecraft:light_blue_stained_glass": 260,
+          "minecraft:sea_lantern": 2,
+          "minecraft:spruce_planks": 64,
+          "minecraft:stripped_spruce_log": 52,
+          "minecraft:yellow_concrete": 9,
+          "minecraft:yellow_concrete_powder": 37,
+          "minecraft:yellow_terracotta": 62
+        },
+        "void_count": 4139,
+        "doors": [],
+        "jigsaws": [
+          {
+            "pos": [
+              6,
+              1,
+              20
+            ],
+            "orientation": "south_up",
+            "name": "minecraft:building_entrance",
+            "pool": "minecraft:empty",
+            "target": "minecraft:empty",
+            "final_state": "minecraft:air"
+          }
+        ],
+        "entrances": [
+          {
+            "pos": [
+              6,
+              1,
+              20
+            ],
+            "door_positions": [],
+            "role": "street_connection",
+            "door_facing": null,
+            "outdoor_facing": "south",
+            "side_connectivity": {},
+            "connector_positions": [
+              [
+                6,
+                1,
+                20
+              ]
+            ]
+          }
+        ],
+        "entrance_status": "street_connected",
+        "ground_level_y": 1,
+        "ground_level_source": "street_connector",
+        "ground_level_evidence": [
+          {
+            "pos": [
+              6,
+              1,
+              20
+            ],
+            "feet_y": 1,
+            "basis": "street_connector"
+          }
+        ],
+        "entity_count": 0,
+        "palette_count": 1,
+        "palette_variants": [
+          {
+            "palette_index": 0,
+            "block_count": 775,
+            "blocks": {
+              "minecraft:chiseled_sandstone": 114,
+              "minecraft:cut_sandstone": 63,
+              "minecraft:dark_oak_log": 8,
+              "minecraft:dark_oak_planks": 95,
+              "minecraft:gold_block": 8,
+              "minecraft:jigsaw": 1,
+              "minecraft:light_blue_stained_glass": 260,
+              "minecraft:sea_lantern": 2,
+              "minecraft:spruce_planks": 64,
+              "minecraft:stripped_spruce_log": 52,
+              "minecraft:yellow_concrete": 9,
+              "minecraft:yellow_concrete_powder": 37,
+              "minecraft:yellow_terracotta": 62
+            },
+            "void_count": 4139,
+            "navigation_override": null
+          }
+        ],
+        "name_en": "giant hourglass",
+        "building_ref": "the giant hourglass",
+        "worldgen_tier": "special_landmark",
+        "structure_kind": "standalone_landmark",
+        "placement_ground_y": 1,
+        "placement_ground_source": "street_connector",
+        "placement_verified": false,
+        "has_structure_block": false,
+        "has_jigsaw": true,
+        "has_lava": false,
+        "has_water": false,
+        "malformed_final_state_count": 0,
+        "keywords": [
+          "custom",
+          "desert",
+          "hourglass",
+          "local_landmarks",
+          "mcvln",
+          "normal",
+          "special_landmark",
+          "standalone_landmark"
+        ]
+      },
+      "structure_sha256": "a6c03a3eab8423fc98cab8a05aa4d5d5d4322f4e9200ba5fab78e419b63e2353",
+      "navigation_ref": "the giant hourglass",
+      "navigation": {
+        "ordinary_house": false,
+        "can_be_landmark": true,
+        "can_be_destination": true,
+        "can_be_ordinal": true,
+        "entrance_type": "street"
+      },
+      "visual": {
+        "distinctiveness": "high",
+        "main_color": "brown",
+        "features": [
+          "glass bulbs",
+          "narrow waist",
+          "falling sand",
+          "timber frame"
+        ]
+      }
+    },
+    {
+      "record": {
+        "template_id": "mcvln:local_landmarks/snowy/ice_arch",
+        "structure_path": "structures/mcvln/local_landmarks/snowy/ice_arch.nbt",
+        "category": "local_landmarks",
+        "subcategory": "archway",
+        "style": "snowy",
+        "suitable_environments": [
+          "snowy"
+        ],
+        "abandoned": false,
+        "placeable": true,
+        "standalone_candidate": true,
+        "selection_reasons": [
+          "within_48_blocks_per_axis",
+          "path_use:archway"
+        ],
+        "allowed_rotations": [
+          0,
+          90,
+          180,
+          270
+        ],
+        "size": [
+          19,
+          15,
+          15
+        ],
+        "volume": 4275,
+        "recorded_block_count": 808,
+        "overwritten_block_count": 0,
+        "block_count": 808,
+        "blocks": {
+          "minecraft:blue_ice": 289,
+          "minecraft:jigsaw": 1,
+          "minecraft:light_blue_stained_glass": 10,
+          "minecraft:packed_ice": 326,
+          "minecraft:polished_diorite": 98,
+          "minecraft:sea_lantern": 7,
+          "minecraft:snow_block": 77
+        },
+        "void_count": 3467,
+        "doors": [],
+        "jigsaws": [
+          {
+            "pos": [
+              9,
+              1,
+              14
+            ],
+            "orientation": "south_up",
+            "name": "minecraft:building_entrance",
+            "pool": "minecraft:empty",
+            "target": "minecraft:empty",
+            "final_state": "minecraft:air"
+          }
+        ],
+        "entrances": [
+          {
+            "pos": [
+              9,
+              1,
+              14
+            ],
+            "door_positions": [],
+            "role": "street_connection",
+            "door_facing": null,
+            "outdoor_facing": "south",
+            "side_connectivity": {},
+            "connector_positions": [
+              [
+                9,
+                1,
+                14
+              ]
+            ]
+          }
+        ],
+        "entrance_status": "street_connected",
+        "ground_level_y": 1,
+        "ground_level_source": "street_connector",
+        "ground_level_evidence": [
+          {
+            "pos": [
+              9,
+              1,
+              14
+            ],
+            "feet_y": 1,
+            "basis": "street_connector"
+          }
+        ],
+        "entity_count": 0,
+        "palette_count": 1,
+        "palette_variants": [
+          {
+            "palette_index": 0,
+            "block_count": 808,
+            "blocks": {
+              "minecraft:blue_ice": 289,
+              "minecraft:jigsaw": 1,
+              "minecraft:light_blue_stained_glass": 10,
+              "minecraft:packed_ice": 326,
+              "minecraft:polished_diorite": 98,
+              "minecraft:sea_lantern": 7,
+              "minecraft:snow_block": 77
+            },
+            "void_count": 3467,
+            "navigation_override": null
+          }
+        ],
+        "name_en": "blue ice arch",
+        "building_ref": "the blue ice arch",
+        "worldgen_tier": "special_landmark",
+        "structure_kind": "standalone_landmark",
+        "placement_ground_y": 1,
+        "placement_ground_source": "street_connector",
+        "placement_verified": false,
+        "has_structure_block": false,
+        "has_jigsaw": true,
+        "has_lava": false,
+        "has_water": false,
+        "malformed_final_state_count": 0,
+        "keywords": [
+          "archway",
+          "custom",
+          "ice_arch",
+          "local_landmarks",
+          "mcvln",
+          "normal",
+          "snowy",
+          "special_landmark",
+          "standalone_landmark"
+        ]
+      },
+      "structure_sha256": "ddfaaa474198986020f7ea8a7a96543d73fb9c45573d7ebe8f0b109608036e21",
+      "navigation_ref": "the blue ice arch",
+      "navigation": {
+        "ordinary_house": false,
+        "can_be_landmark": true,
+        "can_be_destination": true,
+        "can_be_ordinal": true,
+        "entrance_type": "street"
+      },
+      "visual": {
+        "distinctiveness": "high",
+        "main_color": "blue",
+        "features": [
+          "pointed ice arch",
+          "crystal pillars",
+          "hanging icicles"
+        ]
+      }
+    },
+    {
+      "record": {
+        "template_id": "mcvln:local_landmarks/snowy/rescue_lodge",
+        "structure_path": "structures/mcvln/local_landmarks/snowy/rescue_lodge.nbt",
+        "category": "local_landmarks",
+        "subcategory": "rescue_lodge",
+        "style": "snowy",
+        "suitable_environments": [
+          "snowy"
+        ],
+        "abandoned": false,
+        "placeable": true,
+        "standalone_candidate": true,
+        "selection_reasons": [
+          "within_48_blocks_per_axis",
+          "path_use:rescue_lodge"
+        ],
+        "allowed_rotations": [
+          0,
+          90,
+          180,
+          270
+        ],
+        "size": [
+          19,
+          16,
+          22
+        ],
+        "volume": 6688,
+        "recorded_block_count": 1614,
+        "overwritten_block_count": 0,
+        "block_count": 1614,
+        "blocks": {
+          "minecraft:bricks": 28,
+          "minecraft:dark_oak_planks": 38,
+          "minecraft:jigsaw": 1,
+          "minecraft:lantern": 2,
+          "minecraft:light_blue_stained_glass": 24,
+          "minecraft:polished_blackstone": 4,
+          "minecraft:red_concrete": 652,
+          "minecraft:red_terracotta": 36,
+          "minecraft:sea_lantern": 2,
+          "minecraft:snow": 14,
+          "minecraft:snow_block": 243,
+          "minecraft:spruce_fence": 6,
+          "minecraft:spruce_planks": 480,
+          "minecraft:stripped_spruce_log": 48,
+          "minecraft:white_concrete": 36
+        },
+        "void_count": 5074,
+        "doors": [],
+        "jigsaws": [
+          {
+            "pos": [
+              9,
+              1,
+              21
+            ],
+            "orientation": "south_up",
+            "name": "minecraft:building_entrance",
+            "pool": "minecraft:empty",
+            "target": "minecraft:empty",
+            "final_state": "minecraft:air"
+          }
+        ],
+        "entrances": [
+          {
+            "pos": [
+              9,
+              1,
+              21
+            ],
+            "door_positions": [],
+            "role": "street_connection",
+            "door_facing": null,
+            "outdoor_facing": "south",
+            "side_connectivity": {},
+            "connector_positions": [
+              [
+                9,
+                1,
+                21
+              ]
+            ]
+          }
+        ],
+        "entrance_status": "street_connected",
+        "ground_level_y": 1,
+        "ground_level_source": "street_connector",
+        "ground_level_evidence": [
+          {
+            "pos": [
+              9,
+              1,
+              21
+            ],
+            "feet_y": 1,
+            "basis": "street_connector"
+          }
+        ],
+        "entity_count": 0,
+        "palette_count": 1,
+        "palette_variants": [
+          {
+            "palette_index": 0,
+            "block_count": 1614,
+            "blocks": {
+              "minecraft:bricks": 28,
+              "minecraft:dark_oak_planks": 38,
+              "minecraft:jigsaw": 1,
+              "minecraft:lantern": 2,
+              "minecraft:light_blue_stained_glass": 24,
+              "minecraft:polished_blackstone": 4,
+              "minecraft:red_concrete": 652,
+              "minecraft:red_terracotta": 36,
+              "minecraft:sea_lantern": 2,
+              "minecraft:snow": 14,
+              "minecraft:snow_block": 243,
+              "minecraft:spruce_fence": 6,
+              "minecraft:spruce_planks": 480,
+              "minecraft:stripped_spruce_log": 48,
+              "minecraft:white_concrete": 36
+            },
+            "void_count": 5074,
+            "navigation_override": null
+          }
+        ],
+        "name_en": "red lodge with a white cross",
+        "building_ref": "the red lodge with a white cross",
+        "worldgen_tier": "special_landmark",
+        "structure_kind": "standalone_landmark",
+        "placement_ground_y": 1,
+        "placement_ground_source": "street_connector",
+        "placement_verified": false,
+        "has_structure_block": false,
+        "has_jigsaw": true,
+        "has_lava": false,
+        "has_water": false,
+        "malformed_final_state_count": 0,
+        "keywords": [
+          "custom",
+          "local_landmarks",
+          "mcvln",
+          "normal",
+          "rescue_lodge",
+          "snowy",
+          "special_landmark",
+          "standalone_landmark"
+        ]
+      },
+      "structure_sha256": "10f07712f9a030fd9ae7c9b64a584091640d735dc165de6ee90f37a12532b7d1",
+      "navigation_ref": "the red lodge with a white cross",
+      "navigation": {
+        "ordinary_house": false,
+        "can_be_landmark": true,
+        "can_be_destination": true,
+        "can_be_ordinal": true,
+        "entrance_type": "street"
+      },
+      "visual": {
+        "distinctiveness": "high",
+        "main_color": "red",
+        "features": [
+          "white cross",
+          "red walls",
+          "steep snowy roof"
+        ]
+      }
+    },
+    {
+      "record": {
+        "template_id": "mcvln:local_landmarks/snowy/ski_gondolas",
+        "structure_path": "structures/mcvln/local_landmarks/snowy/ski_gondolas.nbt",
+        "category": "local_landmarks",
+        "subcategory": "transport",
+        "style": "snowy",
+        "suitable_environments": [
+          "snowy"
+        ],
+        "abandoned": false,
+        "placeable": true,
+        "standalone_candidate": true,
+        "selection_reasons": [
+          "within_48_blocks_per_axis",
+          "path_use:transport"
+        ],
+        "allowed_rotations": [
+          0,
+          90,
+          180,
+          270
+        ],
+        "size": [
+          27,
+          17,
+          18
+        ],
+        "volume": 8262,
+        "recorded_block_count": 798,
+        "overwritten_block_count": 0,
+        "block_count": 798,
+        "blocks": {
+          "minecraft:black_concrete": 58,
+          "minecraft:chain": 50,
+          "minecraft:gray_concrete": 4,
+          "minecraft:gray_stained_glass": 16,
+          "minecraft:iron_block": 26,
+          "minecraft:jigsaw": 1,
+          "minecraft:light_blue_stained_glass": 76,
+          "minecraft:polished_andesite": 134,
+          "minecraft:polished_blackstone": 90,
+          "minecraft:red_concrete": 97,
+          "minecraft:sea_lantern": 6,
+          "minecraft:snow_block": 18,
+          "minecraft:stone_bricks": 93,
+          "minecraft:white_concrete": 28,
+          "minecraft:yellow_concrete": 101
+        },
+        "void_count": 7464,
+        "doors": [],
+        "jigsaws": [
+          {
+            "pos": [
+              13,
+              1,
+              17
+            ],
+            "orientation": "south_up",
+            "name": "minecraft:building_entrance",
+            "pool": "minecraft:empty",
+            "target": "minecraft:empty",
+            "final_state": "minecraft:air"
+          }
+        ],
+        "entrances": [
+          {
+            "pos": [
+              13,
+              1,
+              17
+            ],
+            "door_positions": [],
+            "role": "street_connection",
+            "door_facing": null,
+            "outdoor_facing": "south",
+            "side_connectivity": {},
+            "connector_positions": [
+              [
+                13,
+                1,
+                17
+              ]
+            ]
+          }
+        ],
+        "entrance_status": "street_connected",
+        "ground_level_y": 1,
+        "ground_level_source": "street_connector",
+        "ground_level_evidence": [
+          {
+            "pos": [
+              13,
+              1,
+              17
+            ],
+            "feet_y": 1,
+            "basis": "street_connector"
+          }
+        ],
+        "entity_count": 0,
+        "palette_count": 1,
+        "palette_variants": [
+          {
+            "palette_index": 0,
+            "block_count": 798,
+            "blocks": {
+              "minecraft:black_concrete": 58,
+              "minecraft:chain": 50,
+              "minecraft:gray_concrete": 4,
+              "minecraft:gray_stained_glass": 16,
+              "minecraft:iron_block": 26,
+              "minecraft:jigsaw": 1,
+              "minecraft:light_blue_stained_glass": 76,
+              "minecraft:polished_andesite": 134,
+              "minecraft:polished_blackstone": 90,
+              "minecraft:red_concrete": 97,
+              "minecraft:sea_lantern": 6,
+              "minecraft:snow_block": 18,
+              "minecraft:stone_bricks": 93,
+              "minecraft:white_concrete": 28,
+              "minecraft:yellow_concrete": 101
+            },
+            "void_count": 7464,
+            "navigation_override": null
+          }
+        ],
+        "name_en": "pair of cable cars",
+        "building_ref": "the pair of cable cars",
+        "worldgen_tier": "special_landmark",
+        "structure_kind": "standalone_landmark",
+        "placement_ground_y": 1,
+        "placement_ground_source": "street_connector",
+        "placement_verified": false,
+        "has_structure_block": false,
+        "has_jigsaw": true,
+        "has_lava": false,
+        "has_water": false,
+        "malformed_final_state_count": 0,
+        "keywords": [
+          "custom",
+          "local_landmarks",
+          "mcvln",
+          "normal",
+          "ski_gondolas",
+          "snowy",
+          "special_landmark",
+          "standalone_landmark",
+          "transport"
+        ]
+      },
+      "structure_sha256": "c3ba7f3cd685239a41c0e5124e36aa4515e31c6d6c204c9822eba8f3e38f35d3",
+      "navigation_ref": "the pair of cable cars",
+      "navigation": {
+        "ordinary_house": false,
+        "can_be_landmark": true,
+        "can_be_destination": true,
+        "can_be_ordinal": true,
+        "entrance_type": "street"
+      },
+      "visual": {
+        "distinctiveness": "high",
+        "main_color": "red",
+        "features": [
+          "red and yellow hanging cabins",
+          "overhead cables",
+          "steel towers"
+        ]
+      }
+    },
+    {
+      "record": {
+        "template_id": "mcvln:local_landmarks/snowy/snowman",
+        "structure_path": "structures/mcvln/local_landmarks/snowy/snowman.nbt",
+        "category": "local_landmarks",
+        "subcategory": "statue",
+        "style": "snowy",
+        "suitable_environments": [
+          "snowy"
+        ],
+        "abandoned": false,
+        "placeable": true,
+        "standalone_candidate": true,
+        "selection_reasons": [
+          "within_48_blocks_per_axis",
+          "path_use:statue"
+        ],
+        "allowed_rotations": [
+          0,
+          90,
+          180,
+          270
+        ],
+        "size": [
+          19,
+          20,
+          20
+        ],
+        "volume": 7600,
+        "recorded_block_count": 774,
+        "overwritten_block_count": 0,
+        "block_count": 774,
+        "blocks": {
+          "minecraft:black_concrete": 44,
+          "minecraft:black_wool": 49,
+          "minecraft:coal_block": 3,
+          "minecraft:dark_oak_log": 26,
+          "minecraft:gold_block": 1,
+          "minecraft:jigsaw": 1,
+          "minecraft:orange_concrete": 2,
+          "minecraft:orange_wool": 1,
+          "minecraft:packed_ice": 27,
+          "minecraft:pink_concrete": 2,
+          "minecraft:polished_diorite": 77,
+          "minecraft:red_concrete": 63,
+          "minecraft:red_wool": 23,
+          "minecraft:sea_lantern": 2,
+          "minecraft:snow_block": 451,
+          "minecraft:yellow_wool": 2
+        },
+        "void_count": 6826,
+        "doors": [],
+        "jigsaws": [
+          {
+            "pos": [
+              9,
+              1,
+              19
+            ],
+            "orientation": "south_up",
+            "name": "minecraft:building_entrance",
+            "pool": "minecraft:empty",
+            "target": "minecraft:empty",
+            "final_state": "minecraft:air"
+          }
+        ],
+        "entrances": [
+          {
+            "pos": [
+              9,
+              1,
+              19
+            ],
+            "door_positions": [],
+            "role": "street_connection",
+            "door_facing": null,
+            "outdoor_facing": "south",
+            "side_connectivity": {},
+            "connector_positions": [
+              [
+                9,
+                1,
+                19
+              ]
+            ]
+          }
+        ],
+        "entrance_status": "street_connected",
+        "ground_level_y": 1,
+        "ground_level_source": "street_connector",
+        "ground_level_evidence": [
+          {
+            "pos": [
+              9,
+              1,
+              19
+            ],
+            "feet_y": 1,
+            "basis": "street_connector"
+          }
+        ],
+        "entity_count": 0,
+        "palette_count": 1,
+        "palette_variants": [
+          {
+            "palette_index": 0,
+            "block_count": 774,
+            "blocks": {
+              "minecraft:black_concrete": 44,
+              "minecraft:black_wool": 49,
+              "minecraft:coal_block": 3,
+              "minecraft:dark_oak_log": 26,
+              "minecraft:gold_block": 1,
+              "minecraft:jigsaw": 1,
+              "minecraft:orange_concrete": 2,
+              "minecraft:orange_wool": 1,
+              "minecraft:packed_ice": 27,
+              "minecraft:pink_concrete": 2,
+              "minecraft:polished_diorite": 77,
+              "minecraft:red_concrete": 63,
+              "minecraft:red_wool": 23,
+              "minecraft:sea_lantern": 2,
+              "minecraft:snow_block": 451,
+              "minecraft:yellow_wool": 2
+            },
+            "void_count": 6826,
+            "navigation_override": null
+          }
+        ],
+        "name_en": "snowman",
+        "building_ref": "the snowman",
+        "worldgen_tier": "special_landmark",
+        "structure_kind": "standalone_landmark",
+        "placement_ground_y": 1,
+        "placement_ground_source": "street_connector",
+        "placement_verified": false,
+        "has_structure_block": false,
+        "has_jigsaw": true,
+        "has_lava": false,
+        "has_water": false,
+        "malformed_final_state_count": 0,
+        "keywords": [
+          "custom",
+          "local_landmarks",
+          "mcvln",
+          "normal",
+          "snowman",
+          "snowy",
+          "special_landmark",
+          "standalone_landmark",
+          "statue"
+        ]
+      },
+      "structure_sha256": "38a011f60077bac803af1e154f5134a68a44a91014cab3cb0ba93347a452bb78",
+      "navigation_ref": "the snowman",
+      "navigation": {
+        "ordinary_house": false,
+        "can_be_landmark": true,
+        "can_be_destination": true,
+        "can_be_ordinal": true,
+        "entrance_type": "street"
+      },
+      "visual": {
+        "distinctiveness": "high",
+        "main_color": "white",
+        "features": [
+          "black top hat",
+          "orange nose",
+          "red scarf",
+          "branch arms"
+        ]
+      }
+    },
+    {
+      "record": {
+        "template_id": "mcvln:local_landmarks/desert/step_pyramid",
+        "structure_path": "structures/mcvln/local_landmarks/desert/step_pyramid.nbt",
+        "category": "local_landmarks",
+        "subcategory": "pyramid",
+        "style": "desert",
+        "suitable_environments": [
+          "desert"
+        ],
+        "abandoned": false,
+        "placeable": true,
+        "standalone_candidate": true,
+        "selection_reasons": [
+          "within_48_blocks_per_axis",
+          "path_use:pyramid"
+        ],
+        "allowed_rotations": [
+          0,
+          90,
+          180,
+          270
+        ],
+        "size": [
+          23,
+          13,
+          27
+        ],
+        "volume": 8073,
+        "recorded_block_count": 2320,
+        "overwritten_block_count": 0,
+        "block_count": 2320,
+        "blocks": {
+          "minecraft:chiseled_sandstone": 25,
+          "minecraft:cut_sandstone": 774,
+          "minecraft:gold_block": 12,
+          "minecraft:jigsaw": 1,
+          "minecraft:polished_blackstone": 6,
+          "minecraft:red_sandstone": 17,
+          "minecraft:sandstone": 926,
+          "minecraft:sea_lantern": 2,
+          "minecraft:smooth_sandstone": 557
+        },
+        "void_count": 5753,
+        "doors": [],
+        "jigsaws": [
+          {
+            "pos": [
+              11,
+              1,
+              26
+            ],
+            "orientation": "south_up",
+            "name": "minecraft:building_entrance",
+            "pool": "minecraft:empty",
+            "target": "minecraft:empty",
+            "final_state": "minecraft:air"
+          }
+        ],
+        "entrances": [
+          {
+            "pos": [
+              11,
+              1,
+              26
+            ],
+            "door_positions": [],
+            "role": "street_connection",
+            "door_facing": null,
+            "outdoor_facing": "south",
+            "side_connectivity": {},
+            "connector_positions": [
+              [
+                11,
+                1,
+                26
+              ]
+            ]
+          }
+        ],
+        "entrance_status": "street_connected",
+        "ground_level_y": 1,
+        "ground_level_source": "street_connector",
+        "ground_level_evidence": [
+          {
+            "pos": [
+              11,
+              1,
+              26
+            ],
+            "feet_y": 1,
+            "basis": "street_connector"
+          }
+        ],
+        "entity_count": 0,
+        "palette_count": 1,
+        "palette_variants": [
+          {
+            "palette_index": 0,
+            "block_count": 2320,
+            "blocks": {
+              "minecraft:chiseled_sandstone": 25,
+              "minecraft:cut_sandstone": 774,
+              "minecraft:gold_block": 12,
+              "minecraft:jigsaw": 1,
+              "minecraft:polished_blackstone": 6,
+              "minecraft:red_sandstone": 17,
+              "minecraft:sandstone": 926,
+              "minecraft:sea_lantern": 2,
+              "minecraft:smooth_sandstone": 557
+            },
+            "void_count": 5753,
+            "navigation_override": null
+          }
+        ],
+        "name_en": "sandstone pyramid",
+        "building_ref": "the sandstone pyramid",
+        "worldgen_tier": "special_landmark",
+        "structure_kind": "standalone_landmark",
+        "placement_ground_y": 1,
+        "placement_ground_source": "street_connector",
+        "placement_verified": false,
+        "has_structure_block": false,
+        "has_jigsaw": true,
+        "has_lava": false,
+        "has_water": false,
+        "malformed_final_state_count": 0,
+        "keywords": [
+          "custom",
+          "desert",
+          "local_landmarks",
+          "mcvln",
+          "normal",
+          "pyramid",
+          "special_landmark",
+          "standalone_landmark",
+          "step_pyramid"
+        ]
+      },
+      "structure_sha256": "8d5cf98f1f883fcff7cdea2f9915679367d979867b76ba3709ed29d45ba72ca4",
+      "navigation_ref": "the sandstone pyramid",
+      "navigation": {
+        "ordinary_house": false,
+        "can_be_landmark": true,
+        "can_be_destination": true,
+        "can_be_ordinal": true,
+        "entrance_type": "street"
+      },
+      "visual": {
+        "distinctiveness": "high",
+        "main_color": "sandstone",
+        "features": [
+          "stepped square pyramid",
+          "gold capstone",
+          "dark doorway"
+        ]
+      }
+    },
+    {
+      "record": {
+        "template_id": "mcvln:local_landmarks/desert/striped_bazaar",
+        "structure_path": "structures/mcvln/local_landmarks/desert/striped_bazaar.nbt",
+        "category": "local_landmarks",
+        "subcategory": "market",
+        "style": "desert",
+        "suitable_environments": [
+          "desert"
+        ],
+        "abandoned": false,
+        "placeable": true,
+        "standalone_candidate": true,
+        "selection_reasons": [
+          "within_48_blocks_per_axis",
+          "path_use:market"
+        ],
+        "allowed_rotations": [
+          0,
+          90,
+          180,
+          270
+        ],
+        "size": [
+          17,
+          12,
+          16
+        ],
+        "volume": 3264,
+        "recorded_block_count": 475,
+        "overwritten_block_count": 0,
+        "block_count": 475,
+        "blocks": {
+          "minecraft:barrel": 11,
+          "minecraft:chain": 2,
+          "minecraft:dark_oak_log": 20,
+          "minecraft:dark_oak_planks": 6,
+          "minecraft:gold_block": 4,
+          "minecraft:hay_block": 3,
+          "minecraft:jigsaw": 1,
+          "minecraft:lantern": 2,
+          "minecraft:melon": 7,
+          "minecraft:orange_terracotta": 46,
+          "minecraft:pumpkin": 4,
+          "minecraft:red_terracotta": 57,
+          "minecraft:red_wool": 119,
+          "minecraft:sea_lantern": 2,
+          "minecraft:spruce_planks": 68,
+          "minecraft:white_wool": 123
+        },
+        "void_count": 2789,
+        "doors": [],
+        "jigsaws": [
+          {
+            "pos": [
+              8,
+              1,
+              15
+            ],
+            "orientation": "south_up",
+            "name": "minecraft:building_entrance",
+            "pool": "minecraft:empty",
+            "target": "minecraft:empty",
+            "final_state": "minecraft:air"
+          }
+        ],
+        "entrances": [
+          {
+            "pos": [
+              8,
+              1,
+              15
+            ],
+            "door_positions": [],
+            "role": "street_connection",
+            "door_facing": null,
+            "outdoor_facing": "south",
+            "side_connectivity": {},
+            "connector_positions": [
+              [
+                8,
+                1,
+                15
+              ]
+            ]
+          }
+        ],
+        "entrance_status": "street_connected",
+        "ground_level_y": 1,
+        "ground_level_source": "street_connector",
+        "ground_level_evidence": [
+          {
+            "pos": [
+              8,
+              1,
+              15
+            ],
+            "feet_y": 1,
+            "basis": "street_connector"
+          }
+        ],
+        "entity_count": 0,
+        "palette_count": 1,
+        "palette_variants": [
+          {
+            "palette_index": 0,
+            "block_count": 475,
+            "blocks": {
+              "minecraft:barrel": 11,
+              "minecraft:chain": 2,
+              "minecraft:dark_oak_log": 20,
+              "minecraft:dark_oak_planks": 6,
+              "minecraft:gold_block": 4,
+              "minecraft:hay_block": 3,
+              "minecraft:jigsaw": 1,
+              "minecraft:lantern": 2,
+              "minecraft:melon": 7,
+              "minecraft:orange_terracotta": 46,
+              "minecraft:pumpkin": 4,
+              "minecraft:red_terracotta": 57,
+              "minecraft:red_wool": 119,
+              "minecraft:sea_lantern": 2,
+              "minecraft:spruce_planks": 68,
+              "minecraft:white_wool": 123
+            },
+            "void_count": 2789,
+            "navigation_override": null
+          }
+        ],
+        "name_en": "red-and-white market stall",
+        "building_ref": "the red-and-white market stall",
+        "worldgen_tier": "special_landmark",
+        "structure_kind": "standalone_landmark",
+        "placement_ground_y": 1,
+        "placement_ground_source": "street_connector",
+        "placement_verified": false,
+        "has_structure_block": false,
+        "has_jigsaw": true,
+        "has_lava": false,
+        "has_water": false,
+        "malformed_final_state_count": 0,
+        "keywords": [
+          "custom",
+          "desert",
+          "local_landmarks",
+          "market",
+          "mcvln",
+          "normal",
+          "special_landmark",
+          "standalone_landmark",
+          "striped_bazaar"
+        ]
+      },
+      "structure_sha256": "d5698cbd67cf6a05a36439e8e0231ea9354dfa85216de568dbb18d3ba1dcfa74",
+      "navigation_ref": "the red-and-white market stall",
+      "navigation": {
+        "ordinary_house": false,
+        "can_be_landmark": true,
+        "can_be_destination": true,
+        "can_be_ordinal": true,
+        "entrance_type": "street"
+      },
+      "visual": {
+        "distinctiveness": "high",
+        "main_color": "red",
+        "features": [
+          "red and white striped canopy",
+          "fruit stall",
+          "produce crates"
+        ]
+      }
+    }
+  ]
+}

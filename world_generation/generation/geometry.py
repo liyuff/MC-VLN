@@ -36,6 +36,8 @@ def layout_chunk_bounds(buildings, roads, margin):
     """Smallest inclusive XZ chunk rectangle containing the layout and its margin."""
     boxes = [b["footprint_xz"] for b in buildings]
     boxes.extend(s["bbox_xz"] for s in roads["segments"])
+    if "bridge" in roads:
+        boxes.append(roads["bridge"]["bbox_xz"])
     if not boxes:
         raise ValueError("cannot size a world without buildings or roads")
     # Both box endpoints are occupied. Floor division also handles negative positions.

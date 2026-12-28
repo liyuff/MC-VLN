@@ -11,8 +11,8 @@ from utils.config import DATASET_ROOT, DEFAULT_OUTPUT
 from obstacles import plan_obstacles
 from .anvil_exporter import write_world
 from .canvas import build_canvas
-from .dynamic_sites import plan_dynamic
-from .interactions import place_interactions, plan_interactions
+from .dynamic_sites import plan_installations
+from .interactions import place_interactions
 from .layout import layout
 from .manifest_exporter import write_manifest
 from .sampler import sample
@@ -44,19 +44,29 @@ def generate_world(spec: WorldSpec) -> dict:
     if not (spec.library / "structures").is_dir():
         raise ValueError(f"missing structures directory in {spec.library}")
     records = json.loads((spec.library / "worldgen_templates.json").read_text(encoding="utf-8"))
+    if spec.landmark_set == "expanded":
+        from catalog import landmark_records
+        records = landmark_records(spec, records)
     metadata = json.loads((spec.library / "metadata.json").read_text(encoding="utf-8"))
     if metadata["minecraft_version"] != "1.16.5":
         raise ValueError("world generation requires a Minecraft 1.16.5 library")
     rng = random.Random(spec.seed)
     topology, theme, picks = sample(spec, records, rng)
     buildings, roads, spawn = layout(spec, topology, picks, rng)
-    plan_obstacles(spec, roads, buildings)
-    gates = plan_interactions(spec.seed, spec.interaction_types, spec.button_side, buildings, roads,
-                              max_trigger_distance=spec.max_trigger_distance)
+    if spec.bridge_mode == "stream":
+        from .bridge import with_bridge
+        roads, gates, dynamic = with_bridge(spec, buildings, roads, spawn)
+    else:
+        plan_obstacles(spec, roads, buildings)
     canvas = build_canvas(spec, buildings, roads, records)
+    if spec.bridge_mode == "off":
+        bounds = dict(min=canvas.origin, max=[a+b-1 for a,b in zip(canvas.origin, canvas.grid.shape)])
+        gates, dynamic = plan_installations(spec.seed, buildings, roads, spawn, bounds, spec.interaction_types,
+                                            spec.button_side, spec.dynamic_types, spec.max_trigger_distance)
     place_interactions(canvas, gates)
-    bounds = dict(min=canvas.origin, max=[a+b-1 for a,b in zip(canvas.origin, canvas.grid.shape)])
-    dynamic = plan_dynamic(spec.seed, spec.dynamic_types, buildings, roads, gates, spawn, bounds)
+    if spec.terrain != "flat" or spec.bridge_mode != "off":
+        from .terrain import apply_terrain
+        apply_terrain(canvas, spec, buildings, roads, spawn, gates, dynamic)
 
     target.parent.mkdir(parents=True, exist_ok=True)
     work = target.parent / f".mc-map-build-{target.name}-{uuid4().hex}"

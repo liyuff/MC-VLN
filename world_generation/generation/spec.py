@@ -66,6 +66,11 @@ class WorldSpec:
     ordinal_mode: str = "off"
     ordinal_template: str | None = None
     ordinal_count: int | None = None
+    block_layout: str = "regular"
+    terrain: str = "flat"
+    landmark_set: str = "classic"
+    junction_mode: str = "standard"
+    bridge_mode: str = "off"
 
     def __post_init__(self):
         self.style = canonical_style(self.style)
@@ -150,6 +155,20 @@ class WorldSpec:
             raise ValueError("ordinal_count must be between 2 and building_count")
         if self.building_count > 60:
             raise ValueError("quota exceeds the 60-building limit")
+        if self.block_layout not in ("regular", "irregular", "ring"):
+            raise ValueError("invalid block_layout")
+        if self.block_layout != "regular" and (self.topology != "plaza_grid" or self.building_count < 26):
+            raise ValueError(f"{self.block_layout} blocks require plaza_grid with at least 26 buildings")
+        if self.terrain not in ("flat", "gentle", "rolling"):
+            raise ValueError("invalid terrain")
+        if self.landmark_set not in ("classic", "expanded"):
+            raise ValueError("invalid landmark_set")
+        if self.junction_mode not in ("standard", "y"):
+            raise ValueError("invalid junction_mode")
+        if self.junction_mode == "y" and (self.topology != "plaza_grid" or self.max_diagonal_roads < 2):
+            raise ValueError("Y junctions require plaza_grid and at least two diagonal links")
+        if self.bridge_mode not in ("off", "stream"):
+            raise ValueError("invalid bridge_mode")
         if type(self.safe_lava) is not bool or type(self.overwrite) is not bool:
             raise ValueError("safe_lava and overwrite must be booleans")
         if self.safe_lava and self.obstacle_mode in ("lava", "gaps"):
@@ -180,6 +199,16 @@ def add_generate_args(parser):
                       help="世界种子，省略时每次随机生成，实际值写入 manifest.json")
     opts.add_argument("--topology", choices=(*TOPOLOGIES, "auto"), default=argparse.SUPPRESS,
                       help="默认 plaza_grid（网格），可选 multi_cluster（多聚落）或 auto（按种子选择）")
+    opts.add_argument("--block-layout", choices=("regular", "irregular", "ring"), default=argparse.SUPPRESS,
+                      help="irregular 错开部分路口并改变街区宽度，ring 使用环路和连接道路，需至少 26 栋建筑")
+    opts.add_argument("--terrain", choices=("flat", "gentle", "rolling"), default=argparse.SUPPRESS,
+                      help="flat 保留平地，gentle 使用缓坡，rolling 沿路形成起伏")
+    opts.add_argument("--landmark-set", choices=("classic", "expanded"), default=argparse.SUPPRESS,
+                      help="classic 保留原版，expanded 加入扩展地标")
+    opts.add_argument("--junction-mode", choices=("standard", "y"), default=argparse.SUPPRESS,
+                      help="y 增加左右各 45 度的 Y 形分叉")
+    opts.add_argument("--bridge-mode", choices=("off", "stream"), default=argparse.SUPPRESS,
+                      help="stream 增加跨水桥梁，默认关闭")
     opts.add_argument("--theme", choices=(*THEMES, "auto"), default=argparse.SUPPRESS,
                       help="选择普通、废弃建筑或地标模式，所有模式均使用单一建筑风格")
     opts.add_argument("--style", type=canonical_style, choices=STYLES, default=argparse.SUPPRESS,

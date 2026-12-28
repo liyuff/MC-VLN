@@ -13,6 +13,8 @@ RADIUS = {"rising_pillar": 1, "rising_gate": 2, "pendulum": 4, "minecart": 6}
 def _candidates(kind, buildings, roads, gates, spawn, bounds):
     reserved = [*roads.get("obstacles", ()), *gates]
     excluded = {o["road_segment_id"] for o in reserved}
+    if "bridge" in roads:
+        excluded.add(roads["bridge"]["road_segment_id"])
     points = [pt for o in reserved for pt in (o["center"], o.get("trigger")) if pt]
     nodes = [spawn, *(node["world_pos"] for node in roads["nodes"])]
     radius = RADIUS[kind]
@@ -30,6 +32,8 @@ def _candidates(kind, buildings, roads, gates, spawn, bounds):
             if any(dist(pos, p) < NODE_GAP for p in nodes) or any(dist(pos, p) < SPACING for p in points):
                 continue
             box = dict(min=[x-rx,z-rz], max=[x+rx,z+rz])
+            if "bridge" in roads and overlaps(box, roads["bridge"]["bbox_xz"]):
+                continue
             if any(box["min"][n] < bounds["min"][2*n] or box["max"][n] > bounds["max"][2*n] for n in (0,1)):
                 continue
             if any(overlaps(box, bld["footprint_xz"]) for bld in buildings):
@@ -72,6 +76,32 @@ def plan_dynamic(seed, types, buildings, roads, gates, spawn, bounds):
                            road_segment_id=s["segment_id"], period_ticks=period,
                            initial_phase=rng.randrange(period)))
     return result
+
+
+def plan_installations(seed, buildings, roads, spawn, bounds, gate_types, side, dynamic_types,
+                       max_trigger_distance, **gate_options):
+    """Retain the seeded plan when feasible. Reserve scarce crossing sites on failure."""
+    from .interactions import plan_interactions
+
+    def gates_for(crossings=()):
+        return plan_interactions(seed, gate_types, side, buildings, roads,
+                                 max_trigger_distance, crossings=crossings, **gate_options)
+
+    def crossings_for(gates):
+        return plan_dynamic(seed, dynamic_types, buildings, roads, gates, spawn, bounds)
+
+    gates = gates_for()
+    try:
+        dynamic = crossings_for(gates)
+    except ValueError:
+        if not gates or not dynamic_types:
+            raise
+        # A gate can use a short street, but e.g. a minecart needs six
+        # clear blocks on either side. Keep every requested type and all
+        # clearance checks when replanning the gates around these sites.
+        gates = gates_for(crossings_for(()))
+        dynamic = crossings_for(gates)
+    return gates, dynamic
 
 
 def fixture_commands(ob):

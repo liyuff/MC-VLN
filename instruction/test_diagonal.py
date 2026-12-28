@@ -52,6 +52,24 @@ class DiagonalTests(unittest.TestCase):
                 self.assertEqual(result["length_blocks"], 2*self.route["length_blocks"])
                 self.assertEqual(result["num_steps"], 36)
 
+    def test_landmark_precedes_an_uninterrupted_diagonal_maneuver(self):
+        self.manifest["buildings"] = [
+            dict(instance_id="tower", building_ref="the brick water tower",
+                 footprint_xz=[4, -5, 7, -2], entrances=[])]
+        for mode in ("anchor", "natural"):
+            cfg = replace(self.config, granularity=mode)
+            row = generate_from_data(self.manifest, self.route, cfg).routes[0]
+            old = generate_from_data(self.manifest, self.route, replace(cfg, variant_version=1)).routes[0]
+            self.assertEqual(row["events"], old["events"])
+            for current, previous in zip(row["instructions"], old["instructions"], strict=True):
+                a, b = current["sentences"][0], previous["sentences"][0]
+                self.assertEqual(a["event_span"], b["event_span"])
+                self.assertEqual(a["path_span"], b["path_span"])
+                self.assertEqual(a["slots"]["direction"], "right")
+                self.assertIn("the brick water tower on your left", a["text"])
+                self.assertRegex(a["text"], r"on your left, (bear|turn slightly) right onto the diagonal road\.$")
+                self.assertIn("on your left onto the diagonal road.", b["text"])
+
     def test_sharp_turn_or_wrong_angle_must_fail(self):
         record = generate_from_data(self.manifest, self.route, self.config).routes[0]
         turn = next(e for e in record["events"] if e["type"] == "JUNCTION")

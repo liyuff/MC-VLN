@@ -42,19 +42,22 @@ from typing import Any, Dict, Iterable, List, Mapping, Optional, Tuple, Union
 from urllib.parse import quote
 
 from .config import InstructionConfig
+from .connectors import AmbiguousConnector
 from .batches import prepare_revision, protect_published_file
 from .decisions import LandmarkDecisions, unmet_requirement
-from .events import extract_events
+from .events import extract_events, with_shared_anchors
 from .language import load_templates, render_variants
-from .obstacles import _spoken, add_obstacle_hints, validate_obstacles
-from .return_to_start import add_return_cue
-from .planner import build_planner, merge_straights
+from .obstacles import _spoken, validate_obstacles
+from .planner import build_planner
+from .variants import diversify_wording, finish_wording
+from .paired import PAIRED_TEMPLATES
 from .landmarks import sentence_mentions
 from .road_choices import plan_road_choices
 from .validation import check_record, check_route
 
 from common.interactions import validate_interactions
 from common.world_context import WorldContext
+from world_generation.clearance import endpoint_issue
 from route_generation.dynamic import validate_dynamic
 
 
@@ -258,8 +261,17 @@ class _InstructionBatch:
             raise ValueError("Ordinal mode does not match this map. Generate a matching world first.")
         self.decisions = None
         settings = config.to_dict()
+        if (config.feature_version == 2 and settings["landmark_mode"] in ("auto", "voxel")
+                and any(b.get("template_id") in PAIRED_TEMPLATES for b in self.scene.buildings.values())):
+            settings["visibility"]["feature_version"] = 2
+        self.visibility_settings = settings["visibility"]
         version = "v2" if settings["landmark_mode"] == "legacy" else None
         self.library = load_templates(config.templates_path, version=version) if templates is None else templates
+        if config.variant_version == 1 and "DIAGONAL_ENTER_BY" in self.library.get("edge_templates", {}):
+            # A caller can share one template library between archive and new runs.
+            patterns = dict(self.library["edge_templates"])
+            del patterns["DIAGONAL_ENTER_BY"]
+            self.library = dict(self.library, edge_templates=patterns)
         self.planner = build_planner(self.scene, self.manifest, settings, legacy,
                                      cache_ratios=cache_ratios, world=self.world)
         if self.scene.ordinal_mode == "on" and (not self.planner or self.planner.visibility is None):
@@ -276,7 +288,13 @@ class _InstructionBatch:
         library, planner = self.library, self.planner
         difficulty = config.instruction_difficulty
         try:
+            if config.connector_turn_version == 2:
+                route = with_shared_anchors(route, anchor_records)
             check_route(route, anchor_records, scene)
+            if config.connector_turn_version == 2 and planner and planner.visibility is not None:
+                reason = endpoint_issue(route, planner.visibility.blocked_approaches)
+                if reason:
+                    raise _LandmarkShortfall(world_id, route_id, reason, 0)
             validate_obstacles(route, self.world.obstacles)
             validate_dynamic(route, manifest)
             if route.get("interactions") or manifest.get("interactions"):
@@ -287,11 +305,16 @@ class _InstructionBatch:
             entrance_stops = "ARRIVE_IN_FRONT" in library.get("edge_templates", {}) and not config.return_to_start
             events = extract_events(route, scene, anchors=anchor_records, legacy=self.legacy, planned=planned,
                                     turn_relations=library["template_version"] in ("v3", "v4"),
-                                    entrance_stops=entrance_stops)
+                                    entrance_stops=entrance_stops,
+                                    connector_turns=config.connector_turn_version == 2)
             if scene.ordinal_mode == "on" and not planned:
                 raise ValueError("ordinal_mode=on requires a planned route with anchor edges")
             if planned:
                 planner.plan(route, events)
+                for turn in events:
+                    if (turn.type == "CONNECTOR_TURN" and turn.slots["connector"] == "leave"
+                            and turn.metadata.get("landmark", {}).get("status") != "selected"):
+                        raise _LandmarkShortfall(world_id, route_id, "unidentified_entrance_turn", 0)
                 if scene.ordinal_mode == "on" and not any(
                         e.metadata.get("building_ordinal") and e.metadata["landmark"]["status"] == "selected"
                         for e in events):
@@ -316,6 +339,8 @@ class _InstructionBatch:
                 num_variants=settings["num_variants"],
                 combine_probability=settings["combine_probability"],
             )
+        except AmbiguousConnector as error:
+            raise _LandmarkShortfall(world_id, route_id, "ambiguous_entrance_connector", 0) from error
         except _LandmarkShortfall:
             raise
         except Exception as error:
@@ -340,15 +365,18 @@ class _InstructionBatch:
                 for variant in record["instructions"]:
                     variant["instruction_difficulty"] = difficulty
                     variant["road_relation_counts"] = dict(choice_counts)
-            if config.return_to_start:
-                add_return_cue(route, record)
-            add_obstacle_hints(route, record, config, planned=planned)
-            if config.granularity in ("natural", "decision"):
-                merge_straights(route, record, scene=scene if config.granularity == "natural" else None)
+            finish_wording(route, record, config, planned, scene)
+            bridge_span = None
+            if config.wording_set == "expanded":
+                from .wording import expand_wording
+                bridge_span = expand_wording(route, record, config.seed, scene,
+                                             bridge=(manifest.get("road_network") or {}).get("bridge"))
+            elif planned and config.variant_version == 2 and len(variants) > 1:
+                diversify_wording(route, record, config, scene, events, library)
             if planned:
                 for variant in record["instructions"]:
                     variant["landmark_planning"] = dict(
-                        mode=settings["landmark_mode"], **settings["visibility"])
+                        mode=settings["landmark_mode"], **self.visibility_settings)
                     for sentence in variant["sentences"]:
                         window = record["events"][slice(*sentence["event_span"])]
                         sentence["landmark_mentions"] = sentence_mentions(window)
@@ -363,7 +391,8 @@ class _InstructionBatch:
                     self.decisions = LandmarkDecisions(scene, planner)
                 for variant in record["instructions"]:
                     crossings = _spoken(route, variant.get("obstacle_hint"), variant.get("interaction_hint", "off"))
-                    counts = self.decisions.measure(route, events, variant["sentences"], crossings=crossings)
+                    counts = self.decisions.measure(route, events, variant["sentences"],
+                                                    crossings=crossings, bridge_span=bridge_span)
                     reason = unmet_requirement(counts, route["landmark_requirements"])
                     if reason:
                         raise _LandmarkShortfall(world_id, route_id, reason, variant["variant_id"], counts)

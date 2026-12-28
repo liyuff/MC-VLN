@@ -130,7 +130,7 @@ def verify_profile(routes_path, instructions_path, manifest, routes, document, *
     else:
         levels = plan["levels"]
         defaults = dict(return_to_start=False, obstacle_hint="off", interaction_hint="explicit",
-                        hint_probability=0.5)
+                        hint_probability=0.5, wording_set="classic")
         for key, value in plan["instruction"].items():
             if settings.get(key, defaults.get(key)) != value:
                 raise ValueError(f"Difficulty batch: {key} disagrees with generation_report.json")

@@ -66,7 +66,8 @@ def add_return_cue(route, record):
     for variant in record["instructions"]:
         sentences = variant["sentences"]
         last = sentences[-1]
-        if len(sentences) != len(route["edge_distances"]) or last["path_span"][1] != mid:
+        turns = sum(e["type"] == "CONNECTOR_TURN" for e in events)
+        if len(sentences) != len(route["edge_distances"]) + turns or last["path_span"][1] != mid:
             raise ValueError("Expected one outbound sentence per anchor interval.")
         text, slots = _approach(arrival, last)
         start = last["char_span"][0]

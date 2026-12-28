@@ -11,6 +11,28 @@
 
 每条路线生成完整英文导航指令 `text`，`sentences` 记录每段提示覆盖的路线与事件区间。
 
+## 选择英文表达
+
+默认 `--wording-set classic` 沿用原有英文。选用 `expanded` 时，同一条路线的版本按以下顺序循环。要一次得到三种表达，请设置 `--num-variants 3`。
+
+| variant_id | wording_style | 已选定左侧棕榈树、到达之前右转时的示例 |
+|---|---|---|
+| 0 | `concise` 简洁 | Turn right just before you reach the palm trees on your left. |
+| 1 | `natural` 自然 | Just before you reach the palm trees on your left, turn right. |
+| 2 | `grounded` 地标与空间关系 | Look for the palm trees on your left and turn right just before you reach them. |
+
+```bash
+python -m instruction --map-dir dataset/.staging/maps/map_42 --wording-set expanded --num-variants 3 --seed 42 --output-dir instructions_expanded
+python -m instruction --map-dir dataset/.staging/maps/map_42 --output-dir instructions_expanded --verify-only
+```
+
+- `--granularity` 决定怎样划分提示区间，`--wording-set` 决定怎么说。同一路线的简洁版和详细版沿用相同的地标、方向、动作和可见性要求。自然版可以连接两个相邻转向，字幕仍按原来的区间切换。
+- 地标版只使用已选定的线索。序数从当前直行段起点按同侧同模板计数。询问离地标最近的道路时不直接说左右，只有已排除直行道路时才会提示忽略它。
+- 单调变化的真实高度可以触发上坡或下坡提示。只有从干道进入带标记的双臂 45° 分叉时才报 Y 形路口，反向合流不报。
+- 过桥提示只在去程出现一次。路线必须沿标注路段从一岸走到另一岸，经过路边的步行桥、从桥上出发或只走一段都不算。合并直行和路口提示按实际经过的顺序描述桥、已选地标与路口。连续数支路时两岸合计，例如 `Keep going straight past the next two side roads on your left, crossing the bridge after the first one.` 地图生成器会将障碍物和门安排在其他路段。自定义路线若把独立障碍动作与过桥放进同一提示，优先保留障碍动作。
+- `--return-to-start` 始终保留一个完整的返程提示，要求沿原路返回并在起点停下。仅当全程坡向明确时才提示返程坡向，不列出中间动作。
+- 扩展版的 `config.wording_set` 和各版本的 `wording_style` 随文件保存。复验按保存的设置重放，缺少 `wording_set` 的历史文件按 `classic` 处理。自定义道路名中的复合动作、门口衔接、部分停车连句和长计数直行仍可沿用原句。极短路线的可用表达不足时检查 `duplicate_of`。
+
 ## 难度批次的指令版本
 
 使用 `python -m difficulty` 生成的完整批次保留原始路线、指令与报告。再次生成指令时，默认写到该批次的 `instruction_versions/version_000001/`，按次递增。原始指令仍是默认采集和复验的对象。显式指定独立 `--output-dir` 时以指定目录为准。普通路线批次沿用已有行为。
@@ -60,6 +82,14 @@ python -m instruction --map-dir dataset/.staging/maps/map_42 --verify-only
 
 普通主路路口、直行、序数地标、按地标选路和门前停靠要求沿用原规则。新批次使用 `config.spur_turn_version = 2`，复验缺少此字段的批次时仍使用旧措辞。
 
+### 门口与道路之间的转向
+
+新批次使用 `config.connector_turn_version = 2`。一条路网边可能先从门口通向主路，转弯后才到路口。例如从 (4, 7) 向西走 4 格，再向北走 7 格到十字路口，第一句为 “Walk to the road and turn right onto it.”，覆盖 `[0, 4]`。第二句才说明如何通过十字路口，覆盖 `[4, 11]`。
+
+`anchor` 和 `natural` 都保留这个边界。它只增加一个口述区间，不增加岔路、道路编号或选路计数。往返任务仍然只提示一次原路返回。转出道路时，只有转弯前能唯一指认目标建筑才点名。转向不清、目标无法确认、起点或终点与实心方块相交时，难度生成器按原预算尝试其他路线，原因见 `ambiguous_entrance_connector`、`unidentified_entrance_turn`、`blocked_entrance_start` 和 `blocked_entrance_goal`。
+
+复验缺少版本字段的历史指令时沿用旧规则。计划重新录制时，先用新版生成指令并验证。若旧起点或终点存在碰撞，请在同一地图上重新采样路线。
+
 ## 指令粒度和地标
 
 单独生成指令时，默认 `--granularity anchor` 按相邻特征点分段。第二种模式 `--granularity natural` 用本地规则组织英文，不调用语言模型。联合生成时，指令难度 Easy、Medium 默认使用 `anchor`，Hard 默认使用 `natural`。可显式切换，两种模式使用相同的导航事件、选路约束和提示开关。
@@ -90,6 +120,12 @@ python -m instruction --map-dir dataset/.staging/maps/map_42 --output-dir compar
 带 `landmark_requirements` 的路线默认要求去程至少 2 处地标决策，其中至少 1 处靠建筑区分同向转弯路口。指令生成重新计算每个语言版本的 `landmark_counts`，不直接采用路线预估。只有实际说出所选地标的转向句才算地标决策。对建筑选路，还需确认去掉建筑后只剩转向动作。内置的 “Turn left by the church.” 在前方另有左转路口、教堂只对应当前路口时符合条件。明确写出路口序号、距离或无法确认的自定义措辞不计入建筑选路。这里检查路网与指令能否区分转向位置，不能据此推断模型实际使用了哪条线索。
 
 体素模式还要求转向前有足够长的连续可见区间。仅语义模式只能核对路网、建筑位置和指令措辞。未记录下限的历史路线沿用原规则。
+
+### 同一画面里的成对地标
+
+新批次的 `config.feature_version=2`。含双门楼、双石塔、双冷却塔或双瀑布模板的体素地图，会把 `feature_version=2` 写入 `landmark_planning`，供录制核验使用。除整栋建筑通过可见性检查外，左右两个部分也要在同一观察中达到可见比例。按三者中的最低比例判断，继续使用原有的连续可见距离。双瀑布只检查高于地面的两股水流，公用水池不计入。建筑旋转后，按旋转后的长轴确定两部分。
+
+门楼互相遮挡时，可以改用明确的路口形状。若缺少该地标后选路决策数或终点可见性不达标，继续按原预算重采。旧指令与旧实录缺少版本字段时，仍按整栋建筑重放。用于新数据时，应重新生成指令并检查录制画面。
 
 ### 指令验收后的自动补采
 
@@ -130,7 +166,7 @@ python -m instruction --map-dir dataset/.staging/maps/map_42 --seed 42 --return-
 
 对应的 Python 参数是 `InstructionConfig(..., return_to_start=True)`。结果单独写入所选批次的 `instructions/return_to_start.json`，保留普通的 `instructions/instructions.json` 和原始单程参考路线。此模式使用路线生成器提供的锚点和区间长度。
 
-去程使用选定的粒度。最后一段引导到折返点，取消原先的停步要求。整个返程只给模型一句英文提示。
+去程使用选定的粒度。最后一段引导到折返点，取消原先的停步要求。整个返程只给模型一句英文提示。下例使用默认的 `classic`。
 
 > Turn around and retrace your steps to the starting point, then stop.
 
@@ -337,6 +373,7 @@ result.save()
 | --- | --- |
 | `FOLLOW` | 沿道路前进，`metadata.position` 为 `start` 或 `continue`。 |
 | `JUNCTION` | 记录节点方向及 `slots.junction_kind`，含 `bend`、`crossroads`、`t_junction` 等。 |
+| `CONNECTOR_TURN` | 门口接路转向。`slots.connector` 为 `join` 或 `leave`，`slots.direction` 为 `left` 或 `right`。 |
 | `PASS_BUILDING` | 行进中经过建筑；起终点建筑不生成 PASS，每栋建筑最多一次。 |
 | `BYPASS`、`JUMP` | 去程绕行或跳跃，提示关闭时仍保留对齐事件。 |
 | `ARRIVE` | 到达终点，目标类别记录在 `metadata.goal_kind`。 |
@@ -350,6 +387,12 @@ FOLLOW 填充点事件之间的区间。建筑“经过”使用前后关系和�
 模板库 v4 在单程路线的建筑入口处使用 `ARRIVE_IN_FRONT`，例如 “Stop right in front of the entrance to the brick building.” 有门位置记录的支路和已铺到建筑入口的支路也按入口处理。虚拟朝向、普通道路连接点和独立地标的铺装不作为入口依据。终点坐标保持不变。往返任务到达折返点后原路返回，只在起点停止。自定义模板可通过 `edge_templates.ARRIVE_IN_FRONT` 提供自己的句式，`{goal_ref}` 已包含入口和建筑名称。未提供该组时沿用原有到达模板。
 
 从 v3 开始，模板库用转弯前的行进方向判断地标位置。把地标占地的四角投影到来路方向，转弯点在占地前时用 “just before you reach”，在占地后时用 “just after you pass”，与占地并排时用 “when you are alongside”。地标在更早的路径点就已通过时，沿用 “Go past …, then …”。仅凭入口或中心点不判定前后。整块占地都在来路同一侧时才能补充该侧，例如 “Turn right just before you reach the striped sun umbrella on your left.”
+
+扩展地标的非序数转弯提示使用 `landmark_body_xz`。这个范围只覆盖地面以上的模型，入口前的空地可能更长。例如经过右手雪人几格才到丁字路口，指令会说 “Pass the snowman on your right. At the next T-junction, turn left.” 序数计数、沿街入口和缺少该字段的历史地图仍按原有规则处理。
+
+沿来路方向与主体的间隔超过 6 格时，英文仅用 “before” 或 “after”，省去 “just”。若沿同一条直路走下去还有符合相同转向和前后关系的岔口，包括通往入口的支路，该候选记为 `ambiguous_turn`，改选其他地标或使用路口提示。路线仍须满足原有的地标决策数和难度要求。
+
+从其他街道转入一排扩展地标时，计数仍从转角开始。可见性校验从转角后的第一个路径点开始，以免把旋转尚未完成时的正前方视角算入连续可见距离。直接在这条街上起步时可使用起始画面。正式录制仍需用 `python -m dataset_tools verify 采集目录 --audit` 按真实相机位置核对计数全程。
 
 这些关系保存在相关 `PASS_BUILDING` 事件的 `slots.turn_relation` 和 `slots.turn_side`。转弯句保留原有地标名称和事件编号，`TURN_BY` 通过 `{turn_locator}` 引用完整位置短语。`anchor` 和 `natural` 共用此规则。复验按文件中的模板版本还原原句。带序数的房屋指称已包含侧向信息，例如 “Make a left turn when you are alongside the third house on your left.”。复验 v2 文件时仍用旧版的 “by the third house on your left” 表述。
 
@@ -371,7 +414,7 @@ FOLLOW 填充点事件之间的区间。建筑“经过”使用前后关系和�
 
 ## 6. 分段与模板选择
 
-按 `edge_distances` 的累积步数切分区间。默认 `anchor` 为每段生成一句，`natural` 检查可合并的连续区间，再根据地标、路形和上下文组织措辞。缺少步数时，anchor 可根据有序 `anchor_ids` 及锚点的 `route_index` 或位置定位区间。相邻区间共享边界坐标，边界上的路口和建筑事件只归入到达该点的区间。
+按 `edge_distances` 的累积步数和 `CONNECTOR_TURN` 的位置切分口述区间。`metadata.edge_index` 对应区间序号，查原始路网边时应使用 `path_span` 和累计步数。默认 `anchor` 为每段生成一句，`natural` 检查可合并的连续区间，再根据地标、路形和上下文组织措辞。缺少步数时，anchor 可根据有序 `anchor_ids` 及锚点的 `route_index` 或位置定位区间。相邻区间共享边界坐标，边界上的路口和建筑事件只归入到达该点的区间。
 
 每个区间保留全部原始事件并标记从 0 开始的 `metadata.edge_index`。每个区间最多选取一个有具体称呼的沿途地标，优先使用靠近区间终点的地标，例如 “Turn left just before you reach the farm on your right.”。地标和障碍按路径下标排序。合并后的 `STRAIGHT_RUN` 可以覆盖多个地标，`event_ids`、`event_span` 和 `path_span` 覆盖全部原始区间，`char_span` 以最终文本为准。
 
@@ -380,7 +423,9 @@ FOLLOW 填充点事件之间的区间。建筑“经过”使用前后关系和�
 省略种子时，配置对象生成一次实际种子并记录在输出中。
 
 每条 instruction 内，按模板组及当前候选 ID 集合维护独立洗牌队列；队列取完后再洗牌。
-不同轮次、不同候选集合或不同版本之间允许重复，不保证所有版本文本互不相同。
+新批次 `config.variant_version=2` 在完成障碍提示、往返和自然合句后，按同一路线逐份检查最终文本，比较时忽略大小写、空格和标点差异。已有的独特措辞保留，重复的版本使用独立的确定性随机序列，最多再选 12 次。替换必须保留原地标、动作、事件、方向、序数和每句路径区间。成功换句时记录 `wording_attempt`。有效措辞不足时，保留路线与请求的份数，用 `duplicate_of` 指向先前的 `variant_id`，统计独特指令时请排除这些重复项。
+
+带地标的斜路入口将参照条件放到句首，转向和道路名称连在一起。例如 “When you are alongside the brick water tower on your right, turn slightly left onto the diagonal road.” 自定义模板可以提供 `DIAGONAL_ENTER_BY`，使用 `{locator}` 和 `{direction}`。未提供该组时使用 `DIAGONAL_ENTER`。缺少版本字段的历史批次保留原先措辞和重复情况。
 
 对于锚点路线，随机种子和版本只影响措辞。没有 `edge_distances` 和可用的有序锚点序列时，沿用旧版相邻事件组合逻辑。
 

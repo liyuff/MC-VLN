@@ -12,6 +12,7 @@ from . import (InstructionConfig, InstructionGenerationError, generate_from_data
 from .events import extract_events
 from .obstacles import _NAMES, check_obstacle_hints
 from .return_to_start import RETURN_CUE, return_route
+from common.interactions import encounters, reference_path, validate_interactions
 
 
 class ObstacleInstructions(unittest.TestCase):
@@ -358,3 +359,167 @@ class ObstacleInstructions(unittest.TestCase):
                 replace(self.config, hint_probability=p)
         with self.assertRaises(ValueError):
             replace(self.config, obstacle_hint="unknown")
+        with self.assertRaises(ValueError):
+            replace(self.config, interaction_hint="unknown")
+
+    def _doors(self, *, keep_jump=False):
+        # Travel east, then north. The outbound button is on the right.
+        gates = [dict(interaction_id="g1", kind="button", center=[16, 5, 0], axis="x",
+                      buttons=[[15, 6, 1], [17, 6, 1]])]
+        self.route["obstacles"] = self.route["obstacles"][1:] if keep_jump else []
+        roads = self.manifest["road_network"]
+        roads["obstacles"] = roads["obstacles"][1:] if keep_jump else []
+        roads["obstacle_mode"] = "jump" if keep_jump else "none"
+        if not keep_jump:
+            gates.append(dict(interaction_id="g2", kind="pressure_plate", center=[32, 5, -16],
+                              axis="z", trigger=[34, 5, -13]))
+        self.manifest["interactions"] = gates
+        self.route["interactions"] = encounters(self.route, gates)
+        if not keep_jump:
+            self.route["reference_path_world"] = reference_path(self.route["path_world"], self.route["interactions"])
+
+    def _remote_controls(self, side):
+        self._doors()
+        lever, plate = self.manifest["interactions"]
+        lever.pop("buttons")
+        lever.update(kind="lever", trigger=[13 + side, 6, 2 * side])
+        plate["trigger"] = [32 + 2 * side, 5, -13 - side]
+        self.route["interactions"] = encounters(self.route, [lever, plate])
+        self.route["reference_path_world"] = reference_path(self.route["path_world"], self.route["interactions"])
+
+    def test_remote_trigger_location_changes_only_the_execution_reference(self):
+        for hint, granularity in product(("explicit", "partial", "off", "mixed"), ("anchor", "decision")):
+            cfg = replace(self.config, interaction_hint=hint, granularity=granularity, return_to_start=True)
+            self._remote_controls(1)
+            shown = generate_from_data(self.manifest, self.route, cfg).routes[0]
+            source = self.route["reference_path_world"]
+            self._remote_controls(-1)
+            record = generate_from_data(self.manifest, self.route, cfg).routes[0]
+            self.assertEqual(shown, record)
+            self.assertNotRegex(json.dumps(record), "trigger|branch_index|reference_path_world|visit")
+            reference = self.route["reference_path_world"]
+            self.assertNotEqual(source, reference)
+            expanded = return_route(self.route, record)
+            self.assertEqual(expanded["reference_path_world"], reference + reference[-2::-1])
+            self.assertEqual(expanded["num_steps"], 128)
+            validate_interactions(expanded, self.manifest)
+            points = [e for e in record["events"] if e["type"] == "INTERACT"]
+            self.assertEqual([e["route_index"] for e in points], [16, 48])
+            self.assertEqual([e["slots"] for e in points], [{"kind": "lever"}, {"kind": "pressure_plate"}])
+            for variant in record["instructions"]:
+                level = variant["interaction_hint"]
+                text = variant["text"].lower()
+                self.assertNotIn("in front of", text)
+                self.assertEqual(text.count("door"), 0 if level == "off" else 2)
+                for action in ("flip the lever", "step on the pressure plate"):
+                    prompt = f"find and {action} to open the iron door, then walk through it"
+                    self.assertEqual(text.count(prompt), int(level == "explicit"))
+                if level != "explicit":
+                    self.assertNotRegex(text, "lever|pressure plate")
+                self.assertEqual(variant["sentences"][-1]["text"], RETURN_CUE)
+                check_obstacle_hints(expanded, variant, events=record["events"])
+
+    def test_remote_control_metadata_and_locator_tampering(self):
+        self._remote_controls(1)
+        record = generate_from_data(self.manifest, self.route, self.config).routes[0]
+        variant = record["instructions"][0]
+        for field in ("slots", "metadata", "source_ids", None):
+            events = deepcopy(record["events"])
+            point = next(e for e in events if e["type"] == "INTERACT")
+            (point[field] if field else point)["trigger"] = [9, 6, 4]
+            with self.assertRaisesRegex(ValueError, "Interaction event"):
+                check_obstacle_hints(self.route, variant, events=events)
+        for change in ("Look to your left. ", "Walk five blocks. ", "By the farm, "):
+            bad = deepcopy(variant)
+            bad["sentences"][0]["text"] = change + bad["sentences"][0]["text"]
+            bad["text"] = " ".join(s["text"] for s in bad["sentences"])
+            with self.assertRaisesRegex(ValueError, "Wrong interaction hint"):
+                check_obstacle_hints(self.route, bad, events=record["events"])
+        self.route["reference_path_world"] = self.route["path_world"]
+        with self.assertRaises(InstructionGenerationError):
+            generate_from_data(self.manifest, self.route, self.config)
+
+    def test_interactions_preserve_landmark_order_and_return_cue(self):
+        self._doors()
+        self.manifest["buildings"] = [
+            dict(instance_id="farm", subcategory="farm", center=[9, 5, -2]),
+            dict(instance_id="pen", subcategory="animal_pen", center=[34, 5, -23]),
+        ]
+        original = deepcopy(self.route)
+        for granularity in ("anchor", "decision"):
+            cfg = replace(self.config, granularity=granularity, return_to_start=True)
+            record = generate_from_data(self.manifest, self.route, cfg).routes[0]
+            self.assertEqual(record["interaction_hint"], "explicit")
+            events = [e for e in record["events"] if e["type"] == "INTERACT"]
+            self.assertEqual([e["route_index"] for e in events], [16, 48])
+            expanded = return_route(self.route, record)
+            self.assertEqual(self.route, original)
+            validate_interactions(expanded, self.manifest)
+            self.assertEqual([g["path_index"] for g in expanded["interactions"]], [16, 48, 80, 112])
+            self.assertEqual(expanded["interactions"][-1]["side"], "left")
+            self.assertEqual(expanded["interactions"][-1]["button"], [17, 6, 1])
+            for variant in record["instructions"]:
+                first, second, back = variant["sentences"]
+                self.assertLess(first["text"].index("the farm"), first["text"].index("button on your right"))
+                self.assertLess(second["text"].index("pressure plate"), second["text"].index("the animal pen"))
+                self.assertEqual(back["text"], RETURN_CUE)
+                check_obstacle_hints(expanded, variant, events=record["events"])
+                bad = deepcopy(variant)
+                sentence = bad["sentences"][0]
+                sentence["text"] = sentence["text"].replace("button on your right", "button on your left")
+                bad["text"] = " ".join(s["text"] for s in bad["sentences"])
+                with self.assertRaisesRegex(ValueError, "Wrong interaction hint"):
+                    check_obstacle_hints(expanded, bad, events=record["events"])
+
+    def test_independent_door_and_obstacle_levels(self):
+        self._doors(keep_jump=True)
+        gate = self.manifest["interactions"][0]
+        gate.update(kind="wooden_door")
+        gate.pop("buttons")
+        self.route["interactions"] = encounters(self.route, [gate])
+        baseline = None
+        for obstacle in ("on", "off"):
+            for level in ("explicit", "partial", "off"):
+                cfg = replace(self.config, obstacle_hint=obstacle, interaction_hint=level)
+                record = generate_from_data(self.manifest, self.route, cfg).routes[0]
+                if baseline is None:
+                    baseline = record["events"]
+                self.assertEqual(record["events"], baseline)
+                for variant in record["instructions"]:
+                    text = variant["text"].lower()
+                    self.assertEqual("right-click" in text, level == "explicit")
+                    self.assertEqual("go through the door" in text, level == "partial")
+                    self.assertEqual("door" in text, level != "off")
+                    self.assertEqual("jump over" in text, obstacle == "on")
+                    self.assertEqual(variant["interaction_hint"], level)
+        bad = deepcopy(variant)
+        bad["sentences"][0]["text"] += " Press the button."
+        bad["text"] = " ".join(s["text"] for s in bad["sentences"])
+        with self.assertRaisesRegex(ValueError, "Wrong interaction hint"):
+            check_obstacle_hints(self.route, bad, events=baseline)
+
+    def test_mixed_door_hints_replay_without_overwriting_other_prompts(self):
+        self._doors()
+        routes = [dict(self.route, route_id=str(i)) for i in range(18)]
+        cfg = replace(self.config, interaction_hint="mixed")
+        result = generate_from_data(self.manifest, routes, cfg)
+        levels = {r["route_id"]: r["interaction_hint"] for r in result.routes}
+        self.assertEqual(set(levels.values()), {"off", "partial", "explicit"})
+        reversed_batch = generate_from_data(self.manifest, routes[::-1], replace(cfg, num_variants=1))
+        self.assertEqual(levels, {r["route_id"]: r["interaction_hint"] for r in reversed_batch.routes})
+        for variant in result.instructions:
+            self.assertEqual(variant["interaction_hint"], levels[variant["route_id"]])
+        cfg.routes_path.parent.mkdir(parents=True)
+        cfg.routes_path.write_text(json.dumps([self.route]), encoding="utf-8")
+        cfg.manifest_path.write_text(json.dumps(self.manifest), encoding="utf-8")
+        outputs = []
+        for level in ("explicit", "partial", "off", "mixed"):
+            config = replace(cfg, interaction_hint=level, output_dir=cfg.map_dir / level)
+            generate_instructions(config)
+            outputs.append(config)
+        for config in outputs:
+            replay = replace(config, interaction_hint="off", seed=123)
+            self.assertEqual(verify_instructions(replay)["num_instructions"], 3)
+        self.route["interactions"][0]["side"] = "left"
+        with self.assertRaises(InstructionGenerationError):
+            generate_from_data(self.manifest, self.route, cfg)

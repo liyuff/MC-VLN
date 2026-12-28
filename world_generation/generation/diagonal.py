@@ -41,6 +41,10 @@ def _candidates(roads, buildings, rng):
             verge.update(_rectangle({"min": [i-1 for i in box["min"]],
                                       "max": [i+1 for i in box["max"]]}))
     for s in roads["segments"]:
+        if s["axis"] == "diag":
+            # Do not cut a fork approach, touch a fork arm or create a fourth exit.
+            occupied.update((x+i, z+j) for x, z in s["cells_xz"] for i in range(-6, 7) for j in range(-6, 7))
+            continue
         if s["kind"] != "main":
             occupied.update(_rectangle(s["bbox_xz"]))
             continue
@@ -132,5 +136,10 @@ def add_diagonals(roads, buildings, seed, limit=MAX_DIAGONAL_ROADS):
                                 from_node=start["node_id"], to_node=end["node_id"],
                                 centerline=[u, v], bbox_xz=road_box(u[::2], v[::2], seg["axis"], 3)))
     roads.update(geometry="diagonal", segments=updated + new)
+    for node in nodes:
+        if node.get("junction_type") == "y_fork":
+            i = node["node_id"]
+            stem, = (s for s in updated if s["axis"] != "diag" and i in (s["from_node"], s["to_node"]))
+            node["stem_node"] = stem["from_node"] if stem["to_node"] == i else stem["to_node"]
     return True
 

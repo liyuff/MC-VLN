@@ -1,8 +1,34 @@
 # MC-VLN 五维难度
 
+## 可选地标、街区与地形
+
+在项目根目录运行。下面两次生成分别要求每条去程在 Y 形路口选择分支、穿过水渠上的桥。地图目录应分别使用新路径。
+
+```sh
+python -m difficulty --map-dir demo/snow_fork --seed 95304 --style snowy --difficulty easy --route-difficulty medium --terrain rolling --block-layout irregular --junction-mode y --bridge-mode stream --require-feature fork --num-routes 4 --num-variants 3 --granularity natural --wording-set expanded --landmark-set expanded
+python -m difficulty --map-dir demo/desert_bridge --seed 95307 --style desert --difficulty easy --route-difficulty medium --terrain gentle --block-layout irregular --junction-mode y --bridge-mode stream --require-feature bridge --num-routes 4 --num-variants 3 --granularity natural --wording-set expanded --landmark-set expanded
+```
+
+各选项可以独立启用。去掉新参数即可回到原有默认配置。可先加 `--plan-only` 核对参数。
+
+| 参数 | 默认值 | 可选行为 |
+| --- | --- | --- |
+| `--landmark-set` | `classic` | `expanded` 增加雪地与沙漠各 6 个候选。每张图按种子采样，不能保证某个地标一定出现 |
+| `--wording-set` | `classic` | `expanded` 增加英文句式和沿路提示。配合 `--num-variants 3`、`--granularity natural` 查看三版表达 |
+| `--terrain` | `flat` | `gentle` 缓坡或 `rolling` 起伏，路面按半格变化 |
+| `--block-layout` | `regular` | `irregular` 使用不等长街段和错开的交叉口，`ring` 使用多层环路和连接街 |
+| `--junction-mode` | `standard` | `y` 在主街加入对称的两个斜向分支，反方向经过为合流 |
+| `--bridge-mode` | `off` | `stream` 保留一段道路作为跨水渠石桥 |
+| `--topology` | `plaza_grid` | `multi_cluster` 使用多中心布局，要求经典街区、标准路口、Easy 或 Medium 路线 |
+| `--require-feature` | 省略 | 三选一。`slope` 要求去程在桥段之外有高度变化，`fork` 要求从主干进入 Y 形分支，`bridge` 要求过桥 |
+
+地图中有特定设施时，普通路线仍可绕开它。`--require-feature` 需同时开启对应模式。`fork` 需要 Medium 或 Hard 的路线难度，Easy 环境可以单独搭配 `--route-difficulty medium`。`generation_report.json` 的 `difficulty.routes[].features` 记录去程最低和最高站立高度、扣除桥段后的累计升降、选择分支次数和是否过桥。默认平面规则街区沿用旧报告格式。
+
+指定大体量地标的精确序数、交互或必经条件会减少可选路线。数量不足时检查报告里的拒绝原因，或使用 `--reserve-seeds` 逐张尝试备用地图。复用旧世界时保持地图参数不变。英文句式可另选，复验时读取该批指令记录的设置。扩展地标与采样说明见[地图生成](../world_generation/README.md)，英文与可见性规则见[指令模块](../instruction/README.md)。
+
 ## 同模板建筑序数
 
-`--ordinal-mode off` 是默认值，场景保留 301 个候选模板。启用 `--ordinal-mode on` 时排除 176 个普通房屋模板，先选择能重复计数的建筑，再布置同模板、同配色、同朝向的一排实例。配额和风格仍然生效。重复目标有优先权，环境难度里的模板复用比例仍是目标值，实际比例见 `generation_report.json`。
+`--ordinal-mode off` 是默认值，经典库保留 301 个候选模板。启用 `--ordinal-mode on` 时排除 176 个普通房屋模板，先选择能重复计数的建筑，再布置同模板、同配色、同朝向的一排实例。配额和风格仍然生效。重复目标有优先权，环境难度里的模板复用比例仍是目标值，实际比例见 `generation_report.json`。
 
 ```sh
 python -m difficulty --difficulty easy --style plains --ordinal-mode on --ordinal-template windmill --ordinal-count 4 --seed 42 --num-routes 2 --map-dir dataset/.staging/wind4
@@ -62,6 +88,21 @@ python -m difficulty --difficulty easy --instruction-difficulty hard --memory-di
 - 单独运行 `python -m instruction` 时，`--instruction-difficulty` 只控制[按建筑选路](../instruction/README.md)的概率与最低次数。若希望同时筛选地标转弯、路线长度和记忆等条件，请使用本页的生成入口。
 - 障碍开启后可选 `--bypass-side left|right|random|either` 和 `--obstacle-hint on|off|mixed`。未提示时侧别控制参考演示，模型允许从可行的另一侧绕行。指定左右侧时至少有一个绕行障碍。
 
+## 在同一世界分别生成拉杆和压力板路线
+
+默认不生成交互门。单独传 `--interaction-mode on` 会启用木门、门边按钮和远程机关。也可以只用 `--interaction-types` 指定类型。显式传 `--interaction-mode off` 会忽略其他交互选项。
+
+下面的第一条命令新建世界。每道铁门随机配一个拉杆或压力板，选定后随世界固定。第一批要求路线经过拉杆门，第二批复用同一世界，要求路线经过压力板门。
+
+```bash
+python -m difficulty --difficulty easy --seed 620100 --route-seed 73 --instruction-seed 42 --interaction-mode on --interaction-types pressure_plate,lever --required-interactions lever --interaction-hint explicit --map-dir dataset/.staging/remote5
+python -m difficulty --difficulty easy --seed 620100 --route-seed 73 --instruction-seed 42 --interaction-mode on --interaction-types pressure_plate,lever --required-interactions pressure_plate --interaction-hint explicit --map-dir dataset/.staging/remote5 --reuse-world
+```
+
+- 默认情况下，机关沿主路位于门前 2 到 5 格，横向固定在距道路中心线 2 格的路沿。`--max-trigger-distance` 只调整纵向上限，可设为不小于 2 的整数。例如 `--max-trigger-distance 2` 固定为门前 2 格，`--max-trigger-distance 8` 则允许 2 到 8 格。实际位置受路段长度和可用空间限制。修改上限后需换新地图目录。
+- `--min-interactions` 和 `--max-interactions` 默认每条去程经过 1 到 2 道门。`--required-interactions` 用于筛选已有路线候选。换种子后，某种机关可能没有生成。
+- `--interaction-hint explicit` 说明要找哪种机关和如何操作，英文指令不透露远程机关位置。`partial` 只提通过门，`off` 省略开门提示，`mixed` 按路线随机选择其中一档。只改提示时可以复用原世界。
+
 ## 深坑和岩浆沟的提示对照
 
 常规 `medium` 和 `hard` 障碍难度在新地图上交替放置绕行和跳跃障碍。绕行仍有 6 种模板，跳跃从原来的 6 种扩展到 8 种，包含道路深坑和岩浆沟。无需额外开关就有机会遇到它们，具体取决于世界种子、路旁可用空间和路线。默认提示设置沿用上表。
@@ -77,11 +118,13 @@ python -m difficulty --difficulty medium --seed 620100 --route-seed 42 --instruc
 
 ## 输出与复用
 
-同一批生成多条路线时默认 `--route-diversity prefer`。程序先按原约束凑齐整批，再用每条路线剩余的尝试次数寻找重合更少的走法。第一条保持原样，同目标不同序数且共享完整尾段的对照也会保留。其余路线优先分开起终点、转弯和计数后的路段。找不到更合适的替代时沿用原路线，难度、序数和可见性要求不变。单条路线不额外搜索。
+默认 `--route-diversity prefer` 允许在途中经过完整的计数路段再选择终点。凑齐一批多条路线后，用每条路线剩余的尝试次数寻找重合更少的走法。第一条保持原样，同目标不同序数且共享完整尾段的对照也会保留。其余路线优先分开起终点、转弯和计数后的路段。找不到更合适的替代时沿用原路线，难度、序数和可见性要求不变。
 
-用 `--route-diversity off` 复现原抽样流程。复现实验时请保持代码版本、世界标识、种子和其他参数一致。该开关独立于 `--ordinal-mode`，不会改变地图模板池或训练集划分。`generation_report.json` 中 `diversity` 记录搜索前后的同向重合、起终点数量与额外尝试，详见[路线生成](../route_generation/README.md)。
+用 `--route-diversity off` 复现原抽样流程。复现实验时请保持代码版本、世界标识、种子和其他参数一致。该开关独立于 `--ordinal-mode`，不会改变地图模板池或训练集划分。`generation_report.json` 中 `diversity` 记录替换前后的同向重合、双向共用路段、起终点数量与额外尝试，详见[路线生成](../route_generation/README.md)。
 
-同一批使用一个 [WorldContext](../common/world_context.py)，按需建立场景、入口、路网、锚点、障碍物、路口、建筑范围和可见性索引。路口度数和整图统计按地图复用。第一条候选路线通过前置筛选后，程序才读取英文模板和体素，建立可见性索引。相同相机参数下，同一建筑、位置、朝向和俯仰角的可见比例最多缓存 8192 条，超出时先淘汰最久未使用的记录。连续可见距离、建筑序数和路线验收仍逐条计算。
+同一批使用一个 [WorldContext](../common/world_context.py)，按需建立场景、入口、路网、锚点、障碍物、路口、建筑范围和可见性索引。路口度数和整图统计按地图复用。启用序数和 `prefer` 时，先用当前体素和相机参数检查所有可走的连续直线段。若任一方向、任一侧都没有足够多栋同模板建筑持续可见，报告会记录一次地图级原因 `ordinal_visibility_unavailable` 并停止该图采样。预检通过后，每条候选仍须按实际的计数起点、可见区间和顺序验收。其他模式在第一条候选路线通过前置筛选后才加载体素。
+
+相同相机参数下，同一建筑、位置、朝向和俯仰角的可见比例最多缓存 8192 条。每个路网索引另缓存最多 8192 个网格通行结果。两类缓存均在超出上限时淘汰最久未使用的记录。连续可见距离、建筑序数和路线验收仍逐条计算。
 
 批次结束后释放缓存。最终复验从磁盘重新读取输入、建立索引并逐次计算可见比例。下一批即使使用 `--reuse-world` 也会重新建立索引。
 
@@ -98,6 +141,18 @@ python -m difficulty --difficulty easy --reuse-world --map-dir dataset/.staging/
 每批位于 `routes/batch_XXXXXX/`。查看 `generation_report.json` 中的 `difficulty.plan`、`difficulty.environment` 和 `difficulty.routes`。去程路径存放在 `routes.json`，指令位于 `instructions/instructions.json` 或 `instructions/return_to_start.json`。往返仅在执行时展开。默认每条最多尝试 3000 次，可调 `--max-sampling-attempts`。若采样不足，保留拒绝原因，整批不发布。只有完成且回读一致的批次有 `.complete`。
 
 已完成批次的报告保存原始指令摘要。单独用 `python -m instruction` 改写时，默认在原批次的 `instruction_versions/` 中另存。[版本选择和采集方法](../instruction/README.md#难度批次的指令版本)。
+
+## 可选的备用世界种子
+
+默认只生成指定世界。需要固定地图时，先用 `--reuse-world` 单独更换 `--route-seed`。允许同种风格的其他地图补位时，可以指定一组不重复的备用种子和一个空目录。
+
+```bash
+python -m difficulty --difficulty easy --style snowy --seed 91604 --reserve-seeds 91624 91644 --ordinal-mode on --granularity natural --num-routes 5 --num-variants 2 --map-dir dataset/.staging/snow_set --json-stdout
+```
+
+仅在合格路线不足时依次换世界，第一批完整通过后停止。难度、地图风格和各项要求保持不变。显式设置的路线和指令种子沿用原值，未指定时随世界种子变化。配置、文件和校验错误直接报错。`--reserve-seeds` 不能和 `--reuse-world` 同时使用。
+
+每次尝试放在单独的 `map_种子` 子目录，`selection.json` 记录候选种子、实际尝试、拒绝报告位置及选中的目录。全部不足时返回失败，`selected` 为 `null`。只采集回执中 `map_dir` 指向的完整批次，保留未选中的报告用于统计失败率。
 
 ## 接采集
 

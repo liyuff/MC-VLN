@@ -60,6 +60,10 @@ def verify_instructions(config: InstructionConfig, *, anchors=None, _publishing=
                      obstacle_hint=settings.get("obstacle_hint", "off"),
                      road_choice_version=settings.get("road_choice_version", 1),
                      spur_turn_version=settings.get("spur_turn_version", 1),
+                     connector_turn_version=settings.get("connector_turn_version", 1),
+                     variant_version=settings.get("variant_version", 1),
+                     feature_version=settings.get("feature_version", 1),
+                     wording_set=settings.get("wording_set", "classic"),
                      interaction_hint=settings.get("interaction_hint", "explicit"),
                      hint_probability=settings.get("hint_probability", 0.5),
                      **{key: settings.get(key, default) for key, default in ROAD_DEFAULTS.items()})

@@ -3,6 +3,7 @@
 from collections import Counter
 from dataclasses import dataclass, replace
 from math import ceil, inf, sqrt
+from random import Random
 
 from frontage import (CENTERED_DOORS, DOOR_PATHS, FRONTAGES, NORTH_TUNNELS, door_spur_cells,
                       frontage_approach, inset, orient_spur)
@@ -133,10 +134,11 @@ class Street:
         return road_box(a, b, self.axis, 3)
 
 
-def _network(streets, spurs, spawn, spec):
+def _network(streets, spurs, spawn, spec, forks=()):
     # Split streets at crossings and spur junctions so shared positions have one node ID.
     feet = spec.surface_y + 1
     points = {spawn}
+    points.update(p for _, arms, _ in forks for p in arms)
     points.update(a for a, _, _, _ in spurs)
     for s in streets:
         points.update((s.point(s.lo), s.point(s.hi)))
@@ -228,6 +230,77 @@ def _grid_streets(ring, blocks, spacing, rng):
     return streets
 
 
+def _irregular_streets(ring, blocks, spacing, seed):
+    """Keep the perimeter and plaza approaches connected, then vary the cross streets.
+
+    Shift only one link per secondary row. In each strip the other
+    links stay aligned, preserving through streets and counting approaches.
+    Build streets before placing lots, then let the usual diagonal planner run.
+    """
+    assert blocks in (3, 4)
+    rng = Random(f"blocks:{seed}:{blocks}")
+    cross, through = rng.choice((("x", "z"), ("z", "x")))
+    radius = blocks * spacing // 2
+    edges = {a: sorted(s.fixed for s in ring if s.axis == a) for a in ("x", "z")}
+    streets = list(ring)
+    interior = [i * spacing - radius for i in range(1, blocks)]
+    wobble = spacing // 8
+    cols = [-radius, *(x + rng.randint(-wobble, wobble) if x else 0 for x in interior), radius]
+    rows = [v for v in interior if v]
+    # With an odd grid the two middle links support the plaza itself.
+    for row in rows:
+        moved = rng.choice([i for i in range(blocks) if not cols[i] < 0 < cols[i+1]])
+        sign = rng.choice((-1, 1))
+        for i, (lo, hi) in enumerate(zip(cols, cols[1:])):
+            offset = sign * rng.randint(max(10, spacing // 5), max(10, spacing // 4)) if i == moved else 0
+            streets.append(Street(cross, row + offset, lo, hi))
+    for side in (-radius, radius):
+        streets.extend(Street(cross, side, lo, hi) for lo, hi in zip(cols, cols[1:]))
+
+    # The inner approaches never cross the reserved plaza. Finish the
+    # longitudinal streets at actual connections only, with no phantom nodes.
+    def approaches(axis, low, high):
+        a, b = edges[through if axis == cross else cross]
+        streets.extend((Street(axis, 0, low, a), Street(axis, 0, b, high)))
+
+    if blocks == 3:
+        approaches(cross, cols[1], cols[2])
+        approaches(through, rows[0], rows[1])
+    else:
+        streets.extend((Street(cross, 0, cols[0], cols[1]), Street(cross, 0, cols[-2], cols[-1])))
+        approaches(cross, cols[1], cols[-2])
+    for u in cols:
+        cuts = sorted({s.fixed for s in streets[4:] if s.axis == cross and u in (s.lo, s.hi)})
+        for lo, hi in zip(cuts, cuts[1:]):
+            if u == 0 and lo < 0 < hi:
+                approaches(through, lo, hi)
+            else:
+                streets.append(Street(through, u, lo, hi))
+    return streets
+
+
+def _ring_streets(ring, blocks, spacing, seed):
+    """Two concentric circuits joined by staggered spokes around a small plaza."""
+    rng = Random(f"rings:{seed}")
+    outer = blocks*spacing//2
+    inner = outer//2 + rng.randint(-2, 2)
+    streets = list(ring)
+    for axis, entrances in (("x", ring[2:4]), ("z", ring[:2])):
+        left, right = sorted(s.fixed for s in entrances)
+        streets.extend((Street(axis, 0, -inner, left), Street(axis, 0, right, inner)))
+        # Divide the frontage into individual blocks so a long ring cannot
+        # monopolize lane ordering or starve the other side of approaches.
+        for side in (-1, 1):
+            for radius in (inner, outer):
+                for lo, hi in ((-radius, 0), (0, radius)):
+                    streets.append(Street(axis, side*radius, lo, hi))
+            lo, hi = sorted((side*inner, side*outer))
+            for sign in (-1, 1):
+                fixed = sign * (inner//2 + rng.randint(-3, 3))
+                streets.append(Street(axis, fixed, lo, hi))
+    return streets
+
+
 def _streets(spec, remaining, grid, rng, mixed):
     feet = spec.surface_y + 1
     buildings, spurs = [], []
@@ -255,7 +328,13 @@ def _streets(spec, remaining, grid, rng, mixed):
             spawn = (0, z1)
         streets = [Street("x", z0, x0, x1), Street("x", z1, x0, x1),
                    Street("z", x0, z0, z1), Street("z", x1, z0, z1)]
-        streets = _grid_streets(streets, *grid, rng)
+        if spec.block_layout == "irregular":
+            streets = _irregular_streets(streets, *grid, spec.seed)
+        elif spec.block_layout == "ring":
+            streets = _ring_streets(streets, *grid, spec.seed)
+            spawn = (0, z1)
+        else:
+            streets = _grid_streets(streets, *grid, rng)
         ring_count = 4
         remaining.sort(key=lambda p: (p.prop, p.record["subcategory"] in ("farm", "animal_pen")
                                       or p.record["worldgen_tier"] == "special_landmark"))
@@ -384,7 +463,7 @@ def _grid_split(streets, grid, share, first, second, axis):
     return max(min_width(first) - radius, min(split, radius - min_width(second)))
 
 
-def _frontages(remaining, streets, groups, grid, mode, buildings):
+def _frontages(remaining, streets, groups, grid, mode, buildings, *, plaza_extent=0):
     """Assign contiguous bands along the split axis or around the origin."""
     if mode is None:
         for i, pick in enumerate(remaining):
@@ -407,6 +486,11 @@ def _frontages(remaining, streets, groups, grid, mode, buildings):
 
     share = sum(map(_lot_area, first)) / sum(map(_lot_area, remaining))
     split = _grid_split(streets, grid, share, first, second, axis) if grid else 0
+    if axis is None and plaza_extent:
+        # An inner district with just one farm must still fit next to the
+        # central square. Widening all streets cannot fix a short inner radius.
+        depth = max(min(p.record["size"][::2]) for p in first)
+        split = max(split, plaza_extent + BUILDING_SETBACK + depth - 1 + DISTRICT_SETBACK)
     left = right = range(groups)
     if groups > 1:
         # The first streets in multi_cluster are the parallel cluster axes.
@@ -423,7 +507,7 @@ def _frontages(remaining, streets, groups, grid, mode, buildings):
 
 
 def _ordinal_row(pick, count, streets, lanes, ring_count, limits, radius, reserved, buildings,
-                 feet, reach, gap):
+                 feet, reach, gap, *, ring=False):
     """Reserve a complete aligned row atomically, including across straight junctions."""
     entries, primary = local_entrances(pick)
     lines = {}
@@ -464,12 +548,42 @@ def _ordinal_row(pick, count, streets, lanes, ring_count, limits, radius, reserv
                 before = min((pos[0] - x for x in cuts if x <= pos[0] - 6), default=inf)
                 after = min((x - pos[-1] for x in cuts if x >= pos[-1] + 6), default=inf)
                 span = pos[-1] - pos[0]
-                score = (min(before, after) < ORDINAL_LEAD,
+                # The outside corners of a ring have only one way in or out.
+                # Prefer a complete row on the more connected inner circuit
+                # when both approaches have enough lead-in for counting.
+                score = (min(before, after) < ORDINAL_LEAD, ring and abs(street.fixed) == radius,
                          span + max(before, after), span + min(before, after), span)
                 if best_score is None or score < best_score:
                     best, best_score = trial, score
                 break
     return best
+
+
+def _landmark_views(spurs):
+    """Keep furniture out of the two street approaches to an expanded landmark.
+
+    Reserve just the opening between the curb and the core of the model. At
+    the curb the view starts up to 16 cells either side of the driveway. Near
+    the subject leave two cells beside its centre clear for the silhouette.
+    """
+    for junction, _, axis, building in spurs:
+        if not building["template_id"].startswith("mcvln:local_landmarks/"):
+            continue
+        box = building["footprint_xz"]
+        center = [(a + b) // 2 for a, b in zip(box["min"], box["max"])]
+        depth = 0 if axis == "x" else 1
+        side = 1 - depth
+        delta = center[depth] - junction[depth]
+        for i in range(1, abs(delta) + 1):
+            t = i / abs(delta)
+            row = list(junction)
+            row[depth] += i if delta > 0 else -i
+            row[side] += round((center[side] - junction[side]) * t)
+            span = ceil(16 - 14 * t)
+            lo, hi = row.copy(), row.copy()
+            lo[side] -= span
+            hi[side] += span
+            yield {"min": lo, "max": hi}
 
 
 def _place(spec, picks, rng, grid=None):
@@ -479,11 +593,18 @@ def _place(spec, picks, rng, grid=None):
     streets, ring_count, groups, buildings, spurs, spawn = _streets(spec, remaining, grid, rng, mixed)
     # Keep the four virtual frontages during placement so the same seed gives
     # the same lots and lane order. Only an occupied plaza needs a paved ring.
-    open_plaza = bool(ring_count) and not buildings
+    open_plaza = bool(ring_count) and not buildings and spec.block_layout != "ring"
     radius = grid[0] * grid[1] // 2 if grid else None
+    forks = []
+    if spec.junction_mode == "y":
+        from .forks import reserve_forks
+        forks = reserve_forks(streets, radius, spec)
+        if not forks:
+            return None
     reach = sum(max(p.record["size"]) + 20 for p in picks) + 80
     spur_boxes = [road_box(a, b, axis, 2) for a, b, axis, _ in spurs]
     reserved = [s.reserved(reach) for s in streets]
+    reserved.extend(box for _, _, box in forks)
     if open_plaza:
         edge = streets[0].hi
         reserved.append({"min": [-edge, -edge], "max": [edge, edge]})
@@ -491,14 +612,23 @@ def _place(spec, picks, rng, grid=None):
     mode = spec.district_layout if mixed else None
     remaining.sort(key=lambda p: not p.ordinal)
     row_size = sum(p.ordinal for p in remaining)
-    for index, (pick, group, limits) in enumerate(_frontages(remaining, streets, groups, grid, mode, buildings)):
+    extent = max((abs(s.fixed) for s in streets[:ring_count]), default=0) if spec.block_layout != "regular" else 0
+    frontages = _frontages(remaining, streets, groups, grid, mode, buildings, plaza_extent=extent)
+    for index, (pick, group, limits) in enumerate(frontages):
         if pick.ordinal:
             if not row_size:
                 continue
             tid = pick.record["template_id"]
             lanes = _lanes(streets, group, ring_count, False, tid, loads, directions, rng, radius)
+            row_gap = spec.building_gap
+            if (spec.block_layout != "regular" and pick.record["worldgen_tier"] == "special_landmark"
+                    and pick.record["size"][1] > 24):
+                # Leave a full sightline before a tower's centre. The top of
+                # these tall landmarks is outside the frame when up close.
+                row_gap = max(row_gap, ORDINAL_LEAD - ceil(min(pick.record["size"][::2]) / 2))
             row = _ordinal_row(pick, row_size, streets, lanes, ring_count, limits, radius,
-                               reserved + spur_boxes, buildings, feet, reach, spec.building_gap)
+                               reserved + spur_boxes, buildings, feet, reach, row_gap,
+                               ring=spec.block_layout == "ring")
             if row is None:
                 if grid:
                     return None
@@ -518,10 +648,13 @@ def _place(spec, picks, rng, grid=None):
         setback = prop_setback if pick.prop else BUILDING_SETBACK
         tid = pick.record["template_id"]
         lanes = _lanes(streets, group, ring_count, index < 8, tid, loads, directions, rng, radius)
+        exclusions = reserved + spur_boxes
+        if pick.prop and spec.landmark_set == "expanded":
+            exclusions.extend(_landmark_views(spurs))
         for lane in lanes:
             j, facing, sign = lane
             lot = _find_lot(streets[j], facing, sign, pick, entries[primary], setback, reach,
-                            reserved + spur_boxes, buildings, feet, radius, limits,
+                            exclusions, buildings, feet, radius, limits,
                             building_gap=spec.building_gap,
                             plaza_spurs=spur_boxes if open_plaza and j < ring_count else None)
             if lot is None:
@@ -548,8 +681,12 @@ def _place(spec, picks, rng, grid=None):
                     s.lo = 0
                 elif s.hi == -edge:
                     s.hi = 0
-    roads = _network(streets, spurs, spawn, spec)
+    roads = _network(streets, spurs, spawn, spec, forks)
     connect_frontages(buildings, roads)
+    if forks:
+        from .forks import connect_forks
+        if not connect_forks(roads, forks):
+            return None
     return buildings, roads, [spawn[0], feet, spawn[1]]
 
 
@@ -579,15 +716,23 @@ def layout(spec, topology, picks, rng):
     if row:
         # Even a small grid needs enough unbroken frontage for the requested copies.
         width = max(row[0].record["size"][::2]) + spec.building_gap
-        if len(row) >= 3:
+        compact = (3 <= len(row) <= blocks and spec.block_layout != "ring"
+                   and row[0].record["template_id"].startswith("mcvln:local_landmarks/"))
+        if compact:
+            # Let very wide landmarks use one lot per block before widening
+            # every street to fit two of them in each of the first two blocks.
+            spacing = max(spacing, width + ORDINAL_LEAD)
+        elif len(row) >= 3:
             spacing = max(spacing, width + ceil(width / 2) + ORDINAL_LEAD + 2)
         growth = max(growth, 2 * ceil(width * len(row) / blocks) + 24)
     for extra in range(0, growth + 1, 4):
         result = _place(spec, picks, rng, (blocks, spacing + extra))
         if result is not None:
-            if spec.road_geometry == "diagonal" and not add_diagonals(
-                result[1], result[0], spec.seed, spec.max_diagonal_roads
-            ):
-                continue
+            if spec.road_geometry == "diagonal":
+                used = sum(s["axis"] == "diag" for s in result[1]["segments"])
+                if used < spec.max_diagonal_roads:
+                    added = add_diagonals(result[1], result[0], spec.seed, spec.max_diagonal_roads-used)
+                    if not added and not used:
+                        continue
             return result
     raise ValueError(f"plaza_grid: could not place {count} buildings in {blocks}x{blocks} blocks")

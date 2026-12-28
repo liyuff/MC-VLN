@@ -22,6 +22,22 @@ def farm(key, x, z):
 
 
 class LandmarkIntegrationTests(unittest.TestCase):
+    def test_pass_events_use_one_walk_and_keep_exact_point_and_box_cutoffs(self):
+        from . import events
+        path = [(x, 1, 0) for x in range(-12, 13)]
+        scene = events.build_scene_context(dict(buildings=[
+            farm("box", -7, -7), farm("outside", -8, -8),
+            dict(instance_id="point", center=[5, 1, 6]),
+            dict(instance_id="far", center=[5, 1, 6.000001]),
+            dict(instance_id="excluded", center=[0, 1, 2])]))
+        self.assertEqual(len(scene.spatial), 5)  # Build the separate building index first.
+        for legacy in (True, False):
+            with patch.object(events, "_xz", wraps=events._xz) as xz:
+                result = events._pass_events(path, scene, {"excluded"}, 6, 2, legacy)
+            self.assertEqual(xz.call_count, len(path))
+            self.assertEqual([(e.source_ids["building_id"], e.route_index) for e in result],
+                             [("box", 5), ("point", 17)])
+
     def setUp(self):
         folder = TemporaryDirectory()
         self.addCleanup(folder.cleanup)

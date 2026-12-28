@@ -4,6 +4,7 @@ from itertools import accumulate
 from math import atan2, degrees, isfinite
 import re
 
+from .connectors import entrance_turns
 from .events import _anchor_lookup
 from .house_ordinals import ordinal
 from .intervals import can_merge, counted_run
@@ -185,7 +186,9 @@ def _decision_ends(route, variant, events, ends):
                 allowed = bool(wording and wording == sentence["text"])
             if (not allowed
                     or sentence.get("group_id") != "STRAIGHT_RUN"
-                    or sentence.get("template_id") != "straight_run"
+                    or not (sentence.get("template_id") == "straight_run"
+                            or (variant.get("wording_set") == "expanded"
+                                and sentence["template_id"].startswith("expanded_v1.")))
                     or sentence.get("slots", {}).get("direction") != "straight"
                     or not re.search(r"\bstraight\b", sentence["text"], re.I)
                     or _TURN.search(sentence["text"])):
@@ -257,10 +260,29 @@ def _check_natural(route, variant, events, index, window):
             raise ValueError("invalid landmark preview or turn relation")
 
 
+def check_connector_turns(route, events):
+    """Recompute the required maneuver from the verified outbound path."""
+    expected = list(entrance_turns(route))
+    found = [e for e in events if e["type"] == "CONNECTOR_TURN"]
+    if len(expected) != len(found):
+        raise ValueError("Missing or extra entrance connector turn. Regenerate the instructions.")
+    for (at, direction, joining, building, segment), event in zip(expected, found):
+        slots = event["slots"]
+        if (event["route_index"] != at or slots.get("direction") != direction
+                or slots.get("connector") != ("join" if joining else "leave")
+                or event["source_ids"].get("building_id") != building
+                or event["source_ids"].get("road_segment_id") != segment
+                or event["metadata"].get("turn_angle_degrees") != (90 if direction == "right" else -90)):
+            raise ValueError("Entrance connector turn disagrees with path")
+    return [row[0] for row in expected]
+
+
 def check_sentence_windows(route, variant, events, ends, returning):
     """Validate text and event coverage and return the accepted sentence endpoints."""
     sentences = variant["sentences"]
     granularity = variant.get("granularity", "anchor")
+    if any(e["type"] == "CONNECTOR_TURN" for e in events):
+        ends = sorted(ends + check_connector_turns(route, events))
     if granularity in ("natural", "decision"):
         ends = _decision_ends(route, variant, events, ends)
     elif (granularity != "anchor" or any(s.get("group_id") == "STRAIGHT_RUN"
@@ -324,6 +346,16 @@ def check_sentence_windows(route, variant, events, ends, returning):
                 e["type"] == "JUNCTION" and e["route_index"] == span[1] for e in window):
             raise ValueError("nearest-road instruction without a junction")
         for event in window:
+            if event["type"] == "CONNECTOR_TURN":
+                facts = event["slots"]
+                direction = facts["direction"]
+                if (sentence["group_id"] != "CONNECTOR_TURN" or event["route_index"] != span[1]
+                        or sentence["template_id"] != "connector_" + facts["connector"]
+                        or sentence["slots"].get("direction") != direction
+                        or _TURN.findall(text.lower()) != [direction]
+                        or (facts["connector"] == "join" and "onto it" not in text)
+                        or (facts["connector"] == "leave" and "off the road" not in text)):
+                    raise ValueError(f"{name}: invalid entrance connector maneuver")
             if event["type"] == "JUNCTION" and event["route_index"] == span[1]:
                 if event["metadata"].get("road_relation") or sentence["group_id"] == "NEAREST_ROAD":
                     _check_nearest(sentence, event, variant)
@@ -343,7 +375,11 @@ def check_sentence_windows(route, variant, events, ends, returning):
         cursor = last
     if cursor != len(events) or variant["text"] != " ".join(s["text"] for s in sentences):
         raise ValueError("incomplete event coverage or inconsistent full text")
-    if returning and (sentences[-1]["text"] != RETURN_CUE or variant["text"].count(RETURN_CUE) != 1):
+    if ("wording_set" in variant or "wording_style" in variant
+            or any(t.startswith("expanded_v1.") for t in variant["template_ids"])):
+        from .wording import check_expanded
+        check_expanded(route, events, variant, returning)
+    elif returning and (sentences[-1]["text"] != RETURN_CUE or variant["text"].count(RETURN_CUE) != 1):
         raise ValueError("expected exactly one final return cue")
     return ends
 
@@ -355,6 +391,8 @@ def check_record(route, record, config):
         raise ValueError("record granularity differs from config")
     returning = config.return_to_start
     check_events(route["path_world"], events, returning)
+    if config.connector_turn_version == 2:
+        check_connector_turns(route, events)
     ends = list(accumulate(route.get("edge_distances", [])))
     if returning:
         n = len(route["path_world"]) - 1
@@ -371,6 +409,8 @@ def check_record(route, record, config):
     if route.get("interactions") and record.get("interaction_hint") != interaction_hint(record, config):
         raise ValueError("Wrong interaction_hint for this route and seed")
     for i, variant in enumerate(record["instructions"]):
+        if variant.get("wording_set", "classic") != config.wording_set:
+            raise ValueError(f"variant {i}: wording set differs from config")
         if (variant["world_id"] != record["world_id"] or variant["route_id"] != record["route_id"]
                 or variant["variant_id"] != i or variant["seed"] != config.seed):
             raise ValueError(f"variant {i}: wrong world, route, variant ID or seed")
