@@ -155,7 +155,7 @@ export function createCommands({api,toast,catalog,onStart}) {
       if (field.max != null) input.max = field.max;
       if (type === 'float') input.step = 'any';
       if (type === 'seed') input.maxLength = 20;
-      input.placeholder = key.endsWith('_seed') ? '跟随世界' : type === 'width' ? 'auto' : '默认';
+      input.placeholder = field.placeholder ?? (key.endsWith('_seed') ? '跟随世界' : type === 'width' ? 'auto' : '默认');
     }
     const title = element('span',label + (locked ? ' · 锁定' : ''));
     if (type === 'bool') wrapper.append(input,title);

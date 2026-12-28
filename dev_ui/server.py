@@ -42,6 +42,9 @@ def _json(value):
 
 
 class Server(ThreadingHTTPServer):
+    # Windows SO_REUSEADDR can bind a second listener to a live workbench port.
+    allow_reuse_address = sys.platform != "win32"
+
     def __init__(self, port: int, dataset: Path, staging: Path, runs: Path):
         self.runner = None
         self.dataset, self.staging, self.runs = (p.absolute() for p in (dataset, staging, runs))

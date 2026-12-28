@@ -1,5 +1,7 @@
 """Exercise the loopback API, including the boundaries around local CLI jobs."""
+import errno
 from http.client import HTTPConnection
+from io import StringIO
 import json
 from pathlib import Path
 import shlex
@@ -12,7 +14,31 @@ import unittest
 from unittest.mock import patch
 from urllib.parse import urlencode
 
+from .__main__ import main
 from .server import Server
+
+
+class StartupTests(unittest.TestCase):
+    def test_only_port_conflicts_suggest_another_port(self):
+        win_error = OSError("address already in use")
+        win_error.winerror = 10048
+        for error, suggest_port in [
+            (OSError(errno.EADDRINUSE, "address already in use"), True),
+            (OSError(10048, "address already in use"), True),
+            (win_error, True),
+            (OSError("此暂存区已有工作台在使用，请更换 --staging 或关闭原服务"), False),
+            (PermissionError(errno.EACCES, "permission denied"), False),
+            (ValueError("评测目录必须在数据集外，并与暂存区分开"), False),
+        ]:
+            with self.subTest(error=error), patch("dev_ui.__main__.Server", side_effect=error):
+                with patch.object(sys, "argv", ["dev_ui"]), patch.object(sys, "stderr", StringIO()) as stderr:
+                    with self.assertRaises(SystemExit) as exit_status:
+                        main()
+                self.assertEqual(exit_status.exception.code, 2)
+                output = stderr.getvalue()
+                self.assertIn(str(error), output)
+                self.assertNotIn("Traceback", output)
+                self.assertEqual("--port 0" in output, suggest_port)
 
 
 class ServerTests(unittest.TestCase):
@@ -64,6 +90,13 @@ class ServerTests(unittest.TestCase):
             if time.monotonic() >= deadline:
                 self.fail(f"Timeout polling {path}: {data}")
             time.sleep(0.03)
+
+    def test_live_workbench_port_cannot_be_shared(self):
+        with self.assertRaises(OSError) as conflict:
+            with Server(self.server.server_port, self.dataset, self.staging, self.server.runs):
+                self.fail("A second server bound to the same port")
+        self.assertIn(conflict.exception.errno, (errno.EADDRINUSE, 10048))
+        self.assertFalse(self.dataset.exists())
 
     def test_static_allowlist_and_empty_workspace(self):
         self.assertEqual(self.server.server_address[0], "127.0.0.1")

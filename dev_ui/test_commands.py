@@ -14,7 +14,8 @@ from unittest.mock import patch
 
 from difficulty.__main__ import main as difficulty_cli
 from difficulty.profiles import make_plan
-from .commands import Commands
+from route_generation.config import RouteConfig
+from .commands import Commands, catalog
 from .runner import Runner
 
 
@@ -132,6 +133,21 @@ class CommandTests(unittest.TestCase):
                 cmd = self.commands.build("difficulty", dict(reuse_world=True, map_dir=self.map_id))
                 self.assertEqual(arg(cmd, "obstacle-difficulty"), level)
                 self.assertEqual(arg(cmd, "obstacle-mode"), "gaps")
+
+    def test_route_bounds_show_implicit_values_without_adding_flags(self):
+        fields = {f["key"]: f for f in catalog()["commands"]["route_gen"]["fields"]}
+        cmd = self.commands.build("route_gen", dict(map_dir=self.map_id))
+        for key in ("min_steps", "max_steps", "min_anchors", "max_anchors"):
+            self.assertEqual(fields[key]["placeholder"], f"默认 {getattr(RouteConfig, key)}")
+            self.assertNotIn(key, cmd.params)
+            self.assertNotIn("--" + key.replace("_", "-"), cmd.argv)
+        for bounds, message in [
+            (dict(max_steps=100), "最少步数（默认 200）不能大于最多步数（100）"),
+            (dict(min_anchors=129), "最少锚点（129）不能大于最多锚点（默认 128）"),
+            (dict(min_steps=90, max_steps=80), "最少步数（90）不能大于最多步数（80）"),
+        ]:
+            with self.subTest(bounds=bounds), self.assertRaisesRegex(ValueError, message):
+                self.commands.preview("route_gen", dict(map_dir=self.map_id, **bounds))
 
     def test_route_report_and_instruction_revision(self):
         cmd = self.commands.build("route_gen", dict(map_dir=self.map_id, route_mode="detour",
@@ -254,6 +270,20 @@ class CommandTests(unittest.TestCase):
         for file in self.staging.rglob("*"):
             if file.is_file():
                 self.assertNotIn(token.encode(), file.read_bytes())
+
+    def test_missing_online_endpoint_explains_both_configuration_options(self):
+        params = dict(episode_id=self.episode, mode="online", model="vision")
+        message = "请填写视觉模型接口，或在启动服务前配置 MCVLN_API_URL"
+        with patch.dict(os.environ):
+            os.environ.pop("MCVLN_API_URL", None)
+            with self.assertRaisesRegex(ValueError, message):
+                self.commands.preview("api_eval", params)
+            os.environ["MCVLN_API_URL"] = "  "
+            self.assertFalse(catalog()["has_api_url"])
+            with self.assertRaisesRegex(ValueError, message):
+                self.commands.build("api_eval", dict(params, api_url=""), launching=True)
+            os.environ["MCVLN_API_URL"] = "http://localhost/chat/completions"
+            self.commands.preview("api_eval", dict(params, api_url=""))
 
     def test_credentials_are_scoped_to_the_configured_endpoint(self):
         env = dict(MCVLN_API_URL="https://first.invalid/chat/completions", MCVLN_API_KEY="server-secret")

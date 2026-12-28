@@ -55,6 +55,11 @@ def _positive(key, label, **options):
     return _field(key, label, "float", min=0, exclusive_min=True, **options)
 
 
+def _route_bound(key, label, minimum):
+    # Display the CLI default without turning an empty input into an explicit flag.
+    return _field(key, label, "int", min=minimum, placeholder=f"默认 {getattr(RouteConfig, key)}")
+
+
 _MAP = _field("map_dir", "地图", "resource", required=True)
 _BATCH = _field("batch_id", "路线批次与指令版本", "resource", required=True)
 _RETURN = _field("return_to_start", "原路返回", "bool")
@@ -142,13 +147,13 @@ SCHEMAS = {
         _MAP, _field("num_routes", "路线条数", "int", min=1, max=100),
         _field("seed", "路线种子", "seed"),
         _choice("route_mode", "路线模式", ["normal", "detour"]), _DIVERSITY,
-        _field("min_steps", "最少步数", "int", min=1),
-        _field("max_steps", "最多步数", "int", min=1),
+        _route_bound("min_steps", "最少步数", 1),
+        _route_bound("max_steps", "最多步数", 1),
         *_advanced(
             _field("min_turn_gap", "最小转弯间隔（格）", "int", min=1),
             _field("max_local_detour", "局部绕行比上限", "float", min=1),
-            _field("min_anchors", "最少锚点", "int", min=2),
-            _field("max_anchors", "最多锚点", "int", min=2),
+            _route_bound("min_anchors", "最少锚点", 2),
+            _route_bound("max_anchors", "最多锚点", 2),
             _field("min_diagonal_segments", "最少斜路段", "int", min=0, max=2),
             _field("max_diagonal_segments", "最多斜路段", "int", min=0, max=2),
             _field("min_obstacles", "最少障碍", "int", min=0),
@@ -234,7 +239,7 @@ def catalog():
                 platform="powershell" if os.name == "nt" else "bash",
                 dependencies={m: find_spec(m) is not None for m in ("numpy", "nbtlib", "PIL", "minestudio")},
                 xvfb=bool(sys.platform.startswith("linux") and shutil.which("xvfb-run")),
-                has_api_url=bool(os.environ.get("MCVLN_API_URL")),
+                has_api_url=bool(os.environ.get("MCVLN_API_URL", "").strip()),
                 has_api_key=bool(os.environ.get("MCVLN_API_KEY")))
 
 
@@ -303,6 +308,8 @@ def _validated(command_id, params):
     result = {}
     for key, f in fields.items():
         raw = params.get(key, f.get("default"))
+        if f["type"] == "url" and isinstance(raw, str) and not raw.strip():
+            raw = ""
         enabled = all(params.get(k, fields[k].get("default", False)) in values
                       for k, values in f.get("when", {}).items())
         if not enabled:
@@ -316,9 +323,14 @@ def _validated(command_id, params):
         result[key] = _value(f, raw)
     defaults = RouteConfig if command_id == "route_gen" else None
     for suffix in ("steps", "anchors", "diagonal_segments", "interactions", "obstacles"):
-        hi = result.get("max_" + suffix, getattr(defaults, "max_" + suffix, None))
-        lo = result.get("min_" + suffix, getattr(defaults, "min_" + suffix, 0)) or 0
+        lower, upper = "min_" + suffix, "max_" + suffix
+        hi = result.get(upper, getattr(defaults, upper, None))
+        lo = result.get(lower, getattr(defaults, lower, 0)) or 0
         if hi is not None and hi < max(lo, len(result.get("required_" + suffix, []))):
+            if command_id == "route_gen" and suffix in ("steps", "anchors"):
+                low = result.get(lower, fields[lower]["placeholder"])
+                high = result.get(upper, fields[upper]["placeholder"])
+                raise ValueError(f"{fields[lower]['label']}（{low}）不能大于{fields[upper]['label']}（{high}）")
             raise ValueError("上下限或必选项冲突 " + suffix)
     return result
 
@@ -713,9 +725,11 @@ class Commands:
             if output.exists() or output.is_relative_to(self.dataset) or output in map(Path, reserved):
                 raise ValueError("评测目录已存在、已保留或在数据集内部")
             if online:
+                url = flags.pop("api_url", os.environ.get("MCVLN_API_URL", ""))
+                if not url.strip():
+                    raise ValueError("请填写视觉模型接口，或在启动服务前配置 MCVLN_API_URL")
                 if not p.get("model"):
                     raise ValueError("在线评测必须指定模型")
-                url = flags.pop("api_url", os.environ.get("MCVLN_API_URL", ""))
                 _, local = _endpoint(url)
                 if "api_url" in p:
                     env["MCVLN_API_URL"] = url

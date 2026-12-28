@@ -1,5 +1,6 @@
 """Start the loopback-only MC-VLN development UI."""
 import argparse
+import errno
 from pathlib import Path
 
 from .server import Server
@@ -16,8 +17,11 @@ def main():
         parser.error("port must be in 0..65535")
     try:
         server = Server(args.port, args.dataset, args.staging or args.dataset / ".staging", args.runs)
+    except ValueError as exc:
+        parser.error(str(exc))
     except OSError as exc:
-        parser.error(f"{exc} (try --port 0)")
+        in_use = exc.errno in (errno.EADDRINUSE, 10048) or getattr(exc, "winerror", None) == 10048
+        parser.error(f"{exc} (try --port 0)" if in_use else str(exc))
     with server:
         print(f"MC-VLN  http://127.0.0.1:{server.server_port}/   [Ctrl+C to stop]", flush=True)
         try:
