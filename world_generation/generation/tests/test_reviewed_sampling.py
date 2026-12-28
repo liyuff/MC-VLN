@@ -65,8 +65,19 @@ class ReviewedSamplingTests(unittest.TestCase):
         self.assertEqual(meta["worldgen_template_count"], len(ids))
         paths = [r["structure_path"] for r in self.records]
         self.assertEqual(len(set(paths)), len(ids))
-        self.assertCountEqual(paths, [p.relative_to(DEFAULT_OUTPUT).as_posix()
-                                      for p in DEFAULT_OUTPUT.rglob("*.nbt")])
+        # The opt-in catalog owns a disjoint subtree. Both catalogs together
+        # must still account for every NBT file exactly once.
+        overlay = json.loads((DEFAULT_OUTPUT / "expanded_landmarks.json").read_bytes())["entries"]
+        added = [entry["record"]["structure_path"] for entry in overlay]
+        self.assertEqual(len(added), 12)
+        self.assertEqual(len(set(added)), len(added))
+        self.assertTrue(set(paths).isdisjoint(added))
+        self.assertTrue(set(ids).isdisjoint(e["record"]["template_id"] for e in overlay))
+        self.assertCountEqual(paths + added, [p.relative_to(DEFAULT_OUTPUT).as_posix()
+                                              for p in DEFAULT_OUTPUT.rglob("*.nbt")])
+        for entry in overlay:
+            path = DEFAULT_OUTPUT / entry["record"]["structure_path"]
+            self.assertEqual(hashlib.sha256(path.read_bytes()).hexdigest(), entry["structure_sha256"], path)
         for record in self.records:
             path = DEFAULT_OUTPUT / record["structure_path"]
             digest = hashlib.sha256(path.read_bytes()).hexdigest()

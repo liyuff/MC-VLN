@@ -20,6 +20,18 @@ from world_generation.obstacles import GAP_MODES
 from .path_levels import path_stats
 
 
+class InsufficientRoutes(ValueError):
+    """Sampling or a map-level check ruled out publishing this incomplete batch."""
+
+    def __init__(self, path, report):
+        self.path = path
+        self.generated = report["generated_routes"]
+        self.rejections = report["failure_reasons"]
+        super().__init__(
+            f"Only {self.generated}/{report['requested_routes']} routes qualified. "
+            f"Original constraints retained. See {path} for rejection counts {report['failure_reasons']}")
+
+
 def _save(path, data):
     with path.open("x", encoding="utf8") as stream:
         json.dump(data, stream, indent=2, ensure_ascii=False, allow_nan=False)
@@ -102,6 +114,26 @@ def _world(root, options, reuse):
     _save(record, dict(version=2, options=options, files=_map_fingerprint(root)))
 
 
+def _route_features(route, network, forks):
+    """Count only features traversed on the outbound leg, not just on the map."""
+    ids = route["anchor_ids"]
+    path = route["path_world"]
+    bridge = network.get("bridge", {}).get("road_segment_id")
+    crossed = bridge is not None and bridge in route["road_segment_ids"]
+    indices = [i for i in range(1, len(ids)-1) if forks.get(ids[i]) == ids[i-1]]
+    heights = [p[1] for p in path]
+    bridge_indices = set()
+    if crossed:
+        start = 0
+        for length, sid in zip(route["edge_distances"], route["road_segment_ids"]):
+            if sid == bridge:
+                bridge_indices.update(range(start, start+length))
+            start += length
+    steps = [b-a for i, (a, b) in enumerate(zip(heights, heights[1:])) if i not in bridge_indices]
+    return dict(low_y=min(heights), high_y=max(heights), ascent=sum(max(s, 0) for s in steps),
+                descent=sum(max(-s, 0) for s in steps), fork_count=len(indices), bridge=crossed)
+
+
 def generate(map_dir, plan, *, reuse_world=False):
     """Generate the world once, then require all five criteria on each same path."""
     root = Path(map_dir).expanduser().absolute()
@@ -119,6 +151,11 @@ def generate(map_dir, plan, *, reuse_world=False):
         raise ValueError("World dynamic settings do not match the requested plan.")
     scene = world.scene
     levels = plan["levels"]
+    network = manifest.get("road_network", {})
+    forks = {"road:"+n["node_id"]: "road:"+n["stem_node"] for n in network.get("nodes", ())
+             if n.get("junction_type") == "y_fork"}
+    required_feature = plan.get("path_limits", {}).get("require_feature")
+    measure = required_feature or forks or "bridge" in network or "terrain" in manifest.get("spec", {})
     required_gaps = set(GAP_MODES.get(plan["world"].get("obstacle_mode"), ()))
     folder, _ = reserve_output(root, cfg.output_dir)
     instructions = InstructionConfig(root, routes_path=folder / "routes.json",
@@ -127,6 +164,12 @@ def generate(map_dir, plan, *, reuse_world=False):
     selected = {}
     trajectories = set()
     batch = None
+    ordinal_views = None
+    if scene.ordinal_mode == "on" and cfg.route_diversity == "prefer":
+        # Check the mandatory counting cue once before spending a per-route
+        # search budget on a map with no viable approach.
+        batch = _InstructionBatch(world, instructions)
+        ordinal_views = batch.planner.visibility
 
     def accept(candidate):
         nonlocal batch
@@ -138,6 +181,14 @@ def generate(map_dir, plan, *, reuse_world=False):
         # Multiple anchors may refer to the same cells. Keep one demonstration.
         if context.trajectory in trajectories:
             return "duplicate_trajectory"
+        if measure:
+            metrics = _route_features(candidate, network, forks)
+            if required_feature == "slope" and metrics["ascent"] + metrics["descent"] == 0:
+                return "no_slope_on_route"
+            if required_feature == "fork" and not metrics["fork_count"]:
+                return "no_forward_fork_on_route"
+            if required_feature == "bridge" and not metrics["bridge"]:
+                return "no_bridge_on_route"
         path, reason = path_stats(scene, candidate, levels["route"], levels["memory"], route_context=context)
         if reason:
             return reason
@@ -148,7 +199,7 @@ def generate(map_dir, plan, *, reuse_world=False):
         candidate["landmark_requirements"] = dict(
             min_landmark_decisions=cfg.min_landmark_decisions,
             min_landmark_dependent_junctions=cfg.min_landmark_dependent_junctions)
-        # Don't open the voxel file until a candidate passes the cheap filters.
+        # Other maps only load voxels after the cheap filters.
         if batch is None:
             batch = _InstructionBatch(world, instructions)
         try:
@@ -162,6 +213,8 @@ def generate(map_dir, plan, *, reuse_world=False):
         trajectories.add(context.trajectory)
         row = dict(route_id=candidate["route_id"], path=path, environment=surroundings,
                    obstacle=obstacle_stats(candidate, record), instruction=labels)
+        if measure:
+            row["features"] = metrics
         if manifest.get("dynamic_obstacles"):
             row["dynamic_obstacles"] = [o["kind"] for o in candidate.get("dynamic_obstacles", ())]
         if manifest.get("interactions"):
@@ -172,18 +225,17 @@ def generate(map_dir, plan, *, reuse_world=False):
         selected[candidate["route_id"]] = row, output
         return None
 
-    routes, report = _plan_routes(cfg, world.geometry, manifest, accept=accept, world=world)
+    routes, report = _plan_routes(cfg, world.geometry, manifest, accept=accept, world=world,
+                                  ordinal_views=ordinal_views)
     # Release the voxel grid and cached views before independent on-disk replay.
-    batch = None
+    batch = ordinal_views = None
     world.release_visibility()
     accepted = [selected[r["route_id"]][0] for r in routes["routes"]]
     report["difficulty"] = dict(plan=plan, environment=world.environment, routes=accepted)
     if report["failed_routes"]:
         # Deliberately leave no routes.json, instructions or .complete in this folder.
         _save(folder/"generation_report.json", report)
-        raise ValueError(f"Only {len(accepted)}/{cfg.num_routes} routes qualified. "
-                         f"Original constraints retained. See {folder/'generation_report.json'} "
-                         f"for rejection counts {report['failure_reasons']}")
+        raise InsufficientRoutes(folder / "generation_report.json", report)
     outputs = [selected[r["route_id"]][1] for r in routes["routes"]]
     combined = outputs[0]
     combined.routes[:] = [o.routes[0] for o in outputs]

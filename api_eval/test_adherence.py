@@ -27,6 +27,51 @@ BACK = dict(route([A, B, C, B, A], ["ab", "bc", "bc", "ab"]),
 
 
 class TestAdherence(unittest.TestCase):
+    def test_entrance_connection_is_local_and_reversible(self):
+        path = [[x, 5, 7] for x in range(4, 0, -1)] + [[0, 5, z] for z in range(7, -1, -1)]
+        road = dict(segment_id="access", axis="z", width=3,
+                    bbox_xz={"min": [-1, 0], "max": [1, 10]}, centerline=[A, [0, 5, 10]])
+        entrance = dict(world_pos=path[0], source_kind="building", source_id="mill",
+                        anchor_type="building_approach")
+        world = dict(road_network=dict(segments=[road]), buildings=[
+            dict(instance_id="mill", entrances=[dict(approach_world_pos=path[0])])])
+        ref = dict(path_world=path + path[-2::-1], anchors=[entrance, dict(world_pos=A), entrance],
+                   road_segment_ids=["access"] * 2, edge_distances=[11, 11],
+                   task="return_to_start", turnaround_index=11)
+        for width in ("auto", 2.0, 1.0, .5):
+            data = route_adherence(ref, world, ref["path_world"], width=width, turnaround_frame=11)
+            for side in ("outbound", "return"):
+                self.assertAlmostEqual(data[side]["inside"], 11)
+                self.assertAlmostEqual(data[side]["rar"], 1)
+            # No rectangle spanning the door and the remote end of this road.
+            shortcut = route_adherence(ref, world, [path[0], A], width=width)
+            self.assertLess(shortcut["outbound"]["rar"], .9)
+            parallel = route_adherence(ref, world, [[4, 5, 3], [2.5, 5, 3]], width=width)
+            self.assertEqual(parallel["outbound"]["inside"], 0)
+        self.assertNotIn("control_paths", road)
+        # A nearby start or a fabricated path without a matching entrance cannot widen the road.
+        invalid = dict(world, buildings=[])
+        self.assertAlmostEqual(route_adherence(ref, invalid, path)["outbound"]["inside"], 9)
+        self.assertEqual(route_adherence(ref, world, [path[0], [4, 5, 4]])["outbound"]["inside"], .5)
+        indexed = dict(world, buildings={"mill": world["buildings"][0]})
+        self.assertEqual(route_adherence(ref, indexed, path)["outbound"]["inside"], 11)
+        # A road endpoint at the same coordinate is not itself an entrance.
+        wrong = dict(entrance, anchor_type="intersection")
+        fake = dict(ref, anchors=[wrong, dict(world_pos=A), wrong])
+        self.assertEqual(route_adherence(fake, world, path)["outbound"]["inside"], 9)
+
+    def test_remote_control_excursion_is_bounded_and_specific_to_its_road(self):
+        path = [[i, 5, 0] for i in range(11)]
+        remote = dict(LINE, edge_distances=[10], path_world=path,
+                      interactions=[dict(branch_index=4, visit=[4, 5, 4])])
+        visit = [A, [4,5,0], [4,5,4], [4,5,0], B]
+        for width in ("auto", 1.5):
+            self.assertAlmostEqual(route_adherence(remote, WORLD, visit, width=width)["outbound"]["rar"], 1.)
+            self.assertLess(route_adherence(LINE, WORLD, visit, width=width)["outbound"]["rar"], 1.)
+            bypass = [A, [4,5,0], [4,5,-4], [4,5,0], B]
+            self.assertLess(route_adherence(remote, WORLD, bypass, width=width)["outbound"]["rar"], 1.)
+        self.assertNotIn("control_paths", ROADS[0])
+
     def test_auto_counts_only_the_paved_lane_inside_a_narrow_gate(self):
         spur = dict(segment_id="ab", axis="x", width=2, centerline=[A, B],
                     bbox_xz={"min": [0, 0], "max": [10, 1]},

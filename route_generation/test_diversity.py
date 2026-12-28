@@ -13,13 +13,44 @@ def line(slot, start, end, z=0):
 
 
 class DiversityTests(TestCase):
-    def test_reverse_and_different_approach_to_same_goal_are_not_duplicates(self):
+    def test_reverse_counts_only_as_shared_road_and_is_kept_if_needed(self):
         straight = line(1, 0, 6)
-        for other in (line(2, 6, 0), line(2, 10, 6)):
-            draw = Mock()
-            result = diversify([straight, other], [10, 10], None, draw)
-            self.assertEqual(result["before"]["max_directed_overlap"], 0)
-            draw.assert_not_called()
+        other = line(2, 6, 0)
+        draw = Mock(return_value=(None, Counter(no_feasible_anchor_path=10)))
+        routes = [straight, other]
+        result = diversify(routes, [10, 10], None, draw)
+        self.assertEqual(result["before"]["max_directed_overlap"], 0)
+        self.assertEqual(result["road_overlap"]["after"]["pairs_ge_80pct"], 1)
+        self.assertIs(routes[1], other)
+        draw.assert_called_once()
+        draw.reset_mock()
+        result = diversify([straight, line(2, 10, 6)], [10, 10], None, draw)
+        self.assertEqual(result["road_overlap"]["before"]["maximum"], 0)
+        draw.assert_not_called()
+
+    def test_reverse_subpath_replacement_continues_with_only_unused_attempts(self):
+        routes = [line(1, 0, 10), line(2, 10, 0)]
+        alternatives = iter([line(2, 11, 1), line(2, 4, 12, z=1)])
+        limits = []
+
+        def draw(slot, budget, improves):
+            limits.append(budget)
+            candidate = next(alternatives)
+            self.assertTrue(improves(candidate))
+            return candidate, Counter(rejected=1)
+
+        report = diversify(routes, [4, 4], None, draw)
+        self.assertEqual(limits, [4, 2])
+        self.assertEqual(report["attempts"], 4)
+        self.assertEqual(report["replaced"], ["route_000002"])
+        self.assertEqual(report["road_overlap"]["before"]["maximum"], 1)
+        self.assertEqual(report["road_overlap"]["after"]["maximum"], 0)
+
+    def test_undirected_multiplicity_and_diagonal_edges(self):
+        from .overlap import coverage, road_edges
+        first = road_edges([[0, 0], [1, 1], [0, 0], [1, 1]])
+        second = road_edges([[1, 1], [0, 0], [1, 0], [2, 0]])
+        self.assertAlmostEqual(coverage(first, second), 1/3)
 
     def test_unavailable_improvement_keeps_original_and_respects_remaining_budget(self):
         routes = [line(1, 0, 10), line(2, 0, 9)]

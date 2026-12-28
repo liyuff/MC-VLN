@@ -1,5 +1,6 @@
 """Tiny split-dataset fixtures. Only the Minecraft save decoder is stubbed."""
 
+import hashlib
 import json
 from pathlib import Path
 import tempfile
@@ -24,6 +25,27 @@ def write(path, data):
 
 def rows(path):
     return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+
+
+class FrameIntegrityTests(unittest.TestCase):
+    def test_ordered_parallel_digest_and_invalid_frames(self):
+        from .validation import _frame_digest
+        with tempfile.TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            expected = hashlib.sha256()
+            for i in range(71):
+                name = folder / f"{i:06d}.png"
+                Image.new("RGB", (8, 6), (50, 90, i)).save(name)
+                expected.update(hashlib.sha256(name.read_bytes()).digest())
+            for cpus in (1, 4):
+                with self.subTest(cpus=cpus), patch("os.cpu_count", return_value=cpus):
+                    self.assertEqual(_frame_digest(folder, 71, 8, 6), expected.hexdigest())
+            Image.new("RGB", (6, 8)).save(folder / "000064.png")
+            with self.assertRaisesRegex(ValueError, "Invalid image 64"):
+                _frame_digest(folder, 71, 8, 6)
+            (folder / "000064.png").write_bytes((folder / "000001.png").read_bytes()[:41])
+            with self.assertRaises(OSError):
+                _frame_digest(folder, 71, 8, 6)
 
 
 class TinyBackend:
@@ -339,6 +361,31 @@ class DatasetTests(unittest.TestCase):
         write(self.output / "splits/val_unseen.json", [b["episode_id"]])
         with self.assertRaises(ValueError):
             verify_dataset(self.output)
+
+    def test_split_preview_and_publish_leave_recordings_and_index_unchanged(self):
+        from .partition import partition_dataset
+        routes, prompts = zip(*(self.example(self.map_dir, lane) for lane in (0, 1)))
+        config = CaptureConfig(self.map_dir, output_dir=self.output, render_width=8, render_height=6)
+        capture_from_data(routes, {"routes": prompts}, config, backend=TinyBackend())
+        snapshot = {p: p.read_bytes() for p in self.output.rglob("*") if p.is_file()}
+        options = dict(seed=11, val_unseen_worlds=0, test_worlds=0)
+        preview = partition_dataset(self.output, **options)
+        self.assertFalse(preview["applied"])
+        self.assertEqual({p: p.read_bytes() for p in snapshot}, snapshot)
+        result = partition_dataset(self.output, apply=True, **options)
+        self.assertTrue(result["applied"])
+        self.assertEqual(preview["assignment_sha256"], result["assignment_sha256"])
+        self.assertEqual(result["episodes"], dict(train=1, val_seen=1, val_unseen=0, test=0))
+        for p, content in snapshot.items():
+            saved = Path(result["previous_splits"]) / p.name if p.parent.name == "splits" else p
+            self.assertEqual(saved.read_bytes(), content)
+        self.assertFalse(partition_dataset(self.output, apply=True, **options)["applied"])
+        audit = verify_dataset(self.output, overlap=.8, audit=True)
+        self.assertEqual(audit["episodes"], 2)
+        self.assertEqual(audit["distinct_outbound_paths"], 2)
+        self.assertEqual(audit["splits"], result["episodes"])
+        self.assertEqual(sum(c["episodes"] for c in audit["cameras"]), 2)
+        self.assertEqual(len(audit["review"]), 2)
 
     def live_batch(self, name, world, *, lane=0, seed=0, unseen=False):
         output = self.root / name

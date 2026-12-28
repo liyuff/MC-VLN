@@ -59,6 +59,52 @@ class ProfilePipelineTests(unittest.TestCase):
                 self.assertEqual(len(a), 2)
                 self.assertEqual(a, b)
 
+    def test_world_reuse_keeps_mode_and_allows_hint_changes(self):
+        with TemporaryDirectory() as tmp:
+            options = dict(difficulty="easy", seed=620100, route_seed=73, instruction_seed=42)
+            active = make_plan(**options, interaction_mode="on")
+            plain = make_plan(**options, interaction_mode="off", interaction_types="button",
+                              button_side="left", min_interactions=2, interaction_hint="mixed")
+            for name, plan, incompatible in (("on", active, plain), ("off", plain, active)):
+                root = Path(tmp) / name
+                first = generate(root, plan)
+                manifest = json.loads((root / "manifest.json").read_bytes())
+                gates = manifest.get("interactions", [])
+                self.assertEqual(bool(gates), name == "on")
+                with self.assertRaisesRegex(ValueError, "World settings"):
+                    generate(root, incompatible, reuse_world=True)
+                if gates:
+                    self.assertEqual(manifest["spec"]["max_trigger_distance"], 5)
+                    for gate in gates:
+                        if gate["kind"] in ("pressure_plate", "lever"):
+                            forward, side = (0, 2) if gate["axis"] == "x" else (2, 0)
+                            door, control = gate["center"], gate["trigger"]
+                            self.assertIn(abs(door[forward] - control[forward]), range(2, 6))
+                            self.assertEqual(abs(door[side] - control[side]), 2)
+                    changed = make_plan(**options, interaction_mode="on", max_trigger_distance=12)
+                    with self.assertRaisesRegex(ValueError, "World settings"):
+                        generate(root, changed, reuse_world=True)
+                self.assertFalse((root / "routes" / "batch_000002").exists())
+                second_plan = (make_plan(**options, interaction_types="wooden_door,pressure_plate,button,lever",
+                                         interaction_hint="off") if gates else make_plan(**options))
+                second = generate(root, second_plan, reuse_world=True)
+                routes = [json.loads(Path(r["routes_path"]).read_bytes())["routes"][0] for r in (first, second)]
+                self.assertEqual(*routes)
+                labels = [json.loads(Path(r["instructions_path"]).read_bytes())["routes"][0]
+                          for r in (first, second)]
+                if gates:
+                    # Individual remote doors choose their controls independently.
+                    kinds = {g["kind"] for g in gates}
+                    self.assertTrue({"button", "wooden_door"} <= kinds)
+                    self.assertTrue(kinds & {"pressure_plate", "lever"})
+                    self.assertTrue(routes[0]["interactions"])
+                    self.assertEqual(labels[0]["events"], labels[1]["events"])
+                    self.assertIn("door", labels[0]["instructions"][0]["text"])
+                    self.assertNotIn("door", labels[1]["instructions"][0]["text"])
+                else:
+                    self.assertEqual(*labels)
+                    self.assertNotIn("interaction", json.dumps([routes, labels, first["routes"]]))
+
     def test_gaps_hint_switch_preserves_path_and_both_directions(self):
         with TemporaryDirectory() as tmp:
             root = Path(tmp) / "gaps"

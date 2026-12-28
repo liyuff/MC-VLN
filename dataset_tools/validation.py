@@ -2,9 +2,11 @@
 from __future__ import annotations
 
 import hashlib
+from io import BytesIO
 from itertools import accumulate
 import json
 import math
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -142,7 +144,7 @@ def check_path(scene, route):
     diagonal = _road_steps(geometry, route)
     for i, (x, z) in enumerate(route["path_grid"]):
         require(type(x) is int and type(z) is int
-                and route["path_world"][i] == [x+ox, y, z+oz]
+                and route["path_world"][i] == [x+ox, geometry.feet_at(x+ox, z+oz), z+oz]
                 and ((x, z) in geometry.centers if i in centers else geometry.is_clear((x, z))),
                 f"Invalid route point {i}")
         if i:
@@ -387,8 +389,35 @@ def _check_labels(route, inst, timing, n):
     require((path, event, frame) == (route["num_steps"], len(events), n), "Incomplete labels")
 
 
-def verify_capture(root, row, *, world_hashes=None):
+def _frame_digest(folder, count, width, height):
+    """Decode the bytes we hash. Consume results in frame order, including errors."""
+    from concurrent.futures import ThreadPoolExecutor
     from PIL import Image
+
+    def check(i):
+        payload = (folder / f"{i:06d}.png").read_bytes()
+        with Image.open(BytesIO(payload)) as image:
+            require(image.format == "PNG" and image.mode == "RGB" and image.size == (width, height),
+                    f"Invalid image {i}")
+            image.load()
+        return hashlib.sha256(payload).digest()
+
+    digest = hashlib.sha256()
+    # Keep at most four full-HD decodes in flight. A large single frame or
+    # short recording needs no thread pool. Bound the queue even on Python 3.10.
+    workers = min(4, os.cpu_count() or 1, 4 * 1920 * 1080 // (width * height))
+    if count < 16 or workers <= 1:
+        for part in map(check, range(count)):
+            digest.update(part)
+    else:
+        with ThreadPoolExecutor(max_workers=workers) as pool:
+            for start in range(0, count, 64):
+                for part in pool.map(check, range(start, min(count, start + 64))):
+                    digest.update(part)
+    return digest.hexdigest()
+
+
+def verify_capture(root, row, *, world_hashes=None):
     from capture import CaptureConfig, Pose, RouteFollower
     from capture.obstacles import check_crossings
     from capture.gates import check_gate_passages
@@ -415,7 +444,6 @@ def verify_capture(root, row, *, world_hashes=None):
     phases, forward = [], []
     positions, jumps, uses, views = [], [], [], []
     require(sum(1 for _ in (cap / "frames").iterdir()) == n, "Unexpected frame count")
-    digest = hashlib.sha256()
     with (cap / "states.jsonl").open(encoding="utf-8") as stream:
         count = 0
         for i, line in enumerate(stream):
@@ -438,15 +466,9 @@ def verify_capture(root, row, *, world_hashes=None):
                     uses.append(action.action.get("use", 0))
             require(action.route_index == state["progress"]["route_index"]
                     and action.done == state["progress"]["done"] == (i == n-1), f"Bad route progress {i}")
-            with (cap / name).open("rb") as image_file:
-                digest.update(hashlib.sha256(image_file.read()).digest())
-                image_file.seek(0)
-                with Image.open(image_file) as image:
-                    require(image.format == "PNG" and image.mode == "RGB" and
-                            image.size == (config.render_width, config.render_height), f"Invalid image {i}")
-                    image.load()
             count += 1
         require(count == n and follower.done, "Incomplete states")
+    frames_sha = _frame_digest(cap / "frames", n, config.render_width, config.render_height)
     with (cap / "actions.jsonl").open(encoding="utf-8") as stream:
         count = 0
         for i, line in enumerate(stream):
@@ -474,7 +496,7 @@ def verify_capture(root, row, *, world_hashes=None):
             checksums[name] = hashlib.sha256((cap / name).read_bytes()).hexdigest()
     report = dict(status="passed", capture_id=row["capture_id"], num_frames=n, num_actions=n-1,
                   num_sentences=len(inst["sentences"]), final_error_xz=round(math.hypot(pose.x-x, pose.z-z), 5),
-                  frames_sha256_tree=digest.hexdigest(), sha256=checksums)
+                  frames_sha256_tree=frames_sha, sha256=checksums)
     # Pre-v2 reports described only the spoken target. Do not rewrite old captures.
     evidence = measure_recording(sample, include_ordinals=meta.get("reference_version") == 2)
     require(timing.get("landmark_visibility") == evidence, "Landmark exposure differs from recorded poses")
@@ -501,10 +523,13 @@ def verify_capture(root, row, *, world_hashes=None):
     return report
 
 
-def _verify_splits(root, samples, outbound):
+def _verify_splits(root, samples, outbound, *, groups=None, overlap=None):
+    from .partition import check_overlap, layouts
+    if groups is None:
+        groups = {name: read(root / "splits" / (name + ".json")) for name in SPLITS}
     ids, worlds, routes = set(), {}, set()
     for split in SPLITS:
-        group = read(root / "splits" / (split + ".json"))
+        group = groups[split]
         require(isinstance(group, list) and len(group) == len(set(group)) and set(group) <= samples.keys()
                 and ids.isdisjoint(group), "Unknown or repeated episode ID: " + split)
         ids.update(group)
@@ -516,9 +541,22 @@ def _verify_splits(root, samples, outbound):
     require(worlds["val_seen"] <= worlds["train"], "val_seen is outside the training worlds")
     require(worlds["val_unseen"].isdisjoint(worlds["train"]) and
             worlds["test"].isdisjoint(worlds["train"] | worlds["val_unseen"]), "World leakage across splits")
+    if worlds["val_unseen"] or worlds["test"] or overlap is not None:
+        layout = layouts(root, set().union(*worlds.values()))
+        assigned = {}
+        for split in ("train", "val_unseen", "test"):
+            for wid in worlds[split]:
+                require(assigned.setdefault(layout[wid], split) == split,
+                        f"World layout leakage across splits: {wid}")
+        if overlap is not None:
+            check_overlap(root, samples, groups, layout, overlap)
+    return groups
 
 
-def verify_dataset(directory):
+def verify_dataset(directory, *, overlap=None, audit=False):
+    from .landmarks import RecordingAudit
+    if audit:
+        evidence = RecordingAudit()
     root = Path(directory).resolve()
     worlds, samples, routes, instructions, captures = {}, {}, {}, {}, set()
     outbound, snapshots = {}, {}
@@ -537,8 +575,14 @@ def verify_dataset(directory):
         outbound[rid] = outbound_key(data["route"])
         report = verify_capture(root, row, world_hashes=snapshots[wid])
         require(read(data["capture_dir"] / "validation.json") == report, "Validation report mismatch")
+        if audit:
+            evidence.add(data, report)
     require(samples, "Empty dataset")
-    _verify_splits(root, samples, outbound)
+    groups = _verify_splits(root, samples, outbound, overlap=overlap)
     for area, ids in (("worlds", worlds), ("routes", routes), ("captures", captures)):
         require({p.name for p in (root / area).iterdir()} == set(ids), "Unindexed entries in " + area)
-    return dict(worlds=len(worlds), routes=len(routes), captures=len(captures), episodes=len(samples))
+    result = dict(worlds=len(worlds), routes=len(routes), captures=len(captures), episodes=len(samples))
+    if audit:
+        result.update(splits={k: len(v) for k, v in groups.items()},
+                      distinct_outbound_paths=len(set(outbound.values())), **evidence.summary())
+    return result

@@ -2,6 +2,16 @@
 
 from itertools import accumulate
 
+from .house_ordinals import ordinal
+
+
+def bridge_in_count(tail, positions, deck):
+    """Keep the single total, including junctions on both banks."""
+    before = sum(at <= deck[0] for at in positions)
+    if not before:
+        return "across the bridge, then " + tail
+    return f"{tail}, crossing the bridge after the {ordinal(before)} one"
+
 
 def can_merge(route, events, start, end):
     """Can [start, end] combine two or three complete, straight outbound edges?"""
@@ -60,7 +70,16 @@ def counted_run(route, events, start, end):
     shape, side = kinds.pop()
     count = {4: "four", 5: "five", 6: "six", 7: "seven", 8: "eight", 9: "nine", 10: "ten"}.get(n, str(n))
     if shape == "t_junction" and side in ("left", "right"):
-        return f"Go straight past the next {count} side roads on your {side}."
-    if shape == "crossroads" and side is None:
-        return f"Go straight through the next {count} crossroads."
-    return None
+        tail = f"past the next {count} side roads on your {side}"
+    elif shape == "crossroads" and side is None:
+        tail = f"through the next {count} crossroads"
+    else:
+        return None
+    # Only the expanded renderer tags a complete crossing. This same exact
+    # reconstruction is required when checking a saved long run.
+    for event in events:
+        deck = event.get("metadata", {}).get("bridge_span")
+        if event["type"] == "FOLLOW" and deck and start <= deck[0] < deck[1] <= end:
+            tail = bridge_in_count(tail, bounds[1:], deck)
+            break
+    return f"Go straight {tail}."

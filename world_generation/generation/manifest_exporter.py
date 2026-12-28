@@ -1,6 +1,27 @@
 import json
 
+from catalog import EXPANSION_ID
 from trigger_limits import MIN_TRIGGER_DISTANCE
+
+
+def landmark_body_xz(building, grid, origin):
+    """Bounds of the raised model in the placed, rotated and graded world.
+
+    The street connector is air and paving is below the entrance's feet.
+    Keeping the forecourt in footprint_xz is essential for doors and spacing.
+    """
+    x, y, z = building["bbox"]["min"]
+    sx, sy, sz = building["size"]
+    ox, oy, oz = origin
+    floor = building["placement_ground_y"]
+    region = grid[x-ox:x-ox+sx, y-oy+floor:y-oy+sy, z-oz:z-oz+sz]
+    if floor < 0 or region.shape != (sx, sy-floor, sz):
+        raise ValueError("landmark body out of bounds")
+    a, b = region.any(axis=1).nonzero()  # Palette entry zero is air.
+    if not len(a):
+        raise ValueError("landmark has no body above its forecourt")
+    return {"min": [x + int(a.min()), z + int(b.min())],
+            "max": [x + int(a.max()), z + int(b.max())]}
 
 
 def write_manifest(path, spec, digest, topology, theme, buildings, roads, spawn, canvas,
@@ -17,6 +38,9 @@ def write_manifest(path, spec, digest, topology, theme, buildings, roads, spawn,
                                    dict(block=canvas.ground, y_range=[y, y])])
     if canvas.natural_decor is not None:
         world["natural_decor"] = canvas.natural_decor
+    for building in buildings:
+        if building["template_id"].startswith(EXPANSION_ID):
+            building["landmark_body_xz"] = landmark_body_xz(building, canvas.grid, lo)
     if {b["district"] for b in buildings} == {"rural", "urban"}:
         world["district_layout"] = spec.district_layout
     fields = ("building_count", "building_gap", "quota", "style", "surface_y", "road_block", "border_margin", "safe_lava")
@@ -30,6 +54,10 @@ def write_manifest(path, spec, digest, topology, theme, buildings, roads, spawn,
         raise ValueError("all buildings and props must match the selected architectural style")
     manifest["spec"]["style"] = next(iter(styles), spec.style)
     manifest["spec"]["ordinal_mode"] = spec.ordinal_mode
+    for name, default in (("block_layout", "regular"), ("landmark_set", "classic"),
+                          ("terrain", "flat"), ("junction_mode", "standard"), ("bridge_mode", "off")):
+        if getattr(spec, name) != default:
+            manifest["spec"][name] = getattr(spec, name)
     if spec.ordinal_mode == "on":
         target = next(b for b in buildings if b.get("ordinal_member"))
         manifest["spec"]["ordinal_template"] = target["template_id"]

@@ -41,7 +41,7 @@ def _straight_links(scene):
     return links
 
 
-def _direction_only(cue, direction, crossings, landmark):
+def _direction_only(cue, direction, crossings, landmark, bridge_span=None):
     """Reject extra locators such as 'at the second intersection' even in TURN_BY."""
     # Visible obstacle and door actions precede the maneuver.
     text = cue["text"].casefold()
@@ -50,6 +50,20 @@ def _direction_only(cue, direction, crossings, landmark):
                if start <= item["path_index"] < end]
     if cue.get("template_id", "").startswith("natural_preview_"):
         return cue["text"] in preview_forms(direction, landmark.slots, actions)
+    if cue.get("template_id", "").startswith("expanded_v1."):
+        from .phrases import STYLES, bridge_command, turn_forms
+        prefix = ", ".join(actions)
+        for style, name in enumerate(STYLES):
+            for i, form in enumerate(turn_forms(direction, landmark.slots, style, landmark.metadata), 1):
+                if cue["template_id"] == f"expanded_v1.{name}.turn_by.{i:02d}":
+                    if actions:
+                        form = prefix + _maneuver_link(prefix, form) + form[:1].lower() + form[1:]
+                    elif bridge_span and start <= bridge_span[0] < bridge_span[1] <= end:
+                        # Only the independently verified approach can precede
+                        # this turn. Its actual locator must still match exactly.
+                        form = bridge_command(style) + form
+                    return text == form.casefold()
+        return False
     if actions:
         prefix = ", ".join(actions)
         text = text.removeprefix(prefix + _maneuver_link(prefix))
@@ -78,7 +92,9 @@ class LandmarkDecisions:
         return cls(scene, LandmarkPlanner(scene, VISIBILITY_DEFAULTS["landmark_max_distance"]))
 
     def preview(self, route):
-        events = extract_events(route, self.scene, planned=True)
+        # The search preview counts potential street decisions only. The
+        # instruction pass verifies the entrance shape before publication.
+        events = extract_events(route, self.scene, planned=True, connector_turns=False)
         self.planner.plan(route, events)
         counts = self.measure(route, events)
         if self.scene.ordinal_mode == "on":
@@ -138,7 +154,7 @@ class LandmarkDecisions:
                 choices.append((distance, other))
         return min(choices)[1] if choices else None
 
-    def measure(self, route, events, sentences=None, *, crossings=None):
+    def measure(self, route, events, sentences=None, *, crossings=None, bridge_span=None):
         if crossings is None:
             crossings = route.get("obstacles", ())
         path = route["path_world"]
@@ -147,6 +163,8 @@ class LandmarkDecisions:
         approach = {}
         previous_turn = 0
         for event in events:
+            if event.type == "CONNECTOR_TURN":
+                previous_turn = event.route_index
             if event.type == "JUNCTION":
                 junctions[event.metadata["edge_index"]].append(event)
                 if event.slots["direction"] != "straight":
@@ -192,7 +210,7 @@ class LandmarkDecisions:
             visited.add(_xz(path[at]))
             building = event.source_ids["building_id"]
             alternative = None
-            if cues is None or relation or _direction_only(cue, direction, crossings, event):
+            if cues is None or relation or _direction_only(cue, direction, crossings, event, bridge_span):
                 alternative = self._alternative(junction, building, path, at,
                                                 numbered=bool(event.metadata.get("house_ordinal") or event.metadata.get("building_ordinal")))
             decisions.append(dict(route_index=at, node_id=node, building_id=building,

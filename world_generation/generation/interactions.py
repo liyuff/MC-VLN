@@ -32,6 +32,9 @@ def _sites(roads, buildings):
     """Avoid entrances, intersections, diagonal streets, obstacles and occupied lots."""
     occupied = [item["footprint_xz"] for item in buildings]
     blocked = {o["road_segment_id"] for o in roads.get("obstacles", ())}
+    if "bridge" in roads:
+        blocked.add(roads["bridge"]["road_segment_id"])
+        occupied.append(roads["bridge"]["bbox_xz"])
     nodes = [n["world_pos"] for n in roads["nodes"]]
     for s in roads["segments"]:
         if (s["kind"] != "main" or s["axis"] not in ("x", "z") or s["width"] != 3
@@ -194,7 +197,8 @@ def _gate(index, segment, center, kind, side, site=None):
 
 
 def plan_interactions(seed, types, side, buildings, roads,
-                      max_trigger_distance=DEFAULT_MAX_TRIGGER_DISTANCE, *, minimum=MIN_TRIGGER_DISTANCE):
+                      max_trigger_distance=DEFAULT_MAX_TRIGGER_DISTANCE, *, minimum=MIN_TRIGGER_DISTANCE,
+                      crossings=()):
     if not types:
         return []
     if side not in SIDES:
@@ -212,7 +216,14 @@ def plan_interactions(seed, types, side, buildings, roads,
     groups = list(dict.fromkeys("remote" if k in REMOTE else k for k in types))
     count = max(3*len(groups), sum(b["worldgen_tier"] != "prop" for b in buildings)//4)
     result = []
+    if crossings:
+        from .dynamic_sites import SPACING as crossing_spacing
+        blocked = {item["road_segment_id"] for item in crossings}
+        def too_close(point):
+            return any(math.dist(point, item["center"]) < crossing_spacing for item in crossings)
     for segment, center in sites:
+        if crossings and (segment["segment_id"] in blocked or too_close(center)):
+            continue
         if any(math.dist(center, pos) < SPACING for pos in locations):
             continue
         kind = groups[len(result) % len(groups)]
@@ -226,7 +237,12 @@ def plan_interactions(seed, types, side, buildings, roads,
             if site is None:
                 continue
         resolved = (rng.choice(("left","right")) if side=="random" else side) if kind=="button" else None
-        result.append(_gate(len(result)+1, segment, center, kind, resolved, site))
+        gate = _gate(len(result)+1, segment, center, kind, resolved, site)
+        if crossings and gate.get("trigger") and too_close(gate["trigger"]):
+            if site is not None:
+                reserved.pop()
+            continue
+        result.append(gate)
         locations.append(center)
         if len(result) == count:
             break

@@ -32,7 +32,9 @@ def make_plan(difficulty="medium", *, overrides=None, seed=None, route_seed=None
               button_side="random", min_interactions=None, max_interactions=None,
               required_interactions=(), interaction_hint="explicit",
               max_trigger_distance=DEFAULT_MAX_TRIGGER_DISTANCE, dynamic_types=None,
-              min_dynamic_obstacles=None, ordinal_mode="off", ordinal_template=None, ordinal_count=None):
+              min_dynamic_obstacles=None, ordinal_mode="off", ordinal_template=None, ordinal_count=None,
+              block_layout="regular", terrain="flat", topology="plaza_grid", junction_mode="standard",
+              bridge_mode="off", landmark_set="classic", wording_set="classic", require_feature=None):
     """Return a serializable plan, including effective defaults and actual seeds."""
     if difficulty not in LEVELS or set(overrides or {}) - set(AXES):
         raise ValueError("Invalid difficulty or unknown axis")
@@ -82,6 +84,24 @@ def make_plan(difficulty="medium", *, overrides=None, seed=None, route_seed=None
         raise ValueError("Require 0 <= min_road_relation_turns <= min_road_relation_decisions")
     world = dict(seed=seed, road_geometry="orthogonal" if route == "easy" else "diagonal",
                  **environment_options(environment), **world_obs)
+    # Omit all default options so existing world receipts and seeded runs still match.
+    for key, value, choices in (
+            ("block_layout", block_layout, ("regular", "irregular", "ring")),
+            ("terrain", terrain, ("flat", "gentle", "rolling")),
+            ("junction_mode", junction_mode, ("standard", "y")),
+            ("bridge_mode", bridge_mode, ("off", "stream")),
+            ("topology", topology, ("plaza_grid", "multi_cluster")),
+            ("landmark_set", landmark_set, ("classic", "expanded"))):
+        if value not in choices:
+            raise ValueError(f"Invalid {key}")
+        if value != choices[0]:
+            world[key] = value
+    if topology == "multi_cluster":
+        if block_layout != "regular" or junction_mode != "standard" or route == "hard":
+            raise ValueError("multi_cluster requires regular streets, standard junctions and easy or medium routes")
+        world["road_geometry"] = "orthogonal"
+    if wording_set not in ("classic", "expanded"):
+        raise ValueError("Invalid wording_set")
     if style is not None:
         world["style"] = style
     if ordinal_mode not in ("on", "off"):
@@ -106,6 +126,8 @@ def make_plan(difficulty="medium", *, overrides=None, seed=None, route_seed=None
                 instruction_difficulty=language, granularity=granularity or default_granularity,
                 landmark_mode="voxel", road_relation_probability=probability,
                 min_road_relation_decisions=minimum, **prompt_obs, **memory_options(memory))
+    if wording_set != "classic":
+        text["wording_set"] = wording_set
     if interaction_mode not in (None, "on", "off"):
         raise ValueError("interaction_mode must be on or off")
     # Save only effective settings. An explicit off must match old worlds exactly,
@@ -137,6 +159,19 @@ def make_plan(difficulty="medium", *, overrides=None, seed=None, route_seed=None
             world["max_trigger_distance"] = max_trigger_distance
         paths.update(min_interactions=lo, max_interactions=hi, required_interactions=required)
         text.update(interaction_hint=interaction_hint)
+    limits = path_limits(route, memory)
+    if require_feature is not None:
+        if require_feature not in ("slope", "fork", "bridge"):
+            raise ValueError("Unknown required route feature")
+        if require_feature == "slope" and terrain == "flat":
+            raise ValueError("A required slope needs gentle or rolling terrain")
+        if require_feature == "fork":
+            if junction_mode != "y" or route == "easy":
+                raise ValueError("A required fork needs Y junctions and medium or hard route geometry")
+            paths["min_diagonal_segments"] = max(1, paths["min_diagonal_segments"])
+        if require_feature == "bridge" and bridge_mode != "stream":
+            raise ValueError("A required bridge needs stream bridge mode")
+        limits["require_feature"] = require_feature
     return dict(levels=levels, world=world, route=paths, instruction=text,
                 instruction_limits=dict(min_road_relation_turns=required_turns),
-                path_limits=path_limits(route, memory), environment_limits=environment_limits(environment))
+                path_limits=limits, environment_limits=environment_limits(environment))

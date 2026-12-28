@@ -8,7 +8,7 @@ from pathlib import Path
 
 import numpy as np
 
-from catalog import validate_attributes
+from catalog import EXPANSION_ID, validate_attributes
 from utils.nbt import read_root
 from frontage import DOOR_PATHS, checked_frontage, door_spur_cells, orient_spur
 from obstacles import CLEARANCE, gap_offsets, obstacle_blocks, verify_obstacles
@@ -17,10 +17,11 @@ from .anvil_exporter import DATA_VERSION, decode_region_blocks
 from .ground import GRASS, SOIL, plan
 from .diagonal import bounds as diagonal_bounds, diagonal_cells
 from .geometry import approach, layout_chunk_bounds, overlaps, road_box
-from .dynamic_sites import plan_dynamic
+from .dynamic_sites import plan_installations
 from dynamic_types import parse_dynamic
-from .interactions import REMOTE, parse_types, plan_interactions
+from .interactions import REMOTE, parse_types
 from .layout import DISTRICT_SETBACK, INSTANCE_FIELDS, district_order, district_span
+from .manifest_exporter import landmark_body_xz
 from .sampler import district
 from .rotator import FORBIDDEN
 from .spec import DISTRICT_LAYOUTS, MIN_BORDER_MARGIN, THEMES, TOPOLOGIES, canonical_style
@@ -63,10 +64,6 @@ def _manifest(path):
                     "invalid min_trigger_distance")
         require(("max_trigger_distance" in spec) == (not set(REMOTE).isdisjoint(kinds))
                 and type(maximum) is int and maximum >= minimum, "invalid max_trigger_distance")
-        expected = plan_interactions(manifest["seed"], kinds, spec["button_side"],
-                                     manifest["buildings"], manifest["road_network"],
-                                     max_trigger_distance=maximum, minimum=minimum)
-        require(manifest["interactions"] == expected, "invalid interaction gate plan")
     else:
         require(not {"interaction_types", "button_side", "interaction_mode", "min_trigger_distance", "max_trigger_distance"}.intersection(spec),
                 "missing interaction gates")
@@ -74,6 +71,22 @@ def _manifest(path):
         require(spec["ordinal_mode"] in ("off", "on"), "invalid ordinal_mode")
     optional = {"ordinal_mode", "building_gap", "template_reuse", "interaction_mode", "interaction_types", "button_side",
                 "min_trigger_distance", "max_trigger_distance"}
+    if "block_layout" in spec:
+        optional.add("block_layout")
+        require(spec["block_layout"] in ("irregular", "ring") and manifest["topology"] == "plaza_grid"
+                and spec["building_count"] >= 26, "invalid block_layout")
+    for key, options in (("terrain", ("gentle", "rolling")), ("landmark_set", ("expanded",)),
+                         ("bridge_mode", ("stream",)), ("junction_mode", ("y",))):
+        if key in spec:
+            optional.add(key)
+            require(spec[key] in options, "invalid " + key)
+    network = manifest["road_network"]
+    require(("bridge" in network) == ("bridge_mode" in spec), "inconsistent bridge option")
+    graded = "terrain" in spec or "bridge_mode" in spec
+    require(all(("grade_half_units" in s) == graded for s in network["segments"]), "missing or unexpected grades")
+    if "landmark_set" not in spec:
+        require(not any(b["template_id"].startswith("mcvln:local_landmarks/") for b in manifest["buildings"]),
+                "expanded landmark in a classic map")
     if spec.get("ordinal_mode") == "on":
         optional.update(("ordinal_template", "ordinal_count"))
         require(isinstance(spec.get("ordinal_template"), str), "missing ordinal_template")
@@ -83,9 +96,6 @@ def _manifest(path):
         optional.add("dynamic_types")
         types = parse_dynamic(spec["dynamic_types"])
         require(types and list(types) == spec["dynamic_types"], "invalid dynamic types")
-        expected = plan_dynamic(manifest["seed"], types, manifest["buildings"], manifest["road_network"],
-                                manifest.get("interactions", ()), world["spawn_pos"], world["bounds"])
-        require(manifest["dynamic_obstacles"] == expected, "invalid dynamic obstacle plan")
     require(spec.keys() - optional == {"building_count", "quota", "style", "surface_y", "road_block",
                                        "border_margin", "safe_lava"}, "missing or unexpected spec fields")
     if "template_reuse" in spec:
@@ -109,6 +119,19 @@ def _manifest(path):
     y = world["surface_y"]
     require(4 <= y <= 200 and world["feet_y"] == y+1 and spec["surface_y"] == y, "invalid surface_y")
     return manifest
+
+
+def _installations(manifest):
+    """Replay installation plans before their supporting terrain was raised."""
+    world, spec = manifest["world"], manifest["spec"]
+    if "interactions" in manifest or "dynamic_obstacles" in manifest:
+        gates, dynamic = plan_installations(
+            manifest["seed"], manifest["buildings"], manifest["road_network"], world["spawn_pos"],
+            world["bounds"], parse_types(spec.get("interaction_types", ())), spec.get("button_side", "random"),
+            parse_dynamic(spec.get("dynamic_types", ())), spec.get("max_trigger_distance", DEFAULT_MAX_TRIGGER_DISTANCE),
+            minimum=spec.get("min_trigger_distance", 5))
+        require(manifest.get("interactions", []) == gates, "invalid interaction gate plan")
+        require(manifest.get("dynamic_obstacles", []) == dynamic, "invalid dynamic obstacle plan")
 
 
 def _voxels(path, world, spec):
@@ -169,6 +192,8 @@ def _roads(manifest, by_id, grid, road):
     y, spawn = world["surface_y"], world["spawn_pos"]
     lo, hi = world["bounds"]["min"], world["bounds"]["max"]
     roads = manifest["road_network"]
+    from .forks import verify_forks
+    verify_forks(roads, spec.get("junction_mode") == "y")
     require(spec["road_block"] == world["road_block"] == roads["road_block"] and roads["surface_y"] == y,
             "road material/elevation mismatch")
     nodes = {n["node_id"]: n["world_pos"] for n in roads["nodes"]}
@@ -453,6 +478,16 @@ def verify_generated_map(map_dir):
         grid, ids = _voxels(path, world, spec)
         road = ids[world["road_block"]]
         _level(path, manifest, grid, road)
+        published = grid
+        for building in manifest["buildings"]:
+            if "landmark_body_xz" in building:
+                require(building["template_id"].startswith(EXPANSION_ID) and
+                        building["landmark_body_xz"] == landmark_body_xz(building, grid, world["bounds"]["min"]),
+                        f"{building['instance_id']}: landmark body does not match placed blocks")
+        if "terrain" in spec or "bridge_mode" in spec:
+            from .terrain import verified_base
+            manifest, grid = verified_base(manifest, grid, ids, _surface(world))
+        _installations(manifest)
         from .dynamic_pack import verify_pack
         verify_pack(path / manifest["files"]["world_dir"], manifest.get("dynamic_obstacles", ()))
         by_id = {b["instance_id"]: b for b in manifest["buildings"]}
@@ -460,7 +495,7 @@ def verify_generated_map(map_dir):
         _obstacle_voxels(manifest, grid, ids)
         _buildings(manifest, by_id, segments)
         _outdoor_space(manifest, grid, ids)
-        _regions(path / manifest["files"]["world_dir"], world, grid, ids)
+        _regions(path / manifest["files"]["world_dir"], world, published, ids)
     except (AttributeError, KeyError, IndexError, TypeError) as exc:
         raise ValueError(f"invalid map field: {exc}") from exc
     result = dict(status="ok", seed=manifest["seed"], topology=manifest["topology"], theme=manifest["theme"],

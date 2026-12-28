@@ -23,6 +23,9 @@ def main(argv=None):
     parser.add_argument("--reuse-world", action="store_true", help="Use an existing matching map and append a new batch.")
     parser.add_argument("--plan-only", action="store_true", help="Print resolved profiles without writing anything.")
     parser.add_argument("--seed", type=int, help="World seed and default route/instruction seeds.")
+    parser.add_argument("--reserve-seeds", nargs="+", type=int, metavar="SEED",
+                        help="Only on route shortfall, try these world seeds in order. "
+                             "Each attempt gets a separate map_SEED subdirectory under --map-dir.")
     parser.add_argument("--route-seed", type=int)
     parser.add_argument("--instruction-seed", type=int)
     parser.add_argument("--num-routes", type=int, default=1)
@@ -31,6 +34,16 @@ def main(argv=None):
     parser.add_argument("--route-diversity", choices=("prefer", "off"), default="prefer",
                         help="Prefer distinct paths within a batch, or keep the original draws.")
     parser.add_argument("--style", choices=("plains", "desert", "snowy", "taiga"))
+    parser.add_argument("--block-layout", choices=("regular", "irregular", "ring"), default="regular",
+                        help="Use offset cross streets or connected rings in a plaza grid.")
+    parser.add_argument("--topology", choices=("plaza_grid", "multi_cluster"), default="plaza_grid")
+    parser.add_argument("--junction-mode", choices=("standard", "y"), default="standard")
+    parser.add_argument("--bridge-mode", choices=("off", "stream"), default="off")
+    parser.add_argument("--terrain", choices=("flat", "gentle", "rolling"), default="flat")
+    parser.add_argument("--landmark-set", choices=("classic", "expanded"), default="classic")
+    parser.add_argument("--wording-set", choices=("classic", "expanded"), default="classic")
+    parser.add_argument("--require-feature", choices=("slope", "fork", "bridge"),
+                        help="Require each outbound route to climb or descend, choose a Y arm, or cross the bridge.")
     parser.add_argument("--bypass-side", choices=("left", "right", "either", "random"))
     parser.add_argument("--obstacle-mode", choices=tuple(GAP_MODES),
                         help="Override the preset obstacle mix. gaps requires both a pit and a lava trench on each route.")
@@ -64,6 +77,9 @@ def main(argv=None):
     parser.add_argument("--json-stdout", action="store_true", help="Print a machine-readable receipt.")
     args = vars(parser.parse_args(argv))
     root, reuse = args.pop("map_dir"), args.pop("reuse_world")
+    reserves = args.pop("reserve_seeds")
+    if reserves and reuse:
+        parser.error("--reserve-seeds cannot change the seed of a reused world")
     preview, as_json = args.pop("plan_only"), args.pop("json_stdout")
     if not root and (reuse or not preview):
         parser.error("--map-dir is required except for --plan-only")
@@ -76,10 +92,18 @@ def main(argv=None):
         if reuse and args["seed"] is None:
             args["seed"] = json.loads((root/"difficulty_world.json").read_bytes())["options"]["seed"]
         plan = make_plan(overrides=overrides, **args)
+        if reserves:
+            if len(set(reserves + [plan["world"]["seed"]])) != len(reserves) + 1:
+                parser.error("Primary and reserve seeds must be distinct")
+            plans = [plan] + [make_plan(overrides=overrides, **{**args, "seed": seed}) for seed in reserves]
         if preview:
-            print(json.dumps(plan, indent=2))
+            print(json.dumps(dict(plan, reserve_seeds=reserves) if reserves else plan, indent=2))
             return 0
-        result = generate(root, plan, reuse_world=reuse)
+        if reserves:
+            from .reserves import generate_with_reserves
+            result = generate_with_reserves(root, plans)
+        else:
+            result = generate(root, plan, reuse_world=reuse)
     except (ValueError, OSError, RuntimeError, KeyError) as error:
         parser.error(str(error))
     if as_json:
@@ -88,6 +112,8 @@ def main(argv=None):
         print("  ".join(f"{axis}={level}" for axis,level in plan["levels"].items()))
         print("World seed", result["world_seed"], " | Routes", result["num_routes"],
               " | Instructions", result["num_instructions"])
+        if reserves:
+            print("Selected map", result["map_dir"], "| Attempt log", result["selection_path"])
         print(result["routes_path"])
         print(result["instructions_path"])
         print(result["report_path"])

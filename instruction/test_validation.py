@@ -8,7 +8,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from . import (InstructionConfig, InstructionGenerationError, generate_instructions,
+from . import (InstructionConfig, InstructionGenerationError, generate_from_data, generate_instructions,
                load_templates, verify_instructions)
 from .__main__ import main
 
@@ -53,6 +53,59 @@ class InstructionValidationTests(unittest.TestCase):
         self.assertEqual(status, 0)
         self.assertEqual(json.loads(output.getvalue())["num_instructions"], 2)
         self.assertEqual(self.config.output_path.read_bytes(), saved)
+
+    def test_variant_retries_preserve_the_first_wording_and_all_boundaries(self):
+        manifest = json.loads(self.config.manifest_path.read_bytes())
+        for mode in ("anchor", "natural"):
+            for returning, seed in ((False, 8), (True, 2)):
+                def render(version, count=2):
+                    cfg = InstructionConfig(self.folder, seed=seed, num_variants=count,
+                                            granularity=mode, return_to_start=returning,
+                                            variant_version=version)
+                    return generate_from_data(manifest, self.route, cfg).routes[0]
+
+                old, new = render(1), render(2)
+                a, b = old["instructions"]
+                self.assertEqual(a["text"], b["text"])
+                first, second = new["instructions"]
+                self.assertEqual(first, a)
+                self.assertEqual(old["events"], new["events"])
+                self.assertNotEqual(first["text"], second["text"])
+                self.assertGreater(second["wording_attempt"], 0)
+                self.assertEqual([first, second], render(2, 5)["instructions"][:2])
+                for key in ("seed", "variant_id", "instruction_id"):
+                    self.assertEqual(second[key], b[key])
+                for src, dst in zip(b["sentences"], second["sentences"], strict=True):
+                    for key in ("event_ids", "event_span", "path_span", "slots"):
+                        self.assertEqual(src[key], dst[key])
+                    self.assertEqual(second["text"][slice(*dst["char_span"])], dst["text"])
+
+    def test_one_valid_template_preserves_short_route_and_marks_duplicate(self):
+        manifest = json.loads(self.config.manifest_path.read_bytes())
+        templates = load_templates()
+        for group in templates["groups"].values():
+            group["templates"] = group["templates"][:1]
+        for name, forms in templates["edge_templates"].items():
+            templates["edge_templates"][name] = forms[:1]
+        result = generate_from_data(manifest, self.route, self.config, templates=templates)
+        a, b = result.routes[0]["instructions"]
+        self.assertEqual(a["text"], b["text"])
+        self.assertEqual(b["duplicate_of"], 0)
+        self.assertNotIn("wording_attempt", b)
+
+    def test_missing_versions_replay_old_duplicates_and_detect_tampering(self):
+        self.config.seed = 8
+        self.config.variant_version = 1
+        generate_instructions(self.config)
+        saved = json.loads(self.config.output_path.read_bytes())
+        del saved["config"]["variant_version"], saved["config"]["feature_version"]
+        write(self.config.output_path, saved)
+        self.assertEqual(verify_instructions(self.config)["num_instructions"], 2)
+        saved["config"]["variant_version"] = 2
+        self.assert_rejected(self.config, saved)
+        for field in ("variant_version", "feature_version"):
+            with self.assertRaisesRegex(ValueError, field):
+                InstructionConfig(self.folder, **{field: True})
 
     def test_same_route_id_but_different_path(self):
         generate_instructions(self.config)

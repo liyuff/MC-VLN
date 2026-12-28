@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import sys
+import warnings
 from copy import deepcopy
 from dataclasses import dataclass
 from pathlib import Path
@@ -12,6 +13,9 @@ from typing import Any, Dict, List, Mapping, Optional, Tuple
 from dataset_tools.writer import stage_dataset, align
 from instruction.return_to_start import TASK as RETURN_TASK, return_route
 from instruction.batches import verify_profile
+from instruction.events import with_shared_anchors
+from instruction.validation import check_connector_turns
+from world_generation.clearance import endpoint_issue, load_blocked_approaches
 from .config import CaptureConfig
 from .dynamic import check_dynamic_passages
 from .follower import RouteFollower
@@ -73,11 +77,26 @@ def _routes(data: Any, default_world: str) -> Tuple[List[Dict[str, Any]], str]:
         source = data
     if isinstance(source, (Mapping, str, bytes)):
         raise TypeError("The routes collection must contain route objects.")
-    return [dict(route) for route in source], default_world
+    shared = data.get("anchors") if isinstance(data, Mapping) and "routes" in data else None
+    return [with_shared_anchors(dict(route), shared) for route in source], default_world
 
 
 def _world_id(route: Mapping[str, Any], fallback: str) -> str:
     return str(route["world_id"]) if route.get("world_id") is not None else fallback
+
+
+def _check_camera(config, backend, instruction):
+    """A deliberate FOV experiment is valid. Conflicting camera records are not."""
+    actual = backend.get("fov")
+    if "fov" in backend and (type(actual) not in (int, float) or actual != config.fov):
+        raise ValueError(f"Backend FOV {actual!r} disagrees with requested FOV {config.fov}")
+    plan = instruction.get("landmark_planning", {})
+    if plan.get("mode") == "voxel" and plan["vertical_fov"] != config.fov:
+        if actual is None:
+            raise ValueError("A custom camera differing from the plan must report its actual FOV")
+        warnings.warn(f"Landmark planning FOV {plan['vertical_fov']} differs from capture FOV "
+                      f"{actual}. Inspect landmark_quality before using this recording.",
+                      UserWarning, stacklevel=2)
 
 
 def capture_from_data(
@@ -108,6 +127,7 @@ def capture_from_data(
     }
     tasks = []
     seen = set()
+    blocked = load_blocked_approaches(Path(config.map_dir))
     for route in records:
         route_id = str(route["route_id"])
         world_id = _world_id(route, default_world)
@@ -118,6 +138,12 @@ def capture_from_data(
             raise ValueError(f"Repeated route: {key}")
         seen.add(key)
         record = instruction_index[key]
+        reason = endpoint_issue(route, blocked)
+        if reason:
+            raise ValueError(f"{world_id}/{route_id}: {reason}. Resample before recording.")
+        # Archived recordings remain readable. Never start a new recording
+        # with a known missing entrance maneuver from an older label file.
+        check_connector_turns(route, record.get("events", []))
         if record.get("task") == RETURN_TASK:
             route = return_route(route, record)
         elif config.return_to_start:
@@ -152,6 +178,7 @@ def _record_batch(tasks, config, backend, writer, settings, output_dir):
                     config.variant_id,
                 )
                 events = instruction_record.get("events", [])
+                _check_camera(config, metadata["backend"], instruction)
                 dynamic = route.get("dynamic_obstacles", ())
                 follower = RouteFollower(route["path_world"], config, route.get("obstacles", ()),
                                          route.get("interactions", ()), dynamic)

@@ -11,8 +11,10 @@ from math import atan2, cos, degrees, floor, hypot, inf, isfinite, radians, sin,
 
 import numpy as np
 
+from world_generation.clearance import blocked_approaches
 from .config import VISIBILITY_DEFAULTS
 from .events import build_scene_context
+from .paired import PAIRED_TEMPLATES, paired_parts
 
 
 # Per planning batch. Never retain grids or observations in a process-wide cache.
@@ -78,7 +80,11 @@ class VisibilityIndex:
     def __init__(self, manifest, voxels_path, *, landmark_max_distance=24,
                  visibility_lookahead=16, visibility_sample_step=1, min_visible_ratio=0.25,
                  min_visible_distance=3, width=640, height=360, pitch=0.0,
-                 vertical_fov=VISIBILITY_DEFAULTS["vertical_fov"], scene=None, cache_ratios=False):
+                 vertical_fov=VISIBILITY_DEFAULTS["vertical_fov"], scene=None, cache_ratios=False,
+                 feature_version=1):
+        # Old recordings have no feature_version. Keep their measurements reproducible.
+        if type(feature_version) is not int or feature_version not in (1, 2):
+            raise ValueError("unsupported feature_version")
         if (not all(isfinite(x) and x > 0 for x in (landmark_max_distance, visibility_lookahead,
                                                      min_visible_distance, width, height))
                 or type(visibility_sample_step) is not int or visibility_sample_step < 1
@@ -106,6 +112,7 @@ class VisibilityIndex:
                     or tuple(bounds.get("size", grid.shape)) != grid.shape
                     or world.get("surface_y", surface) != surface):
                 raise ValueError("voxel grid does not match manifest")
+            self.blocked_approaches = blocked_approaches(manifest, grid, origin, names)
             transparent = {"air", "cave_air", "void_air", "glass", "glass_pane",
                            "grass", "tall_grass", "fern", "water"}
             opaque = [name.split(":")[-1] not in transparent for name in names]
@@ -113,6 +120,7 @@ class VisibilityIndex:
             self.origin = origin.tolist()
         self.buildings = {}
         self.required_features = {}
+        self.paired = {}
         if scene is None:
             scene = build_scene_context(manifest)
         for key, building in scene.buildings.items():
@@ -121,10 +129,16 @@ class VisibilityIndex:
                 continue
             lo = np.asarray(box["min"], dtype=int) - origin
             hi = np.asarray(box["max"], dtype=int) + 1 - origin
-            lo[1] = max(lo[1], surface + 1 - origin[1])  # Never credit the ground.
+            floor = surface + 1
+            if "terrain" in manifest.get("spec", {}) or "bridge_mode" in manifest.get("spec", {}):
+                floor = building["origin"][1] + building["placement_ground_y"]
+            lo[1] = max(lo[1], floor - origin[1])  # Never credit the ground.
             if np.any(lo < 0) or np.any(hi > grid.shape) or np.any(lo >= hi):
                 continue
             self.buildings[key] = lo, hi, list(_facades(self.grid, lo, hi))
+            template = building.get("template_id")
+            if feature_version == 2 and template in PAIRED_TEMPLATES:
+                self.paired[key] = paired_parts(template, grid, self.grid, names, lo, hi, _facades)
             # In this template only the four clock-hand blocks use gray concrete.
             # Locate them in the placed grid so all rotations share the same check.
             feature = building.get("visual", {}).get("required_marker")
@@ -196,10 +210,25 @@ class VisibilityIndex:
         required = self.required_features.get(building_id)
         if required is not None and (not required or any(project(*p) is None for p in required)):
             return 0.0, None
+        ratio, box = self._project_faces(eye, project, lo, hi, faces)
+        if ratio and building_id in self.paired:
+            # Both components must be visible in the same observation. Never
+            # combine the near tower from one frame with the far tower later.
+            parts = self.paired[building_id]
+            if len(parts) != 2:
+                return 0.0, None
+            for part in parts:
+                fraction, _ = self._project_faces(eye, project, *part)
+                ratio = min(ratio, fraction)
+                if not ratio:
+                    return 0.0, None
+        return ratio, box
+
+    def _project_faces(self, eye, project, lo, hi, faces):
         total = visible = 0
         x0, y0, x1, y1 = self.width, self.height, 0, 0
         for axis, high, points in faces:
-            if not (eye[axis] >= hi[axis] if high else eye[axis] <= lo[axis]):
+            if axis is not None and not (eye[axis] >= hi[axis] if high else eye[axis] <= lo[axis]):
                 continue
             total += len(points)
             for point in points:

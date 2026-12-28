@@ -285,13 +285,22 @@ def _publish(writer, dest):
 
 
 @contextmanager
-def stage_dataset(dest, *, append=False):
-    """Only the four data folders and the training index belong to the publisher."""
+def dataset_lock(dest):
+    """Serialise changes to split metadata with capture, build and merge."""
     dest.parent.mkdir(parents=True, exist_ok=True)
     lock = dest.parent / ("." + dest.name + ".lock")
     with lock.open("x"):
         pass
     try:
+        yield
+    finally:
+        lock.unlink()
+
+
+@contextmanager
+def stage_dataset(dest, *, append=False):
+    """Only the four data folders and the training index belong to the publisher."""
+    with dataset_lock(dest):
         indexed = (dest / "index.jsonl").is_file()
         if indexed and not append:
             raise FileExistsError(f"Dataset already exists at {dest}. Use --append or select a new directory.")
@@ -309,8 +318,6 @@ def stage_dataset(dest, *, append=False):
                 writer.resume(dest)
             yield writer
             _publish(writer, dest)
-    finally:
-        lock.unlink()
 
 
 def build_dataset(map_dirs, output_dir=None, *, capture_dirs=None, variant_id=0, append=False):

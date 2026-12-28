@@ -13,7 +13,9 @@
 | [api_eval](api_eval/README.md) | 运行视觉模型导航评测 |
 | [common](common/) | 共享相机参数、通行规则、机关、障碍标注和批次路径 |
 
-在 [world_generation/templates/](world_generation/templates/) 中保留 301 份已审核的结构。生成器按 [recognizable.json](world_generation/recognizable.json) 中的模板 ID 和英文名称采样。默认使用全部 301 个候选模板，关闭建筑序数。需要“右侧第四座风车”等计数任务时加 `--ordinal-mode on`。
+在 [world_generation/templates/](world_generation/templates/) 中保留 301 份经典结构。默认按 [recognizable.json](world_generation/recognizable.json) 中的模板 ID 和英文名称采样，关闭建筑序数。需要“右侧第四座风车”等计数任务时加 `--ordinal-mode on`。
+
+可单独启用 `--landmark-set expanded`（雪地、沙漠各增加 6 个候选地标）和 `--wording-set expanded`（扩展英文表达）。`--terrain gentle` 或 `rolling` 会生成真实起伏路面，`--block-layout irregular` 或 `ring` 可以改变街区布局。桥梁、Y 形岔路和强制经过指定地形的用法见[组合生成示例](difficulty/README.md#可选地标街区与地形)。不加这些参数时继续使用经典模板、原版英文、规则街区和平地。
 
 ## 生成与评测设置
 
@@ -111,7 +113,7 @@ verify_instructions(InstructionConfig(**batch.config))
 
 需要指定更小的候选集合时，复制 `world_generation/recognizable.json` 并按模板 ID 同步调整 `keep`、`names` 和 `attributes`，然后运行 `python -m world_generation generate --template-selection <清单路径>`。审核字段及兼容方式见[模板库说明](world_generation/README.md)。
 
-`--all-templates` 跳过命名清单，使用当前库中可用的结构和原名。内置库的范围仍为 301 份。自备库可用 `--library` 指定，需要自定义名称时另传与之匹配的清单。废弃建筑可用 `--theme frontier_abandoned`。
+`--all-templates` 跳过命名清单，使用当前库中可用的结构和原名。内置经典库有 301 份，显式启用扩展地标后共 313 份。自备库可用 `--library` 指定，需要自定义名称时另传与之匹配的清单。废弃建筑可用 `--theme frontier_abandoned`。
 
 ## 检查代码
 

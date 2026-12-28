@@ -13,6 +13,20 @@ from .config import CaptureConfig
 
 
 class CameraFovTest(unittest.TestCase):
+    def test_capture_camera_agreement_and_ablation(self):
+        from .runner import _check_camera
+
+        inst = dict(landmark_planning=dict(mode="voxel", vertical_fov=100))
+        _check_camera(CaptureConfig("."), {"fov": 100.0}, inst)
+        _check_camera(CaptureConfig("."), {}, inst)
+        for bad in (70, None, "100", True):
+            with self.subTest(bad=bad), self.assertRaisesRegex(ValueError, "Backend FOV"):
+                _check_camera(CaptureConfig("."), {"fov": bad}, inst)
+        with self.assertWarnsRegex(UserWarning, "landmark_quality"):
+            _check_camera(CaptureConfig(".", fov=70), {"fov": 70}, inst)
+        with self.assertRaisesRegex(ValueError, "actual FOV"):
+            _check_camera(CaptureConfig(".", fov=70), {}, inst)
+
     def test_default_and_invalid(self):
         self.assertEqual(CaptureConfig(".").fov, 100.0)
         for value in (True, None, "80", float("nan"), float("inf"), 0, -10, 180):
@@ -44,6 +58,26 @@ class CameraFovTest(unittest.TestCase):
                     self.assertEqual(spec.call_args.kwargs["fov_range"], [expected, expected])
                     self.assertEqual(config.to_dict()["fov"], expected)
                     self.assertEqual(backend.describe()["fov"], expected)
+                    self.assertEqual(spec.call_args.kwargs["resolution"], (640, 360))
+
+                config = CaptureConfig(folder, render_width=854, render_height=480)
+                MineStudioBackend(config)._make_environment(Path(folder, "world.zip"))
+                self.assertEqual(spec.call_args.kwargs["resolution"], (856, 480))
+
+    def test_unaligned_rgb_width_is_center_cropped(self):
+        import numpy as np
+
+        cfg = CaptureConfig(".", render_width=854, render_height=480)
+        backend = MineStudioBackend(cfg)
+        rgb = np.zeros((480, 856, 3), dtype=np.uint8)
+        rgb[:, 1] = 10
+        rgb[:, -2] = 20
+        raw = dict(pov=rgb, player_pos=dict(x=0, y=5, z=0, yaw=0, pitch=0))
+        obs = backend._observation(raw, done=False, executed_action=None)
+        rgb.fill(0)
+        self.assertEqual(obs.rgb.shape, (480, 854, 3))
+        self.assertTrue((obs.rgb[:, 0] == 10).all())
+        self.assertTrue((obs.rgb[:, -1] == 20).all())
 
     def test_live_camera_from_new_and_legacy_recordings(self):
         from api_eval import server

@@ -4,6 +4,9 @@ from dataclasses import replace
 from itertools import groupby
 from math import hypot
 
+from .events import _box, _position, _road_heading, _xz
+from .relations import _axis, _delta, turn_landmark_relation
+
 
 _GENERIC = {"the building", "the roadside decoration", "the meeting point"}
 
@@ -26,6 +29,44 @@ def _distance(box, position):
     x, _, z = position
     a, b, c, d = box
     return hypot(max(a-x, x-c, 0), max(b-z, z-d, 0))
+
+
+def _competing_turn(scene, event, junction, path):
+    """Could walking farther on the same street satisfy the very same cue?
+
+    Check connected exits, including short spurs. A second right turn
+    before the statue is just as plausible even if it is not on the route.
+    """
+    relation = event.slots.get("turn_relation")
+    if relation not in ("before", "alongside") or "building_ordinal" in event.metadata:
+        return False
+    body = scene.buildings[event.source_ids["building_id"]].get("landmark_body_xz")
+    if not body:
+        return False
+    box = _box(body)
+    ids, at = junction.source_ids, junction.route_index
+    point, node = _xz(path[at]), ids["node_id"]
+    incoming = _road_heading(scene, ids.get("incoming_segment_id"), node, True, point)
+    outgoing = _road_heading(scene, ids.get("outgoing_segment_id"), node, False, point)
+    heading = _axis(incoming or _delta(_xz(path[at-1]), point))
+    branch = _axis(outgoing or _delta(point, _xz(path[at+1])))
+    if not heading or not branch:
+        return False
+    pending = list(ids.get("node_ids") or [node])
+    seen = set(pending)
+    while pending:
+        for other in scene.straight_links.get((pending.pop(), heading), ()):
+            if other in seen:
+                continue
+            seen.add(other)
+            pos = _position(scene.nodes[other])
+            facts = turn_landmark_relation(pos, heading, box)
+            if facts.get("turn_relation") != relation:
+                continue
+            if branch in scene.exits.get(other, ()):
+                return True
+            pending.extend(scene.nodes_at.get(pos, (other,)))
+    return False
 
 
 class LandmarkPlanner:
@@ -68,6 +109,12 @@ class LandmarkPlanner:
                 # "Second" requires a view of the first house before passing it,
                 # even when that first house is omitted from the spoken text.
                 origin = event.metadata["count_from_index"]
+                # On entry from another street, a camera looking straight
+                # down the new row at the exact corner is optimistic. Keep
+                # counting from the corner, but prove visibility after one
+                # step of travel. Old worlds retain their previous sampling.
+                if origin and "landmark_body_xz" in building:
+                    origin += 1
                 spans = []
                 prefix = "counted_building" if "building_ordinal" in event.metadata else "counted_house"
                 for bid, index in zip(event.metadata[prefix + "_ids"], event.metadata[prefix + "_indices"]):
@@ -156,8 +203,15 @@ class LandmarkPlanner:
         for _, group in groupby(events, lambda e: e.metadata["edge_index"]):
             edge = list(group)
             end = edge[-1].path_span[1]
-            turns = [e.route_index for e in edge if e.type == "JUNCTION"
+            turns = [e.route_index for e in edge if e.type in ("JUNCTION", "CONNECTOR_TURN")
                      and e.slots["direction"] != "straight"]
+            junction = next((e for e in edge if e.type == "JUNCTION" and e.route_index == end
+                             and e.slots["direction"] != "straight"), None)
+            connector = next((e for e in edge if e.type == "CONNECTOR_TURN"), None)
+            if connector and connector.slots["connector"] == "leave":
+                info = self._assess(connector, "decision", path, last_turn, views)
+                if info["status"] == "eligible":
+                    info["status"] = "selected"
             candidates = []
             for event in edge:
                 if event.type == "ARRIVE" and "building_id" in event.source_ids:
@@ -172,13 +226,16 @@ class LandmarkPlanner:
                     info = self._assess(event, "destination", path, 0, views, identified)
                     if info["status"] == "eligible":
                         info["status"] = "selected"
-                if event.type != "PASS_BUILDING":
+                if event.type != "PASS_BUILDING" or connector:
                     continue
                 at = event.route_index
                 role = "decision" if at in turns else "confirmation"
                 start = max([last_turn] + [i for i in turns if i < at])
                 info = self._assess(event, role, path, start, views)
                 if info["status"] != "eligible":
+                    continue
+                if junction and _competing_turn(self.scene, event, junction, path):
+                    info.update(status="ambiguous_turn", unique=False)
                     continue
                 info["status"] = "alternative"
                 # Prefer exact anchor references, then a sustained view and a known side.

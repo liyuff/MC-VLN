@@ -160,7 +160,7 @@ def _can_carve(center, reserved):
 def _sites(roads, spacing, node_gap, reserved=()):
     nodes = [node["world_pos"] for node in roads["nodes"]]
     mains = [s for s in roads["segments"] if s["kind"] == "main" and s["width"] == 3
-             and s.get("axis") != "diag"]
+             and s.get("axis") != "diag" and s.get("segment_id") != roads.get("bridge", {}).get("road_segment_id")]
     # Keep the outer ring available as an unobstructed alternative on larger grids.
     extent = max((max(abs(x), abs(z)) for s in mains for x, _, z in s["centerline"]), default=0)
     inner, outer = [], []

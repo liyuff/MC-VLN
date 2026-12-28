@@ -3,7 +3,7 @@ from itertools import accumulate, groupby, pairwise
 import math
 
 
-RAR_VERSION = 2
+RAR_VERSION = 3
 
 _RADII = {"intersection": 1.5, "junction": 1.5, "spur_junction": 1.5,
           "building_approach": .75, "entrance": .75}
@@ -136,6 +136,58 @@ def _leg(roads, anchors, positions, width):
     return {"rar": inside/total if total else None, "inside": inside, "total": total}
 
 
+def _entrance_paths(route, manifest, roads, anchors, width):
+    """Extend only the part of a verified entrance edge between the door and pavement.
+
+    An optional entrance can be several blocks off its assigned street. Its
+    connector is part of the recorded grid path, not a new street, and must
+    not extend other visits to the same segment. Never use rollout positions
+    to infer the connector.
+    """
+    path, lengths = route.get("path_world"), route.get("edge_distances")
+    if not path or not lengths or len(lengths) != len(roads):
+        return
+    buildings = manifest.get("buildings", ())
+    if isinstance(buildings, dict):
+        buildings = buildings.values()
+    approaches = {(b["instance_id"], tuple(e["approach_world_pos"]))
+                  for b in buildings if "instance_id" in b
+                  for e in b.get("entrances", ()) if e.get("approach_world_pos")}
+    for i, (a, b) in enumerate(pairwise(accumulate(lengths, initial=0))):
+        road = roads[i]
+        if not road.get("bbox_xz") or road.get("axis") not in ("x", "z"):
+            continue
+        for anchor, start, stop in ((anchors[i], a, b), (anchors[i+1], b, a)):
+            if (anchor.get("source_kind") != "building" or
+                    anchor.get("anchor_type") != "building_approach" or
+                    (anchor.get("source_id"), tuple(path[start])) not in approaches or
+                    tuple(anchor["world_pos"]) != tuple(path[start])):
+                continue
+            # Stop at the pavement. A fixed-width strip can be narrower than
+            # the pavement. In that case follow only the same perpendicular
+            # approach to the centre, never a later detour along the road.
+            box = road["bbox_xz"]
+            line = []
+            step = 1 if stop > start else -1
+            lateral = 2 if road["axis"] == "x" else 0
+            for j in range(start, stop + step, step):
+                p = path[j]
+                if line and (line[-1][1] != p[1] or math.dist(line[-1], p) != 1):
+                    break
+                line.append(p)
+                if all(lo <= v <= hi for lo, v, hi in zip(box["min"], _xz(p), box["max"])):
+                    if width != "auto" and j != stop:
+                        centre = road["centerline"][0][lateral]
+                        q = path[j+step]
+                        if (math.dist(p, q) == 1 and
+                                abs(q[lateral]-centre) < abs(p[lateral]-centre)):
+                            continue
+                    if len(line) > 1:
+                        branch = dict(centerline=line, width=1)
+                        roads[i] = dict(road, control_paths=[*roads[i].get("control_paths", ()), branch])
+                    break
+
+
 def route_adherence(route, manifest, positions, *, width="auto", turnaround_frame=None):
     """Measure horizontal movement within the active reference road on each leg.
 
@@ -179,6 +231,7 @@ def route_adherence(route, manifest, positions, *, width="auto", turnaround_fram
                    for i in accumulate(route["edge_distances"], initial=0)]
     if len(anchors) != len(ids)+1:
         raise ValueError("expected one more anchor than road segments")
+    _entrance_paths(route, manifest, roads, anchors, width)
     n = len(ids)//2 if returning else len(ids)
     cut = len(positions) if turnaround_frame is None else turnaround_frame+1
     outbound = _leg(roads[:n], anchors[:n+1], positions[:cut], width)

@@ -17,10 +17,12 @@ from . import validate_action
 from .adherence import RAR_VERSION, route_adherence
 from capture import CaptureConfig, Observation, Pose, RouteFollower, create_backend
 from capture.obstacles import check_crossings
+from .defaults import DEFAULT_RESOLUTION, FRAME_SIZES
 from capture.gates import check_gate_passages
-from .mn import DEFAULT_EVAL_MODE, EVAL_MODES, MnStop
+from .mn import DEFAULT_EVAL_MODE, EVAL_MODES, MnStop, progress_reference
 from dataset_tools import WorldPreflight, load_sample
 
+SR_VERSION = 2
 STOP_RADIUS = 2.5
 TURNAROUND_RADIUS = 0.75
 TOKEN_KEYS = ("prompt_tokens", "completion_tokens")
@@ -51,6 +53,8 @@ def parse_args(argv=None, *, direct=False):
     parser.add_argument("--eval-mode", choices=EVAL_MODES, default=DEFAULT_EVAL_MODE,
                         help="Daily enables distance early stopping (default). Benchmark disables it.")
     parser.add_argument("--max-calls", type=int, default=1, help="Decision limit, default 1 (unscored)")
+    parser.add_argument("--resolution", choices=tuple(FRAME_SIZES),
+                        help="Live first-person resolution (default 480p, 854x480). Replay uses recorded pixels.")
     parser.add_argument("--route-width-blocks", type=_route_width, default="auto",
                         help="RAR corridor: auto for road bounds or a positive total width")
     parser.add_argument("--mock", action="store_true", help="Use simulated replies without network access")
@@ -68,6 +72,10 @@ def parse_args(argv=None, *, direct=False):
         parser.error("--max-calls must be positive")
     if args.replay and (not args.mock or args.max_calls != 1):
         parser.error("--replay requires --mock and --max-calls 1")
+    if args.replay and args.resolution is not None:
+        parser.error("--replay keeps the recorded frame size. Omit --resolution.")
+    if not args.replay and args.resolution is None:
+        args.resolution = DEFAULT_RESOLUTION
     if args.mock and getattr(args, "memory", "none") != "none":
         parser.error("The scripted mock does not use a model or its memory")
     if args.out.resolve().is_relative_to(args.dataset.resolve()):
@@ -117,14 +125,23 @@ def validate_reply(reply, request, mock):
     return dict(action=action, ticks=ticks, usage=tokens, elapsed_ms=elapsed)
 
 
-def save_image(obs, path):
+def save_image(obs, path, *, expected_size=None):
     image = obs.rgb if isinstance(obs.rgb, Image.Image) else Image.fromarray(obs.rgb)
     if image.mode != "RGB":
         raise ValueError("Expected an RGB observation")
+    if expected_size is not None and image.size != expected_size:
+        raise ValueError(f"Unexpected frame size {image.size}, expected {expected_size}")
     image.save(path, "JPEG", quality=90)
+    return image.size
 
 
-def initial_observation(sample, replay, stack):
+def _recorded_fov(capture):
+    # Older recordings used 70 degrees. Actual backend metadata takes
+    # precedence over requests, consistently with landmark reprojection.
+    return capture.get("backend", {}).get("fov", capture.get("config", {}).get("fov", 70.0))
+
+
+def initial_observation(sample, replay, stack, *, resolution=DEFAULT_RESOLUTION):
     if replay:
         folder = sample["capture_dir"]
         with (folder / "states.jsonl").open(encoding="utf-8") as states:
@@ -134,14 +151,17 @@ def initial_observation(sample, replay, stack):
         with Image.open(folder / "frames/000000.png") as image:
             return None, Observation(image.copy(), Pose(**first["pose"]), 0)
 
-    # Only use recorded render parameters. Never import a factory from a dataset.
+    # Set the renderer's native output size without changing the recorded camera or world.
+    if resolution not in FRAME_SIZES:
+        raise ValueError(f"Unknown live resolution: {resolution!r}")
+    width, height = FRAME_SIZES[resolution]
     capture = sample["capture"]
     recorded = dict(capture["config"])
-    # Captures predating configurable FOV used a fixed 70-degree camera.
-    recorded.setdefault("fov", capture.get("backend", {}).get("fov", 70.0))
-    fields = ("seed", "render_width", "render_height", "fov", "time_of_day", "weather",
+    recorded["fov"] = _recorded_fov(capture)
+    fields = ("seed", "fov", "time_of_day", "weather",
               "initial_pitch", "warmup_steps", "arrival_radius", "height_tolerance")
     config = CaptureConfig(sample["world_dir"], world_dir="save",
+                           render_width=width, render_height=height,
                            **{k: recorded[k] for k in fields if k in recorded})
     route = sample["route"]
     yaw = RouteFollower(route["path_world"], config).initial_yaw
@@ -174,7 +194,9 @@ def rollout(args, decide, *, preflight=None):
     turnaround = path[route["turnaround_index"]] if is_return else None
     turnaround_frame = None
     eval_mode = getattr(args, "eval_mode", DEFAULT_EVAL_MODE)
-    mn = MnStop(turnaround if is_return else path[-1], eval_mode)
+    reference = progress_reference(route) if eval_mode == "daily" else path
+    outbound = reference[:route["turnaround_index"]+1] if is_return else reference
+    mn = MnStop(turnaround if is_return else path[-1], eval_mode, reference=outbound)
     history = []
     tokens = dict.fromkeys(TOKEN_KEYS, 0)
     turn_degrees = 15 if route.get("diagonal_segments") else 10
@@ -183,7 +205,9 @@ def rollout(args, decide, *, preflight=None):
     with ExitStack() as stack:
         trace = stack.enter_context((args.out / "trajectory.jsonl").open("x", encoding="utf-8", buffering=1))
         decisions = stack.enter_context((args.out / "decisions.jsonl").open("x", encoding="utf-8", buffering=1))
-        backend, obs = initial_observation(sample, args.replay, stack)
+        resolution = getattr(args, "resolution", DEFAULT_RESOLUTION)
+        backend, obs = initial_observation(sample, args.replay, stack, resolution=resolution)
+        expected_size = None if args.replay else FRAME_SIZES[resolution]
         record(trace, obs, 0, interactive=interactive)
         positions = [obs.pose.position]
         views = [(obs.pose.yaw, obs.pose.pitch)]
@@ -192,7 +216,7 @@ def rollout(args, decide, *, preflight=None):
         uses = []
         for step in range(1, args.max_calls + 1):
             frame = args.out / f"step_{step:06d}.jpg"
-            save_image(obs, frame)
+            save_image(obs, frame, expected_size=expected_size)
             request = dict(id=secrets.token_hex(16), step=step, model=args.model,
                            instruction=sample["instruction"]["text"], history=history[-12:],
                            jpeg=base64.b64encode(frame.read_bytes()).decode("ascii"))
@@ -229,21 +253,27 @@ def rollout(args, decide, *, preflight=None):
                 if is_return and turnaround_frame is None and math.dist(obs.pose.position, turnaround) <= TURNAROUND_RADIUS:
                     turnaround_frame = len(positions) - 1
                     # The return leg has its own goal, minimum and decision window.
-                    mn = MnStop(path[-1], eval_mode)
+                    mn = MnStop(path[-1], eval_mode, reference=reference[route["turnaround_index"]:])
                 mn.observe(obs.pose.position)
             history.append(dict(action=action, ticks=ticks))
             if step < args.max_calls and mn.check():
                 ending = "mn_early_stop"
                 break
-        save_image(obs, args.out / "final.jpg")
+        frame_size = save_image(obs, args.out / "final.jpg", expected_size=expected_size)
 
     distance = math.dist(obs.pose.position, path[-1])
     scored = not args.mock and args.max_calls > 1
     reached = (turnaround_frame is not None) if is_return else None
     success = ending == "stop" and distance <= STOP_RADIUS and (not is_return or reached)
+    fov = _recorded_fov(sample["capture"])
+    planned = sample["instruction"].get("landmark_planning", {}).get("vertical_fov")
     summary = dict(episode=args.episode, model=args.model, mock=args.mock, replay=args.replay,
+                   fov=fov, planned_fov=planned, camera_matches_plan=fov == planned if planned is not None else None,
+                   turnaround_radius=TURNAROUND_RADIUS if is_return else None,
+                   granularity=sample["instruction"].get("granularity"),
+                   resolution="recorded" if args.replay else resolution, frame_size=list(frame_size),
                    max_calls=args.max_calls, calls=step, sim_steps=obs.sim_step, usage=tokens,
-                   stop_radius=STOP_RADIUS, final_distance=distance, turnaround_reached=reached,
+                   sr_version=SR_VERSION, stop_radius=STOP_RADIUS, final_distance=distance, turnaround_reached=reached,
                    ending=ending, scored=scored, out=str(args.out),
                    eval_mode=eval_mode, mn_stop=mn.details())
     if turn_degrees == 15:
@@ -259,15 +289,21 @@ def rollout(args, decide, *, preflight=None):
         summary["rar"] = route_adherence(route, manifest, positions, width=width,
                                          turnaround_frame=turnaround_frame)
     if route.get("obstacles"):
-        passages = check_crossings(route, positions, jumps, hinted=sample["instruction"]["obstacle_hint"],
-                                   turnaround=turnaround_frame)
-        summary["obstacle_passages"] = passages
-        success = success and all(p["passed"] for p in passages)
+        # Keep jump and bypass diagnostics independent of navigation success.
+        summary["obstacle_passages"] = check_crossings(
+            route, positions, jumps, hinted=sample["instruction"]["obstacle_hint"],
+            turnaround=turnaround_frame)
     if interactive:
         passages = check_gate_passages(route, positions, uses, turnaround=turnaround_frame, views=views)
         summary["interaction_passages"] = passages
         success = success and all(p["passed"] for p in passages)
     summary["success"] = success if scored else None
+    # Report the historical joint criterion separately. Ordinary obstacle
+    # compliance must not change navigation SR v2.
+    obstacles = summary.get("obstacle_passages", [])
+    passed = all(item["passed"] for item in obstacles)
+    summary["obstacle_success"] = passed if scored and obstacles else None
+    summary["strict_success"] = success and passed if scored else None
     return summary
 
 
@@ -277,10 +313,11 @@ def _evaluate(args, decide, *, preflight=None):
         summary = rollout(args, decide, preflight=preflight)
     except Exception as exc:
         failure = dict(episode=args.episode, model=args.model, mock=args.mock, replay=args.replay,
-                       ending="error", error=type(exc).__name__, scored=False, success=None)
+                       sr_version=SR_VERSION, ending="error", error=type(exc).__name__, scored=False, success=None)
         if hasattr(args, "memory"):
             failure["memory_mode"] = args.memory
         failure["eval_mode"] = getattr(args, "eval_mode", DEFAULT_EVAL_MODE)
+        failure["resolution"] = "recorded" if args.replay else getattr(args, "resolution", DEFAULT_RESOLUTION)
         (args.out / "summary.json").write_text(line(failure), encoding="utf-8")
         raise
     (args.out / "summary.json").write_text(line(summary), encoding="utf-8")

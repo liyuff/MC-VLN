@@ -1,7 +1,9 @@
 """在特征锚点图上生成并验收完整长距离路线。"""
 
-from collections import Counter, deque
+from collections import Counter, defaultdict, deque
+from collections.abc import Iterator
 from dataclasses import dataclass, fields, replace
+from functools import lru_cache
 import hashlib
 import heapq
 import json
@@ -11,7 +13,7 @@ import random
 from typing import Any
 
 from .anchors import Anchor
-from .ordinals import approach_prefixes, side_approaches
+from .ordinals import approach_prefixes, ordinal_opportunity, side_approaches
 from .config import RouteConfig
 from .diversity import diversify
 from .dynamic import dynamic_encounters
@@ -158,6 +160,11 @@ class _RoadIndex:
     def __init__(self, graph: RoadGraph, geometry: NavigationGeometry,
                  obstacles: ObstacleIndex | None = None, config: RouteConfig | None = None,
                  scene=None, dynamic=()):
+        # A road index belongs to a single immutable world. Replay from disk
+        # builds a fresh index and never consults this batch's walkability cache.
+        self.geometry = geometry
+        self.allows_step = lru_cache(maxsize=8192)(geometry.allows_step)
+        self.zero_bounds = dict.fromkeys(graph.anchors, 0)
         self.dynamic = dynamic
         self.dynamic_arcs = set()
         self.ordinal = bool(scene and scene.ordinal_mode == "on")
@@ -185,12 +192,15 @@ class _RoadIndex:
                 if not edge.walkable or edge.distance < 1:
                     continue
                 path = _edge_path(edge, key, graph)
-                if not path or not all(geometry.allows_step(p) for p in path):
+                if not path or not all(self.allows_step(p) for p in path):
                     continue
                 if obstacles and obstacles.centers:
                     # A connector can share a road ID without crossing its center.
                     ox, y, oz = config.origin
-                    world = [[x + ox, y, z + oz] for x, z in path]
+                    if getattr(geometry, "pavement", None):
+                        world = [[x+ox, geometry.feet_at(x+ox, z+oz), z+oz] for x, z in path]
+                    else:
+                        world = [[x + ox, y, z + oz] for x, z in path]
                     try:
                         sites = list(obstacles.edge_encounters(world, edge.road_segment_id))
                     except ValueError:
@@ -257,26 +267,31 @@ class _RoadIndex:
         return False
 
 
-def _search_anchor_path(
+def _iter_anchor_paths(
     graph: RoadGraph,
     geometry: NavigationGeometry,
     start: str,
-    goal: str,
+    goal: str | None,
     config: RouteConfig,
     rng: random.Random,
     max_states: int,
     index: _RoadIndex | None = None,
     prefix_anchors: tuple[str, ...] = (),
-) -> tuple[list[str], list[RoadEdge], list[tuple[Point, ...]]] | None:
-    """通过随机 DFS + 反向最短距离剪枝寻找满足预算的锚点路径。"""
+    rows: dict[str, list[tuple[str, ...]]] | None = None,
+) -> Iterator[tuple[list[str], list[RoadEdge], list[tuple[Point, ...]]]]:
+    """Search a fixed pair, or enumerate endpoints after passing an ordinal row."""
     start_pos = graph.anchors[start].grid_pos
-    if start_pos is None or graph.anchors[goal].grid_pos is None:
-        return None
+    if start_pos is None or (goal is not None and graph.anchors[goal].grid_pos is None):
+        return
 
     index = index or _RoadIndex(graph, geometry)
-    distances, hops = index.bounds(goal)
+    if goal is None:
+        # For an open endpoint the remaining distance and hops can both be zero.
+        distances = hops = index.zero_bounds
+    else:
+        distances, hops = index.bounds(goal)
     if start not in distances or distances[start] > config.max_steps:
-        return None
+        return
     normal = config.route_mode == "normal"
     minimum_diagonals = _minimum_diagonals(graph, config)
     # Optimistic lower bound via either endpoint of each required diagonal.
@@ -284,7 +299,7 @@ def _search_anchor_path(
            for a, b, edge in index.diagonals if minimum_diagonals and b in distances]
     detour_threshold = distances[start] * config.max_local_detour
     if not normal and config.max_steps <= detour_threshold:
-        return None
+        return
 
     visits = [(start, 0)]
     path_edges: list[RoadEdge] = []
@@ -295,18 +310,25 @@ def _search_anchor_path(
     shortest_crossing = min(index.crossing_lengths.values(), default=config.max_steps + 1)
     state_count = 0
 
-    def dfs(current: str, used_steps: int, last_turns: list[Turn], diagonal_count: int, dynamic_count=0):
+    def dfs(current: str, used_steps: int, last_turns: list[Turn], diagonal_count: int,
+            dynamic_count=0, passed=False):
         nonlocal state_count
         if state_count >= max_states:
-            return None
+            return
         state_count += 1
         length = visits[-1][1]
         if diagonal_count < minimum_diagonals and not any(
                 length + to_a.get(current, float("inf")) + rest <= config.max_steps
                 for to_a, rest in via):
-            return None
+            return
 
-        if current == goal:
+        if rows and not passed and current in rows:
+            passed = any(len(visits) >= len(row) and
+                         all(a == b[0] for a, b in zip(row, visits[-len(row):]))
+                         for row in rows[current])
+        open_goal = (goal is None and (passed or not rows) and current not in index.blocked_goals
+                     and path_edges and not path_edges[-1].diagonal)
+        if current == goal or open_goal:
             if (config.min_steps <= used_steps <= config.max_steps
                     and diagonal_count >= minimum_diagonals
                     and config.min_anchors <= len(visits) <= config.max_anchors
@@ -314,12 +336,13 @@ def _search_anchor_path(
                     and dynamic_count >= config.min_dynamic_obstacles
                     and all(kind in encountered for kind in config.required_obstacles)
                     and (normal or length > detour_threshold)):
-                return [key for key, _ in visits], list(path_edges), list(edge_paths)
-            return None
+                yield [key for key, _ in visits], list(path_edges), list(edge_paths)
+            if goal is not None:
+                return
         if len(visits) >= config.max_anchors:
-            return None
+            return
         if len(visits) + config.min_dynamic_obstacles - dynamic_count > config.max_anchors:
-            return None
+            return
         if config.min_obstacles or config.required_obstacles:
             # Optimistic lower bound: one remaining obstacle per edge.
             needed = max(config.min_obstacles - len(encountered),
@@ -327,7 +350,7 @@ def _search_anchor_path(
             if (length + needed * shortest_crossing > config.max_steps
                     or len(visits) + needed > config.max_anchors
                     or (config.max_obstacles is not None and len(encountered) + needed > config.max_obstacles)):
-                return None
+                return
 
         options = []
         for next_id, edge, segment in index.adj[current]:
@@ -391,10 +414,8 @@ def _search_anchor_path(
             if kind:
                 encountered.append(kind)
             crossed = (current, next_id, edge.road_segment_id) in index.dynamic_arcs
-            result = dfs(next_id, used_steps + edge.distance, turns, diagonal_count + edge.diagonal,
-                         dynamic_count + crossed)
-            if result is not None:
-                return result
+            yield from dfs(next_id, used_steps + edge.distance, turns, diagonal_count + edge.diagonal,
+                           dynamic_count + crossed, passed)
             if kind:
                 encountered.pop()
             visits.pop()
@@ -406,9 +427,31 @@ def _search_anchor_path(
                 used_grid.difference_update(segment[1:])
             if state_count >= max_states:
                 break
-        return None
+        return
 
-    return dfs(start, 0, [], 0)
+    yield from dfs(start, 0, [], 0)
+
+
+def _search_anchor_path(*args, **kwargs):
+    return next(_iter_anchor_paths(*args, **kwargs), None)
+
+
+def _guided_paths(graph, geometry, config, index, rng):
+    """Rotate starts before revisiting an endpoint on the same search tree."""
+    rows = defaultdict(list)
+    for prefix in index.approaches:
+        rows[prefix[-1]].append(prefix)
+    starts = sorted(graph.anchors)
+    rng.shuffle(starts)
+    active = deque(_iter_anchor_paths(
+        graph, geometry, start, None, config, random.Random(rng.randrange(2**32)),
+        config.max_search_states, index, rows=rows) for start in starts)
+    while active:
+        search = active.popleft()
+        path = next(search, None)
+        if path is not None:
+            active.append(search)
+        yield (rng.randrange(2**32) if path is not None else None), path
 
 
 def _expand_path(
@@ -460,10 +503,11 @@ def _validate_route(
     if config.no_revisit_grid and len(path_grid) != len(set(path_grid)):
         return "repeated_grid_position"
 
+    allows_step = index.allows_step if index is not None and index.geometry is geometry else geometry.allows_step
     for point in path_grid:
         if not geometry.in_bounds(point):
             return "grid_position_out_of_bounds"
-        if not geometry.allows_step(point):
+        if not allows_step(point):
             return "grid_position_not_walkable"
 
     lengths = [0]
@@ -547,7 +591,10 @@ def _make_route_record(
         return None, reason
 
     ox, _, oz = config.origin
-    path_world = [[x + ox, config.feet_y, z + oz] for x, z in path_grid]
+    if getattr(geometry, "pavement", None):
+        path_world = [[x+ox, geometry.feet_at(x+ox, z+oz), z+oz] for x, z in path_grid]
+    else:
+        path_world = [[x + ox, config.feet_y, z + oz] for x, z in path_grid]
 
     anchor_records = []
     for anchor_id in anchor_ids:
@@ -622,6 +669,8 @@ def _generate_one_route(
     requirements: dict[str, int],
     accept=None,
     branches=(),
+    guided=None,
+    guided_after=0,
 ) -> tuple[dict | None, Counter]:
     """随机采样起终点并搜索一条满足约束的完整路线。"""
     failures = Counter()
@@ -672,36 +721,43 @@ def _generate_one_route(
     max_states = getattr(config, "max_search_states", 10000)
 
     for attempt in range(config.max_sampling_attempts):
-        start, goal = rng.sample(anchor_ids, 2)
-        prefix = ()
-        if index.approaches and attempt % 4 != 3:
-            # Leave some ordinary draws for routes that reach the row after a turn.
-            prefix = rng.choice(branches if branches and attempt % 4 < 2 else index.approaches)
-            start = prefix[0]
-            if attempt % 4 == 0:
-                # A turn into the final entrance is an especially useful ordinal cue.
-                goals = [k for k, edge, _ in index.adj[prefix[-1]]
-                         if graph.anchors[k].anchor_type in ("building_approach", "building_entrance")
-                         and k not in prefix]
-                if goals:
-                    goal = rng.choice(goals)
-        if start == goal or goal in index.blocked_goals or goal in prefix:
-            failures["ineligible_goal"] += 1
-            continue
-        route_seed = rng.randrange(0, 2**32)
-        route_rng = random.Random(route_seed)
+        # Leave one in five original draws for other ways of reaching a row.
+        candidate = None
+        if guided is not None and attempt >= guided_after and attempt % 5 != 4:
+            candidate = next(guided, None)
+        if candidate is not None:
+            route_seed, search_result = candidate
+        else:
+            start, goal = rng.sample(anchor_ids, 2)
+            prefix = ()
+            if index.approaches and attempt % 4 != 3:
+                # Leave some ordinary draws for routes that reach the row after a turn.
+                prefix = rng.choice(branches if branches and attempt % 4 < 2 else index.approaches)
+                start = prefix[0]
+                if attempt % 4 == 0:
+                    # A turn into the final entrance is an especially useful ordinal cue.
+                    goals = [k for k, edge, _ in index.adj[prefix[-1]]
+                             if graph.anchors[k].anchor_type in ("building_approach", "building_entrance")
+                             and k not in prefix]
+                    if goals:
+                        goal = rng.choice(goals)
+            if start == goal or goal in index.blocked_goals or goal in prefix:
+                failures["ineligible_goal"] += 1
+                continue
+            route_seed = rng.randrange(0, 2**32)
+            route_rng = random.Random(route_seed)
 
-        search_result = _search_anchor_path(
-            graph,
-            geometry,
-            start,
-            goal,
-            config,
-            route_rng,
-            max_states,
-            index,
-            prefix,
-        )
+            search_result = _search_anchor_path(
+                graph,
+                geometry,
+                start,
+                goal,
+                config,
+                route_rng,
+                max_states,
+                index,
+                prefix,
+            )
 
         if search_result is None:
             failures["no_feasible_anchor_path"] += 1
@@ -766,7 +822,12 @@ def _sampling_context(config, geometry, manifest, *, scene=None, obstacles=None,
                         min_landmark_dependent_junctions=config.min_landmark_dependent_junctions)
     landmarks = None
     if preview and (index.ordinal or any(requirements.values())):
-        views = world.visibility(VISIBILITY_DEFAULTS) if index.ordinal else None
+        # Match the current instruction planner for paired towers and waterfalls.
+        # Legacy draws retain the original whole-building preview.
+        visibility = VISIBILITY_DEFAULTS
+        if config.route_diversity == "prefer":
+            visibility = dict(visibility, feature_version=2)
+        views = world.visibility(visibility) if index.ordinal else None
         planner = LandmarkPlanner(world.scene, VISIBILITY_DEFAULTS["landmark_max_distance"], views)
         landmarks = LandmarkDecisions(world.scene, planner)
     return world.anchors, world.graph(config.max_connector_distance), world.obstacles, index, requirements, landmarks
@@ -785,7 +846,8 @@ def sampling_digest(manifest, options, routes):
     return hashlib.sha256(data.encode()).hexdigest()
 
 
-def _plan_routes(config, geometry, manifest, *, accept=None, scene=None, obstacles=None, world=None):
+def _plan_routes(config, geometry, manifest, *, accept=None, scene=None, obstacles=None, world=None,
+                 ordinal_views=None):
     # The paired generator checks rendered turns, including NEAREST_ROAD cues.
     # Only standalone sampling needs a separate geometry-only preview.
     anchor_result, graph, obstacles, index, requirements, landmarks = _sampling_context(
@@ -796,6 +858,10 @@ def _plan_routes(config, geometry, manifest, *, accept=None, scene=None, obstacl
     failure_counts = Counter()
     remaining = []
     branches = ()
+    guided = None
+    diagonals = _minimum_diagonals(graph, config)
+    if (index.approaches or diagonals) and config.route_diversity == "prefer" and config.route_mode == "normal":
+        guided = _guided_paths(graph, geometry, config, index, rng)
 
     def draw(slot, budget, improves=None):
         def qualify(route):
@@ -806,13 +872,22 @@ def _plan_routes(config, geometry, manifest, *, accept=None, scene=None, obstacl
         # An alternative rejected for one slot may improve a different slot.
         seen = seen_routes if improves is None else seen_routes.copy()
         options = config if improves is None else replace(config, max_sampling_attempts=budget)
+        # Keep the first walk stable when adding more slots to a batch. With
+        # required diagonals, explore through-streets early on subsequent walks.
+        early = diagonals and slot and (index.approaches or improves is not None)
+        delay = 0 if early else budget // 2
         return _generate_one_route(
             graph=graph, geometry=geometry, config=options,
             rng=rng, route_index=slot + 1, seen_routes=seen, index=index,
             landmarks=landmarks, requirements=requirements, accept=qualify,
-            branches=branches if improves is not None else ())
+            branches=branches if improves is not None else (), guided=guided, guided_after=delay)
 
-    for slot in range(config.num_routes):
+    slots = config.num_routes
+    if ordinal_views is not None and not ordinal_opportunity(index, config.origin, world.scene, ordinal_views,
+                                                           geometry=geometry):
+        failure_counts["ordinal_visibility_unavailable"] += 1
+        slots = 0
+    for slot in range(slots):
         route, failures = draw(slot, config.max_sampling_attempts)
         failure_counts.update(failures)
 

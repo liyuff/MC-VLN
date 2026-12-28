@@ -18,6 +18,7 @@ from capture import Observation, Pose
 
 class Simulator:
     closed = False
+    size = (854, 480)
 
     def reset_route(self, route, *, initial_yaw, initial_pitch):
         self.yaw, self.pitch = initial_yaw, initial_pitch
@@ -26,7 +27,7 @@ class Simulator:
         return self.observe(None)
 
     def observe(self, action):
-        image = Image.new("RGB", (12, 8), (50 * self.steps % 255, 0, 0))
+        image = Image.new("RGB", self.size, (50 * self.steps % 255, 0, 0))
         pose = Pose(self.x, self.y, self.z, self.yaw, self.pitch)
         return Observation(image, pose, self.steps, executed_action=action)
 
@@ -94,7 +95,59 @@ class ServerTests(unittest.TestCase):
         self.requests = [json.loads(line.removeprefix(b"MCVLN ")) for line in requests]
         summary = json.loads(result.split(b" ", 1)[1])
         self.assertEqual(summary, json.loads((self.out / "summary.json").read_text()))
+        self.assertEqual(summary["sr_version"], 2)
         return summary
+
+    def test_live_api_default_size_independent_of_recording(self):
+        self.sample["capture"]["config"].update(render_width=1920, render_height=1080, fov=85)
+        with contextlib.ExitStack() as stack, patch.object(server, "create_backend", return_value=self.sim) as factory:
+            server.initial_observation(self.sample, False, stack)
+            config = factory.call_args.args[0]
+            self.assertEqual((config.render_width, config.render_height, config.fov), (854, 480, 85))
+
+    def test_resolution_presets_reach_renderer_and_jpeg(self):
+        self.sample["capture"]["config"].update(render_width=320, render_height=180, fov=85)
+        for mode, expected in [("360p", (640, 360)), ("480p", (854, 480)),
+                               ("720p", (1280, 720)), ("1080p", (1920, 1080))]:
+            with self.subTest(mode=mode):
+                self.sim = Simulator()
+                self.sim.size = expected
+                args = server.parse_args(self.flags + ["--resolution", mode, "--mock"], direct=True)
+                args.out = self.root / mode
+                sent = []
+                def exchange(req):
+                    sent.append(req)
+                    return cli.mock_exchange(req)
+                with patch.object(server, "load_sample", return_value=self.sample), \
+                        patch.object(server, "create_backend", return_value=self.sim) as factory:
+                    result = server.evaluate(args, exchange)
+                cfg = factory.call_args.args[0]
+                self.assertEqual((cfg.render_width, cfg.render_height, cfg.fov), (*expected, 85))
+                self.assertEqual((result["resolution"], result["frame_size"]), (mode, list(expected)))
+                self.assertEqual(len(sent), 1)
+                self.assertEqual(sent[0]["instruction"], self.sample["instruction"]["text"])
+                self.assertNotIn("resolution", sent[0])
+                with Image.open(io.BytesIO(base64.b64decode(sent[0]["jpeg"]))) as im:
+                    self.assertEqual(im.size, expected)
+                with Image.open(args.out / "final.jpg") as im:
+                    self.assertEqual(im.size, expected)
+
+    def test_resolution_flags_and_replay(self):
+        for direct in (True, False):
+            self.assertEqual(server.parse_args(self.flags, direct=direct).resolution, "480p")
+            self.assertEqual(server.parse_args(self.flags + ["--resolution", "720p"], direct=direct).resolution, "720p")
+            for flags in (["--resolution", "4k"], ["--replay", "--mock", "--resolution", "720p"]):
+                with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                    server.parse_args(self.flags + flags, direct=direct)
+
+    def test_wrong_frame_size_fails_before_model_call(self):
+        args = server.parse_args(self.flags + ["--resolution", "720p"])
+        with patch.object(server, "load_sample", return_value=self.sample), \
+                patch.object(server, "create_backend", return_value=self.sim), \
+                self.assertRaisesRegex(ValueError, "Unexpected frame size"):
+            server.evaluate(args, lambda req: self.fail("wrong frame sent"))
+        self.assertTrue(self.sim.closed)
+        self.assertEqual(json.loads((args.out / "summary.json").read_text())["resolution"], "720p")
 
     def test_rollout(self):
         result = self.exercise([("left", 9), ("right", 9), ("forward", 2), ("stop", 0)])
@@ -110,6 +163,45 @@ class ServerTests(unittest.TestCase):
         self.assertEqual(base64.b64decode(self.requests[-1]["jpeg"]), (self.out / "final.jpg").read_bytes())
         self.assertNotEqual(self.requests[0]["jpeg"], self.requests[-1]["jpeg"])
         self.assertNotIn("obstacle_passages", result)
+
+    def test_interact_once_and_cross_instead_of_walking_past(self):
+        from .client import _body
+        from . import validate_action
+        for ticks in (0,2,True):
+            with self.assertRaises(ValueError):
+                validate_action("interact",ticks)
+        self.route.update(path_world=[[0,5,0],[0,5,2],[0,5,5]], interactions=[
+            dict(interaction_id="gate", center=[0,5,2], direction=[0,1], path_index=1, kind="wooden_door")])
+        self.sim = RecordedMotion([(.5,5,i/5) for i in range(26)])
+        result = self.exercise([("interact",1),("forward",25),("stop",0)])
+        self.assertTrue(result["success"])
+        self.assertEqual(result["interaction_passages"][0]["use_frame"],0)
+        trace = [json.loads(s) for s in (self.out / "trajectory.jsonl").read_text().splitlines()]
+        self.assertEqual([r["use"] for r in trace[1:]],[1]+[0]*25)
+        self.assertTrue(all("interactions" not in r for r in self.requests))
+        for request in self.requests:
+            self.assertEqual(request["interaction_mode"], "on")
+            payload = json.loads(_body(request))
+            self.assertIn("interact uses", payload["messages"][0]["content"])
+            self.assertNotIn("wooden_door", str(payload))
+
+    def test_disabled_interactions_preserve_ordinary_navigation(self):
+        from .client import _body, PROMPT
+        with self.assertRaisesRegex(ValueError,"Interaction mode is disabled"):
+            self.exercise([("interact",1)])
+        request = json.loads(self.wire.getvalue().splitlines()[0].removeprefix(b"MCVLN "))
+        self.assertNotIn("interaction_mode", request)
+        prompt = json.loads(_body(request))["messages"][0]["content"]
+        self.assertEqual(prompt, PROMPT)
+        self.assertNotIn("interact", prompt)
+        self.assertNotIn("use", json.loads((self.out / "trajectory.jsonl").read_text()))
+
+    def test_gate_required_even_when_stop_is_within_radius(self):
+        self.route["interactions"] = [
+            dict(interaction_id="gate", center=[0,5,1], direction=[0,1], path_index=1, kind="button")]
+        result = self.exercise([("interact",1),("stop",0)])
+        self.assertFalse(result["success"])
+        self.assertFalse(result["interaction_passages"][0]["passed"])
 
     def test_diagonal_ticks(self):
         from .client import _body
@@ -151,27 +243,78 @@ class ServerTests(unittest.TestCase):
             self.assertEqual(set(request), {"id", "step", "model", "instruction", "jpeg", "history"})
             self.assertEqual(request["instruction"], self.sample["instruction"]["text"])
 
-    def test_ignored_jump_cannot_pass_even_at_goal(self):
+    def test_ignored_jump_is_diagnostic_when_stopped_at_goal(self):
         self.obstacle_route("jump")
         self.sim = RecordedMotion(self.jump_motion(), ignore_jump=True)
         result = self.exercise([("jump_forward", 20), ("stop", 0)])
         self.assertEqual(result["final_distance"], 0)
         self.assertFalse(result["obstacle_passages"][0]["passed"])
-        self.assertFalse(result["success"])
+        self.assertTrue(result["success"])
+
+    def test_missed_jump_at_inclusive_radius_and_just_outside(self):
+        self.obstacle_route("jump", hinted=True)
+        for x, expected in ((1.5, True), (1.501, False)):
+            with self.subTest(x=x):
+                self.out = self.root / f"radius_{x}"
+                self.flags[1] = str(self.out)
+                self.wire = io.BytesIO()
+                self.sim = RecordedMotion([(x, 7, 5)])
+                result = self.exercise([("forward", 1), ("stop", 0)])
+                self.assertEqual(result["final_distance"], math.hypot(x, 2))
+                self.assertFalse(result["obstacle_passages"][0]["passed"])
+                self.assertIs(result["success"], expected)
+
+    def test_jump_and_goal_without_stop_still_fail(self):
+        self.obstacle_route("jump")
+        self.sim = RecordedMotion(self.jump_motion())
+        result = self.exercise([("jump_forward", 19), ("forward", 1)])
+        self.assertEqual((result["ending"], result["final_distance"]), ("budget", 0))
+        self.assertTrue(result["obstacle_passages"][0]["passed"])
+        self.assertIs(result["success"], False)
+
+    def test_detour_to_goal_affects_rar_but_not_success(self):
+        self.obstacle_route("jump")
+        self.route.update(road_segment_ids=["road"], edge_distances=[5])
+        segment = dict(segment_id="road", bbox_xz={"min": [-1, 0], "max": [1, 5]})
+        (self.root / "manifest.json").write_text(json.dumps(dict(road_network=dict(segments=[segment]))))
+        self.sim = RecordedMotion([(3, 5, 0), (3, 5, 5), (0, 5, 5)])
+        result = self.exercise([("forward", 3), ("stop", 0)])
+        self.assertEqual(result["rar"]["outbound"], dict(rar=4/11, inside=4., total=11.))
+        self.assertFalse(result["obstacle_passages"][0]["passed"])
+        self.assertTrue(result["success"])
 
     @staticmethod
     def bypass_motion(x):
         return [(x * min(1, i/5, (20-i)/5), 5, i/4) for i in range(21)]
 
-    def test_hinted_wrong_side_fails(self):
+    def test_hinted_wrong_side_is_diagnostic(self):
         self.obstacle_route("bypass", hinted=True)
         self.sim = RecordedMotion(self.bypass_motion(-.5)[1:])
         result = self.exercise([("forward", 20), ("stop", 0)])
         passage, = result["obstacle_passages"]
         self.assertEqual((passage["required_side"], passage["actual_side"]), ("left", "right"))
-        self.assertFalse(result["success"])
+        self.assertFalse(passage["passed"])
+        self.assertTrue(result["success"])
+        self.assertIs(result["obstacle_success"], False)
+        self.assertIs(result["strict_success"], False)
+        self.assertEqual(result["sr_version"], 2)
 
-    def test_unhinted_return_must_retrace_chosen_side(self):
+    def test_protocol_summary_keeps_camera_and_joint_criterion_out_of_requests(self):
+        self.obstacle_route("bypass", hinted=True)
+        self.sample["capture"]["backend"] = {"fov": 70}
+        self.sample["capture"]["config"]["fov"] = 100
+        self.sample["instruction"].update(granularity="natural", landmark_planning={"vertical_fov": 100})
+        self.sim = RecordedMotion(self.bypass_motion(1.5)[1:])
+        result = self.exercise([("forward", 20), ("stop", 0)], "--eval-mode", "benchmark")
+        self.assertEqual((result["fov"], result["planned_fov"], result["camera_matches_plan"]),
+                         (70, 100, False))
+        self.assertEqual(result["granularity"], "natural")
+        self.assertIs(result["turnaround_radius"], None)
+        self.assertTrue(result["strict_success"] and result["obstacle_success"])
+        for request in self.requests:
+            self.assertEqual(set(request), {"id", "step", "model", "instruction", "jpeg", "history"})
+
+    def test_return_side_is_diagnostic_after_turnaround(self):
         self.obstacle_route("bypass", returning=True)
         outbound = self.bypass_motion(-.5)
         for x, expected in ((-.5, True), (1.5, False)):
@@ -186,7 +329,21 @@ class ServerTests(unittest.TestCase):
                 self.assertEqual((first["actual_side"], back["required_side"]), ("right", "left"))
                 self.assertTrue(first["passed"])
                 self.assertIs(back["passed"], expected)
-                self.assertIs(result["success"], expected)
+                self.assertTrue(result["success"])
+
+    def test_return_with_missed_jumps_still_requires_turnaround(self):
+        self.obstacle_route("jump", returning=True)
+        for z, reached in ((4.25, True), (4.249, False)):
+            with self.subTest(furthest=z):
+                self.out = self.root / f"turn_{z}"
+                self.flags[1] = str(self.out)
+                self.wire = io.BytesIO()
+                self.sim = RecordedMotion([(0, 5, z), (0, 5, 0)])
+                result = self.exercise([("forward", 2), ("stop", 0)])
+                self.assertEqual(result["final_distance"], 0)
+                self.assertEqual([p["passed"] for p in result["obstacle_passages"]], [False, False])
+                self.assertIs(result["turnaround_reached"], reached)
+                self.assertIs(result["success"], reached)
 
     def test_mock_jump_remains_unscored(self):
         self.obstacle_route("jump")
@@ -273,25 +430,89 @@ class ServerTests(unittest.TestCase):
         self.assertIs(result["success"], False)
 
     def test_daily_mn_uses_tick_minimum_before_requesting_next_frame(self):
-        # Touch the goal mid-action. Only the five completed actions count
-        # toward the window, although all six ticks update the minimum.
-        self.sim = RecordedMotion([(0, 5, 2)] + [(21, 5, 2)] * 5)
-        result = self.exercise([("forward", 2)] + [("forward", 1)] * 4, limit=8)
+        # Touch the goal mid-action. Only the three completed actions count
+        # toward the window, although all four ticks update the minimum.
+        self.sim = RecordedMotion([(0, 5, 2)] + [(21, 5, 2)] * 3)
+        result = self.exercise([("forward", 2)] + [("forward", 1)] * 2, limit=8)
         self.assertEqual(result["eval_mode"], "daily")
         self.assertEqual(result["ending"], "mn_early_stop")
         self.assertTrue(result["scored"])
         self.assertIs(result["success"], False)
-        self.assertEqual((result["calls"], result["sim_steps"]), (5, 6))
-        self.assertEqual(result["usage"]["prompt_tokens"], 10)
+        self.assertEqual((result["calls"], result["sim_steps"]), (3, 4))
+        self.assertEqual(result["usage"]["prompt_tokens"], 6)
         check = result["mn_stop"]
         self.assertTrue(check["enabled"] and check["triggered"])
-        self.assertEqual((check["min_distance"], check["threshold_blocks"], check["window"]), (0, 20, 5))
-        self.assertEqual(len(self.requests), 5)
+        self.assertEqual((check["min_distance"], check["threshold_blocks"], check["window"]), (0, 20, 3))
+        self.assertEqual(len(self.requests), 3)
         for request in self.requests:
             self.assertEqual(set(request), {"id", "step", "model", "instruction", "jpeg", "history"})
-        self.assertEqual(len((self.out / "decisions.jsonl").read_bytes().splitlines()), 5)
-        self.assertFalse((self.out / "step_000006.jpg").exists())
+        self.assertEqual(len((self.out / "decisions.jsonl").read_bytes().splitlines()), 3)
+        self.assertFalse((self.out / "step_000004.jpg").exists())
         self.assertTrue((self.out / "final.jpg").is_file())
+
+    def test_legal_detour_can_move_away_from_goal_and_rejoin_after_a_bypass(self):
+        # Travel 40 blocks away, then around the corner and head back.
+        path = ([[x, 5, 0] for x in range(41)] + [[40, 5, z] for z in range(1, 5)]
+                + [[x, 5, 4] for x in range(39, -1, -1)])
+        self.route.update(path_world=path)
+        motion = [(x, y, -3 if 24 <= x < 32 and z == 0 else z) for x, y, z in path[1:]]
+        self.sim = RecordedMotion(motion)
+        result = self.exercise([("forward", 4)] * 21 + [("stop", 0)])
+        self.assertEqual((result["ending"], result["success"]), ("stop", True))
+        self.assertEqual(result["mn_stop"]["reference_step"], len(path) - 1)
+        self.assertGreater(result["mn_stop"]["progress_resets"], 0)
+        self.assertIsNone(result["obstacle_success"])
+        self.assertTrue(result["strict_success"])
+
+    def test_progress_action_is_not_the_first_stalled_decision(self):
+        # An actual short alignment step and a turn at a legal corner.
+        path = ([[x, 5, 0] for x in range(33)] + [[32, 5, z] for z in range(1, 5)]
+                + [[x, 5, 4] for x in range(31, -1, -1)])
+        self.route.update(path_world=path)
+        self.sim = RecordedMotion(path[1:32] + [(31.59, 5, 0), (31.81, 5, 0), (32.06, 5, 0)]
+                                  + path[33:])
+        moves = ([("forward", 8)] * 4 + [("forward", 1), ("right", 1), ("forward", 4)]
+                 + [("forward", 8)] * 4 + [("stop", 0)])
+        result = self.exercise(moves)
+        self.assertEqual((result["ending"], result["success"]), ("stop", True))
+        self.assertEqual(result["mn_stop"]["rule_version"], 3)
+
+    def test_three_stalled_decisions_still_stop_after_progress(self):
+        path = [[x, 5, 0] for x in range(41)] + [[40, 5, 5], [0, 5, 5]]
+        self.route.update(path_world=path)
+        self.sim = RecordedMotion(path[1:33] + [path[32]] * 3)
+        result = self.exercise([("forward", 8)] * 4 + [("right", 1)] * 3, limit=9)
+        self.assertEqual((result["ending"], result["calls"]), ("mn_early_stop", 7))
+        self.assertEqual(result["mn_stop"]["reference_step"], 32)
+
+    def test_daily_bypass_uses_actual_road_center_for_progress_only(self):
+        path = ([[x, 5, 0] for x in range(45)] + [[44, 5, z] for z in range(1, 6)]
+                + [[x, 5, 5] for x in range(43, -1, -1)])
+        self.route.update(path_world=path, obstacles=[
+            dict(obstacle_id="b", kind="bypass", center=[32, 5, 0], direction=[1, 0],
+                 path_index=32, reference_side="left", side="either")])
+        self.sample["instruction"]["obstacle_hint"] = False
+        # Right of the physical block, on the side opposite the expert.
+        self.sim = RecordedMotion(path[1:30] + [(30, 5, 1.4), (30, 5, 1.49)] +
+                                  [(x / 2, 5, 1.53) for x in range(61, 71)] +
+                                  [(35, 5, 1.53)] + path[36:])
+        moves = ([("forward", 10)] * 3 + [("left", 1), ("forward", 8), ("forward", 2),
+                  ("right", 1), ("forward", 9), ("forward", 5), ("forward", 22),
+                  ("forward", 22), ("stop", 0)])
+        result = self.exercise(moves)
+        self.assertEqual((result["ending"], result["success"]), ("stop", True))
+        self.assertTrue(result["obstacle_success"])
+        self.assertEqual(result["obstacle_passages"][0]["actual_side"], "right")
+        self.assertEqual(self.route["path_world"][32], [32, 5, 0])
+
+    def test_repeating_old_positions_does_not_keep_a_wrong_way_rollout_alive(self):
+        path = [[x, 5, 0] for x in range(41)] + [[40, 5, 5], [0, 5, 5]]
+        self.route.update(path_world=path)
+        self.sim = RecordedMotion(path[1:33] + [path[31], path[32]] * 3)
+        result = self.exercise([("forward", 8)] * 4 + [("forward", 1)] * 6)
+        self.assertEqual(result["ending"], "mn_early_stop")
+        self.assertEqual(result["mn_stop"]["reference_step"], 32)
+        self.assertFalse(result["strict_success"])
 
     def test_benchmark_allows_recovery_after_five_distant_actions(self):
         self.sim = RecordedMotion([(23, 5, 2)] * 5 + [(0, 5, 2)])
@@ -304,30 +525,30 @@ class ServerTests(unittest.TestCase):
 
     def test_mn_equality_breaks_the_streak(self):
         # Initial distance is 2. The third decision lands exactly on 2 + 20.
-        self.sim = RecordedMotion([(d, 5, 2) for d in (23, 23, 22, 23, 23, 23, 23)])
-        result = self.exercise([("forward", 1)] * 7 + [("stop", 0)], "--eval-mode", "daily")
-        self.assertEqual((result["ending"], result["calls"]), ("stop", 8))
+        self.sim = RecordedMotion([(d, 5, 2) for d in (23, 23, 22, 23, 23)])
+        result = self.exercise([("forward", 1)] * 5 + [("stop", 0)], "--eval-mode", "daily")
+        self.assertEqual((result["ending"], result["calls"]), ("stop", 6))
         self.assertEqual(result["mn_stop"]["min_distance"], 2)
         self.assertFalse(result["mn_stop"]["triggered"])
 
     def test_mn_recovery_guard_slides_and_includes_one_block_boundary(self):
         # First window gains 2 blocks, the next window gains exactly 1.
-        self.sim = RecordedMotion([(0, 5 + d, 2) for d in (27, 26, 26, 26, 25, 25)])
-        result = self.exercise([("forward", 1)] * 6, "--mock", limit=7)
-        self.assertEqual((result["ending"], result["calls"]), ("mn_early_stop", 6))
+        self.sim = RecordedMotion([(0, 5 + d, 2) for d in (27, 26, 25, 25)])
+        result = self.exercise([("forward", 1)] * 4, "--mock", limit=5)
+        self.assertEqual((result["ending"], result["calls"]), ("mn_early_stop", 4))
         self.assertFalse(result["scored"])
         self.assertIsNone(result["success"])
 
-    def test_mn_new_best_mid_action_clears_previous_four_checks(self):
-        self.sim = RecordedMotion([(24, 5, 2)] * 4 + [(0, 5, 2), (24, 5, 2)])
-        result = self.exercise([("forward", 1)] * 4 + [("forward", 2), ("stop", 0)])
-        self.assertEqual((result["ending"], result["calls"]), ("stop", 6))
+    def test_mn_new_best_mid_action_clears_previous_two_checks(self):
+        self.sim = RecordedMotion([(24, 5, 2)] * 2 + [(0, 5, 2), (24, 5, 2)])
+        result = self.exercise([("forward", 1)] * 2 + [("forward", 2), ("stop", 0)])
+        self.assertEqual((result["ending"], result["calls"]), ("stop", 4))
         self.assertEqual(result["mn_stop"]["min_distance"], 0)
 
     def test_mn_does_not_override_exhausted_budget(self):
-        self.sim = RecordedMotion([(23, 5, 2)] * 5)
-        result = self.exercise([("forward", 1)] * 5)
-        self.assertEqual((result["ending"], result["calls"]), ("budget", 5))
+        self.sim = RecordedMotion([(23, 5, 2)] * 3)
+        result = self.exercise([("forward", 1)] * 3)
+        self.assertEqual((result["ending"], result["calls"]), ("budget", 3))
         self.assertFalse(result["mn_stop"]["triggered"])
 
     def test_mn_uses_turnaround_then_resets_for_return_within_action(self):
@@ -369,7 +590,7 @@ class ServerTests(unittest.TestCase):
         (self.root / "manifest.json").write_text(json.dumps(dict(road_network=dict(segments=[segment]))))
         result = self.exercise([("forward", 4), ("stop", 0)])
         self.assertEqual(result["route_width_blocks"], "auto")
-        self.assertEqual(result["rar_version"], 2)
+        self.assertEqual(result["rar_version"], 3)
         self.assertEqual(result["rar"]["outbound"], dict(rar=.75, inside=3., total=4.))
 
     def test_summary_counts_each_leg_but_never_sends_geometry(self):
@@ -380,7 +601,7 @@ class ServerTests(unittest.TestCase):
         moves = [("forward", 2), ("right", 9), ("right", 9), ("forward", 2), ("stop", 0)]
         result = self.exercise(moves, "--route-width-blocks", "2.5")
         self.assertEqual(result["route_width_blocks"], 2.5)
-        self.assertEqual(result["rar_version"], 2)
+        self.assertEqual(result["rar_version"], 3)
         for key in ("outbound", "return"):
             self.assertEqual(result["rar"][key], dict(rar=1., inside=2., total=2.))
         for req in self.requests:
@@ -400,6 +621,7 @@ class ServerTests(unittest.TestCase):
         row = dict(frame_id=0, image_path="frames/000000.png", pose=Pose(0, 5, 0, 0, 0).to_dict())
         (self.root / "states.jsonl").write_text(server.line(row) + "never read this")
         result = self.exercise([("forward", 4)], "--mock", "--replay")
+        self.assertEqual((result["resolution"], result["frame_size"]), ("recorded", [10, 10]))
         self.assertEqual((result["ending"], result["sim_steps"], result["success"]), ("replay", 0, None))
 
     def test_bad_action_closes_backend(self):
@@ -408,7 +630,10 @@ class ServerTests(unittest.TestCase):
         self.assertTrue(self.sim.closed)
         self.assertEqual(self.sim.steps, 0)
         self.assertNotIn(b"MCVLN_RESULT", self.wire.getvalue())
-        self.assertEqual(json.loads((self.out / "summary.json").read_text())["ending"], "error")
+        failure = json.loads((self.out / "summary.json").read_text())
+        self.assertEqual((failure["sr_version"], failure["ending"]), (2, "error"))
+        self.assertFalse(failure["scored"])
+        self.assertIsNone(failure["success"])
 
     def test_response_matching_and_limits(self):
         request = dict(id="a"*32, step=1, model="test")

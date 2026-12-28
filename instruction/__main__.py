@@ -19,7 +19,7 @@ import sys
 from typing import Optional, Sequence
 
 from .config import (GRANULARITIES, InstructionConfig, ROAD_DEFAULTS, ROAD_PRESETS,
-                     VISIBILITY_DEFAULTS, resolve_granularity)
+                     VISIBILITY_DEFAULTS, WORDING_SETS, resolve_granularity)
 from .generator import generate_instructions
 from .verify import verify_instructions
 
@@ -76,6 +76,10 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--seed", type=int, default=None,
         help="Base random seed; omitted values are generated once and reported in the result.",
+    )
+    parser.add_argument(
+        "--wording-set", choices=WORDING_SETS, default="classic",
+        help="English wording bank. Expanded cycles through concise, natural and grounded styles.",
     )
     parser.add_argument(
         "--num-variants", type=_positive_int, default=1,
@@ -149,6 +153,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             output_dir=args.output_dir,
             seed=args.seed,
             num_variants=args.num_variants,
+            wording_set=args.wording_set,
             combine_probability=args.combine_probability,
             return_to_start=args.return_to_start,
             obstacle_hint=args.obstacle_hint,

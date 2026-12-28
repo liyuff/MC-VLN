@@ -46,6 +46,34 @@ class JunctionTests(unittest.TestCase):
         return _search_anchor_path(graph, self.geometry, "0", str(len(graph.anchors)-1),
                                    config(**options), random.Random(7), 100)
 
+    def test_open_search_must_pass_the_row_and_respect_blocked_goals_and_limits(self):
+        from .long_route import _iter_anchor_paths, _RoadIndex
+        graph = graph_for([(x, 1) for x in (1, 5, 10, 16, 22, 27)])
+        index = _RoadIndex(graph, self.geometry)
+        index.blocked_goals.add("3")
+        rows = {"2": [("1", "2")]}
+
+        def endpoints(limit, start="0"):
+            return [ids[-1] for ids, _, _ in _iter_anchor_paths(
+                graph, self.geometry, start, None, config(), random.Random(1), limit, index, rows=rows)]
+
+        self.assertEqual(endpoints(100), ["2", "4", "5"])
+        self.assertEqual(endpoints(4), ["2"])
+        self.assertEqual(endpoints(100, "5"), [])
+
+    def test_guided_draws_rotate_starts_without_forcing_one_way(self):
+        from .long_route import _guided_paths, _RoadIndex
+        graph = graph_for([(x, 1) for x in (1, 5, 10, 16, 22)])
+        index = _RoadIndex(graph, self.geometry)
+        index.approaches = (("1", "2"), ("2", "1"))
+        def collect():
+            return [path[0] for seed, path in _guided_paths(
+                graph, self.geometry, config(), index, random.Random(7)) if path]
+        paths = collect()
+        self.assertEqual(collect(), paths)
+        self.assertEqual(len({p[0] for p in paths[:5]}), 5)
+        self.assertTrue(all("1" in p and "2" in p for p in paths))
+
     def test_only_head_on_t_before_six_blocks_is_rejected(self):
         center = (10, 10)
         exits = {center: frozenset({(-1, 0), (0, -1), (0, 1)})}
@@ -104,6 +132,20 @@ class JunctionTests(unittest.TestCase):
             if depth == 4:
                 self.assertEqual(self.search(graph)[0], ["0", "3"])
                 self.assertEqual(detour[0], ["0", "1", "2", "3"])
+
+    def test_walkability_reuse_is_local_to_the_index_and_world(self):
+        from .long_route import _RoadIndex
+        graph = graph_for([(2, 2), (22, 2)])
+        path = list(graph.edges[0].path_grid)
+        index = _RoadIndex(graph, self.geometry)
+        prior = index.allows_step.cache_info().hits
+        self.assertIsNone(_validate_route(["0", "1"], path, graph, self.geometry, config(), index))
+        self.assertEqual(index.allows_step.cache_info().hits - prior, len(path))
+        other = NavigationGeometry(self.geometry.manifest)
+        other.footprints.append((10, 2, 10, 2))
+        for replay in (index, _RoadIndex(graph, other)):
+            self.assertEqual(_validate_route(["0", "1"], path, graph, other, config(), replay),
+                             "grid_position_not_walkable")
 
     def test_inaccessible_shortcut_cannot_force_a_detour(self):
         graph = graph_for([(2, 2), (2, 6), (22, 6), (22, 2)], shortcut=True)

@@ -181,9 +181,12 @@ class MineStudioBackend:
 
         # load_filename is consumed by HumanSurvival.create_agent_start().
         # Its XML handler inserts the path literally, hence escape XML text.
+        # Keep RGB scanlines aligned for MineStudio's native readback.
+        # A width of 854 crashes the renderer. Drop padding in _observation.
+        render_width = (self.config.render_width + 3) // 4 * 4
         spec = HumanSurvival(
             load_filename=escape(str(archive_path)),
-            resolution=(self.config.render_width, self.config.render_height),
+            resolution=(render_width, self.config.render_height),
             fov_range=[self.config.fov, self.config.fov],
             gamma_range=[2.0, 2.0],
             guiscale_range=[1, 1],
@@ -261,7 +264,12 @@ class MineStudioBackend:
         try:
             # The low-level POVObservation already decodes RGB at resolution;
             # copy because a later environment step must not change this frame.
-            rgb = raw["pov"].copy()
+            pixels = raw["pov"]
+            width = self.config.render_width
+            if width % 4:
+                left = (pixels.shape[1] - width) // 2
+                pixels = pixels[:, left:left + width]
+            rgb = pixels.copy()
         except (KeyError, AttributeError) as exc:
             raise CaptureBackendError("MineStudio raw obs must include the RGB pov array.") from exc
         return Observation(
