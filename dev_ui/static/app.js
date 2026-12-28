@@ -1,7 +1,11 @@
 import {createMap} from './map.js';
 
+import {createCommands} from './commands.js';
+import {createConsole} from './console.js';
+
 const $ = selector => document.querySelector(selector);
 const icons = {
+  disk:'M3 6a9 3 0 1 0 18 0a9 3 0 1 0-18 0v12a9 3 0 0 0 18 0V6M3 12a9 3 0 0 0 18 0',
   map:'M3 6l6-3 6 3 6-3v15l-6 3-6-3-6 3z M9 3v15m6-12v15',
   film:'M3 4h18v16H3z M7 4v16M17 4v16M3 9h4M3 15h4M17 9h4M17 15h4',
   chart:'M3 3v18h18M8 16v-4m5 4V5m5 11V9',
@@ -44,13 +48,15 @@ const tabs = {
   batch:{list:'batches', label:'地图与批次', report:'生成报告', path:'staging',
     empty:'还没有生成批次', hint:'新建一个批次，或将带有 manifest.json 和 routes 的地图放入下方目录。'},
   episode:{list:'episodes', label:'采集样本', report:'验收记录', path:'dataset',
-    empty:'还没有采集样本', hint:'在路线检查页复制采集命令，在已配置 MineStudio 的环境运行。将含 index.jsonl 的数据集放入下方目录后刷新。'},
+    empty:'还没有采集样本', hint:'从路线检查页配置采集，或选择已有的暂存数据集。放入含 index.jsonl 的数据集后可重新扫描。'},
   run:{list:'runs', label:'评测记录', report:'评测报告', path:'runs',
-    empty:'还没有评测记录', hint:'将 api_eval 输出的运行目录放到下方路径后刷新。每次评测应包含 summary.json。'},
+    empty:'还没有评测记录', hint:'在采集回放中选择样本开始评测，或将包含 summary.json 的运行目录放到下方路径后刷新。'},
 };
 let info, view = 'batch', data, route, record, instruction, cues = [], frames = [], decisions = [];
 let index = 0, active = -1, timer, request = 0, job = {state:'idle'};
 const selections = {};
+let commands, taskConsole, datasetId = 'dataset';
+const replayParams = () => view === 'episode' ? {dataset_id:datasetId} : {};
 const map = createMap($('#map'), i => seek(i, true));
 const source = $('#source'), items = $('#items'), slider = $('#seek');
 
@@ -76,32 +82,65 @@ function placeholder(title, hint, button, fn) {
   $('#empty button').onclick = fn;
 }
 function availability() {
-  $('#related').hidden = !data || view === 'batch' || (view === 'run' && data.reference_missing);
+  const formal = view === 'episode' && datasetId === 'dataset';
+  $('#related').hidden = !data || !(formal || (view === 'run' && !data.reference_missing));
+  $('#eval-episode').hidden = !formal;
+  $('#eval-episode').disabled = !data;
   $('#related').textContent = view === 'episode' ? '查看关联评测' : '查看专家回放';
   $('#verify').disabled = data?.status !== 'ready' || job.state === 'running';
-  $('#capture').disabled = data?.status !== 'ready' || !instruction?.capture_command;
+  $('#configure').disabled = !data;
+  $('#configure option[value="instruction_gen"]').disabled = data?.status === 'incomplete';
+  $('#configure option[value="verify"]').disabled = data?.status !== 'ready';
+  for (const choice of ['capture','export']) {
+    $('#configure option[value="'+choice+'"]').disabled = data?.status !== 'ready' || !instruction?.capture_command;
+  }
   $('#report').disabled = !data;
   $('#new').disabled = job.state === 'running';
 }
 
-async function load(viewName, id, scan = true) {
-  const ticket = ++request;
+function switchView(viewName) {
   stop();
+  if (view === 'commands' && viewName !== view) {
+    const password = $('#command-panel input[type=password]');
+    if (password) password.value = '';
+  }
   view = viewName;
+  const bench = view === 'commands';
+  $('#bench').hidden = !bench;
+  $('.bar').hidden = bench;
+  $('#empty').hidden = $('.workspace').hidden = true;
+  document.querySelectorAll('nav button').forEach(el => el.setAttribute('aria-pressed', el.dataset.view === view));
+  return ++request;
+}
+
+async function load(viewName, id, scan = true) {
+  const ticket = switchView(viewName);
+  if (view === 'commands') return;
   data = instruction = undefined;
   availability();
-  document.querySelectorAll('nav button').forEach(el => el.setAttribute('aria-pressed', el.dataset.view === view));
   const tab = tabs[view];
   $('#source-label').textContent = tab.label;
-  $('#route-wrap').hidden = $('#verify').hidden = $('#capture').hidden = view !== 'batch';
+  $('#route-wrap').hidden = $('#verify').hidden = $('#configure').hidden = view !== 'batch';
+  $('#dataset-wrap').hidden = view !== 'episode';
   $('#route').replaceChildren();
   $('#report span').textContent = tab.report;
-  $('#empty').hidden = $('.workspace').hidden = true;
   try {
     if (scan) {
       source.disabled = true;
       source.replaceChildren(new Option('正在加载…', ''));
-      const rows = await api(tab.list);
+      if (view === 'episode') {
+        const roots = await api('datasets');
+        if (ticket !== request) return;
+        options($('#episode-root'), roots.map(r => [r.id, r.id === 'dataset' ? '正式数据集' : r.id]));
+        if (!roots.some(r => r.id === datasetId)) {
+          toast('所选暂存数据集已不可用，已切换到正式数据集');
+          datasetId = 'dataset';
+          id = undefined;
+        }
+        $('#episode-root').value = datasetId;
+        availability();
+      }
+      const rows = await api(tab.list, replayParams());
       if (ticket !== request) return;
       options(source, rows.map(r => [r.id,sourceLabel(r)]));
       if (!rows.length) {
@@ -116,7 +155,7 @@ async function load(viewName, id, scan = true) {
     }
     selections[view] = source.value;
     source.title = source.value;
-    const detail = await api(view, {id:source.value});
+    const detail = await api(view, {id:source.value, ...replayParams()});
     if (ticket !== request) return;
     data = detail;
     availability();
@@ -265,7 +304,7 @@ function seek(value, pause = false, forceCue) {
     empty.hidden = !missing;
     if (!missing) {
       img.onerror = () => { img.hidden = true; empty.hidden = false; empty.textContent = '找不到当前帧'; };
-      img.src = '/api/frame?' + new URLSearchParams({kind:view, id:source.value, index});
+      img.src = '/api/frame?' + new URLSearchParams({kind:view, id:source.value, index, ...replayParams()});
     }
   }
   map.update(index,active,frame);
@@ -288,10 +327,8 @@ function play() {
 }
 
 const details = $('#details'), create = $('#create');
-let showingJob = false;
 function show(title, ...elements) {
   stop();
-  showingJob = false;
   $('#details h2').textContent = title;
   $('#content').replaceChildren(...elements);
   if (!details.open) details.showModal();
@@ -321,13 +358,13 @@ function commandButton(command) {
   button.onclick = () => copy(command,button);
   return button;
 }
-$('#capture').onclick = () => {
+function exportCapture() {
   const cmd = instruction.capture_command;
   show('采集当前路线',node('p','在已配置 MineStudio 的 Linux 环境中，从 MC-VLN 根目录运行。请核对迁移后的目录。' +
     (cmd.includes('--append') ? '检测到已有索引，命令会追加采集。' : '') +
     (route.dynamic_obstacles?.length ? '动态障碍需要另加 --backend-factory 指定支持相位的后端。' : '')),
     node('pre',cmd),commandButton(cmd));
-};
+}
 $('#inspect').onclick = () => {
   const cue = cues[active];
   if (view === 'run') return show('游戏步 ' + index, pretty(frames[index]));
@@ -338,7 +375,10 @@ $('#inspect').onclick = () => {
 };
 $('#copy').onclick = () => copy(instruction.text);
 $('#related').onclick = async () => {
-  if (view === 'run') return load('episode', data.episode_id);
+  if (view === 'run') {
+    datasetId = 'dataset';
+    return load('episode', data.episode_id);
+  }
   const ticket = request;
   try {
     const runs = await api('runs');
@@ -356,6 +396,11 @@ $('#report').onclick = showReport;
 document.querySelectorAll('.close').forEach(el => el.onclick = () => el.closest('dialog').close());
 document.querySelectorAll('nav button').forEach(el => el.onclick = () => load(el.dataset.view));
 $('#refresh').onclick = () => load(view);
+$('#episode-root').onchange = event => {
+  datasetId = event.target.value;
+  delete selections.episode;
+  load('episode');
+};
 source.onchange = () => load(view, source.value, false);
 $('#route').onchange = chooseRoute;
 $('#variant').onchange = chooseVariant;
@@ -369,54 +414,66 @@ $('#next').onclick = () => seek(index+1,true);
 $('#play').onclick = play;
 $('#speed').onchange = () => { if (timer) { stop(); play(); } };
 
-function showJob() {
-  const content = [node('p','Python · ' + info.python),node('p','地图目录 · ' + info.staging)];
-  if (job.state === 'idle') content.push(node('p','本次服务启动后还没有生成或复验任务。'));
-  else {
-    content.push(node('strong',$('#job-label').textContent + '  ·  ' + job.elapsed + ' 秒'),
-      node('pre',job.command),commandButton(job.command));
-    if (job.log) content.push(node('pre',job.log));
-    if (job.batch_id) {
-      const open = node('button','查看批次');
-      open.onclick = () => { details.close(); load('batch',job.batch_id); };
-      content.push(open);
-    }
-    if (job.state === 'succeeded') content.push(pretty(job.receipt));
-  }
-  show('本地任务',...content);
-  showingJob = true;
+function updateJob(next) {
+  job = next;
+  const busy = job.state === 'running';
+  const label = {idle:'空闲', failed:'失败', succeeded:'完成', cancelled:'已取消'};
+  $('#job-label').textContent = busy ? '运行中 ' + Math.floor(job.elapsed) + 's' : label[job.state];
+  $('#job').dataset.state = job.state;
+  commands.setBusy(busy);
+  availability();
 }
 
-let pollTimer;
-function updateJob(next) {
-  clearTimeout(pollTimer);
-  const completed = job.state === 'running' && next.state !== 'running';
-  job = next;
-  const label = {running:'中',failed:'失败',succeeded:'完成'}[job.state];
-  $('#job-label').textContent = label ? (job.kind === 'generate' ? '生成' : '复验') + label : '本地任务';
-  $('#job').dataset.state = job.state;
-  availability();
-  if (details.open && showingJob) showJob();
-  if (job.state === 'running') {
-    pollTimer = setTimeout(checkJob,800);
-  } else if (completed) {
-    if (job.kind === 'generate' && job.batch_id) load('batch',job.batch_id);
-    if (job.error) {
-      if (!details.open && !create.open) showJob();
-    } else toast($('#job-label').textContent + ' · ' + job.elapsed + ' 秒');
-  }
+function onStart(next) {
+  switchView('commands');
+  taskConsole.watch(next);
+  $('#task-panel').scrollIntoView({block:'nearest'});
 }
-async function checkJob() {
-  try { updateJob(await api('job')); }
-  catch (e) {
-    toast('任务状态读取失败，请检查本地服务');
-    if (job.state === 'running') pollTimer = setTimeout(checkJob,3000);
-  }
+
+async function configure(command, params) {
+  const fromViewer = view !== 'commands';
+  switchView('commands');
+  try {
+    if (fromViewer) await commands.refresh();
+    await commands.select(command, params);
+    $('#command-panel').scrollIntoView({block:'nearest'});
+  } catch (e) { toast(e.message); }
 }
-$('#job').onclick = showJob;
+
+function openResult(name, id, row) {
+  if (name === 'map') return configure('route_gen', {map_dir:row.map_id});
+  if (name === 'episode') {
+    datasetId = row.dataset_id || 'dataset';
+    delete selections.episode;
+  }
+  return load(name, id);
+}
+
+$('#configure').onchange = event => {
+  const action = event.target.value;
+  event.target.value = '';
+  if (!action) return;
+  if (action === 'export') return exportCapture();
+  const map_dir = data.map_dir;
+  if (action === 'route_gen') return configure(action, {map_dir});
+  const selection = {map_dir, batch_id:data.id, return_to_start:data.return_to_start};
+  if (action === 'capture') {
+    return configure(action, {...selection, route_ids:[route.route_id], variant_id:instruction.variant_id});
+  }
+  configure('instruction_gen', {...selection, mode:action === 'verify' ? 'verify' : 'generate'});
+};
+$('#eval-episode').onclick = () => configure('api_eval', {episode_id:data.id, mode:'mock_replay'});
+$('#job').onclick = () => {
+  switchView('commands');
+  taskConsole.focus();
+};
+$('#cache').onclick = () => {
+  stop();
+  taskConsole.showCache();
+};
 $('#verify').onclick = async () => {
   $('#verify').disabled = true;
-  try { updateJob(await api('verify',{id:source.value},true)); showJob(); }
+  try { onStart(await api('verify',{id:source.value},true)); }
   catch (e) { toast(e.message); availability(); }
 };
 
@@ -477,8 +534,7 @@ $('#start').onclick = async () => {
   try {
     const result = await api('generate',planned,true);
     create.close();
-    updateJob(result);
-    showJob();
+    onStart(result);
   } catch (e) {
     invalid.hidden = false;
     invalid.textContent = e.message;
@@ -488,9 +544,19 @@ $('#start').onclick = async () => {
 
 async function init() {
   try {
+    const catalog = await api('commands');
     info = await api('info');
-    await checkJob();
-    await load('batch',job.batch_id);
+    commands = createCommands({api, toast, catalog, onStart});
+    taskConsole = createConsole({
+      api, toast, openResult, onJob:updateJob,
+      titles:Object.fromEntries(Object.entries(catalog.commands).map(([key,value]) => [key,value.title])),
+      edit:row => configure(row.command_id, row.params),
+      rerun:row => commands.rerun(row),
+      refresh:() => Promise.all([commands.refresh(), view === 'commands' ? null : load(view)]),
+    });
+    commands.refresh().catch(e => toast(e.message));
+    taskConsole.refresh();
+    await load('batch');
   } catch (e) { placeholder('无法连接本地服务',e.message,'重试',init); }
 }
 init();

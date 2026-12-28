@@ -11,14 +11,14 @@
 | [capture](capture/README.md) | 采集第一人称画面、位姿和动作 |
 | [dataset_tools](dataset_tools/README.md) | 构建、合并和校验数据集，生成数据单独存放在 `dataset/` |
 | [api_eval](api_eval/README.md) | 运行视觉模型导航评测 |
-| [dev_ui](dev_ui/README.md) | 在本机浏览器生成和复验批次、联动检查路线与指令、回放采集和评测记录 |
+| [dev_ui](dev_ui/README.md) | 在本机浏览器配置生成、采集、评测和测试任务，查看实时日志与回放 |
 | [common](common/) | 共享相机参数、通行规则、机关、障碍标注和批次路径 |
 
 在 [world_generation/templates/](world_generation/templates/) 中保留 301 份已审核的结构。生成器按 [recognizable.json](world_generation/recognizable.json) 中的模板 ID 和英文名称采样。默认使用全部 301 个候选模板，关闭建筑序数。需要“右侧第四座风车”等计数任务时加 `--ordinal-mode on`。
 
 ## 本地开发工作台
 
-在仓库根目录运行 `python -m dev_ui`，用浏览器打开 [本地工作台](http://127.0.0.1:8765/)。浏览已有结果只需 Python 3.10 以上版本。首次使用可在装有 NumPy 和 nbtlib 的环境中点「新建批次」，预览参数后生成一条路线。数据目录、回放和使用限制见[工作台说明](dev_ui/README.md)。
+在仓库根目录运行 `python -B -m dev_ui`，用浏览器打开 [本地工作台](http://127.0.0.1:8765/)。浏览已有结果只需 Python 3.10 以上版本。首次使用可在装有 NumPy 和 nbtlib 的环境中打开「命令工作台」，选择「新建中等难度样例」预设，预览约束后运行。命令参数、采集与评测环境、任务历史和缓存清理范围见[工作台说明](dev_ui/README.md)。
 
 ## 生成与评测设置
 

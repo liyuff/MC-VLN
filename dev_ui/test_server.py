@@ -3,8 +3,11 @@ from http.client import HTTPConnection
 import json
 from pathlib import Path
 import shlex
+import subprocess
+import sys
 import tempfile
 import threading
+import time
 import unittest
 from unittest.mock import patch
 from urllib.parse import urlencode
@@ -39,6 +42,7 @@ class ServerTests(unittest.TestCase):
             else:
                 conn.request("GET", path, headers=headers)
             response = conn.getresponse()
+            self.headers = response.headers
             raw = response.read()
             if response.getheader("Content-Type") == "application/json":
                 return response.status, json.loads(raw)
@@ -46,16 +50,158 @@ class ServerTests(unittest.TestCase):
         finally:
             conn.close()
 
+    def ok(self, path, payload=None):
+        status, data = self.request(path, payload)
+        self.assertEqual(status, 200, data)
+        return data
+
+    def wait_for(self, path, ready):
+        deadline = time.monotonic() + 10
+        while True:
+            data = self.ok(path)
+            if ready(data):
+                return data
+            if time.monotonic() >= deadline:
+                self.fail(f"Timeout polling {path}: {data}")
+            time.sleep(0.03)
+
     def test_static_allowlist_and_empty_workspace(self):
         self.assertEqual(self.server.server_address[0], "127.0.0.1")
         self.assertIn(b"MC-VLN", self.request("/")[1])
-        for url in ("/app.js", "/map.js", "/ui.css", "/logo.svg"):
+        for url in ("/app.js", "/map.js", "/commands.js", "/console.js", "/ui.css", "/logo.svg"):
             self.assertEqual(self.request(url)[0], 200)
         for url in ("/../README.md", "/api/generate", "/server.py"):
             self.assertEqual(self.request(url)[0], 404)
         for url in ("/api/batches", "/api/episodes", "/api/runs"):
             self.assertEqual(self.request(url), (200, []))
         self.assertFalse(self.dataset.exists())
+
+    def test_script_policy_and_origin_checks(self):
+        html = self.ok("/").decode()
+        csp = self.headers["Content-Security-Policy"]
+        self.assertIn("default-src 'self'", csp)
+        self.assertNotRegex(csp, r"script-src[^;]*'unsafe-inline'")
+        self.assertNotRegex(html, r"(?i)<script\b(?![^>]*\bsrc=)|\son\w+\s*=")
+        self.assertEqual(self.request("/api/context", Origin="https://example.invalid")[0], 403)
+        command = dict(command_id="world_gen", params={})
+        for endpoint in ("/api/jobs/start", "/api/commands/preview", "/api/jobs/cancel", "/api/cache/delete"):
+            for headers in ({"Host": "example.invalid"}, {"Origin": "null"}, {"Content-Type": "text/plain"}):
+                with self.subTest(endpoint=endpoint, headers=headers):
+                    self.assertEqual(self.request(endpoint, command, **headers)[0], 403)
+        self.assertFalse(self.dataset.exists())
+
+    def test_catalog_context_preview_and_request_boundaries(self):
+        self.assertCountEqual(self.ok("/api/commands")["commands"], [
+            "difficulty", "world_gen", "world_verify", "route_gen", "instruction_gen",
+            "capture", "api_eval", "dataset_tools", "unittest"])
+        context = self.ok("/api/context")
+        self.assertEqual(context["maps"], [])
+        self.assertIn("all_root", [row["id"] for row in context["tests"]])
+        params = dict(seed=str(-2**63), route_seed=str(2**63 - 1), instruction_seed="12")
+        preview = self.ok("/api/commands/preview", dict(command_id="difficulty", params=params))
+        for field, value in params.items():
+            self.assertEqual(preview["params"][field], value)
+            for shell in ("powershell", "bash"):
+                self.assertIn(value, preview[shell])
+        for endpoint in ("/api/jobs/start", "/api/commands/preview"):
+            for data in [dict(command_id="world_gen", params={}, argv=["echo"]),
+                         dict(command_id="world_gen", params=dict(output_name="../outside")),
+                         dict(command_id="unittest", params=dict(target="unknown.py"))]:
+                self.assertEqual(self.request(endpoint, data)[0], 400)
+        self.assertEqual(self.ok("/api/jobs"), [])
+        self.assertFalse(self.dataset.exists())
+
+    def test_stream_cancel_and_delete(self):
+        # Exercise real OS pipes and cancellation without starting a game.
+        popen = subprocess.Popen
+        script = ("import sys,time\nprint('progress', flush=True)\n"
+                  "print('warning', file=sys.stderr, flush=True)\ntime.sleep(30)")
+
+        def launch(argv, **opts):
+            return popen([sys.executable, "-B", "-c", script], **opts)
+
+        command = dict(command_id="world_gen", params=dict(seed="9223372036854775807"))
+        with patch("dev_ui.runner.subprocess.Popen", launch):
+            job = self.ok("/api/jobs/start", command)
+        key = job["id"]
+        self.assertEqual(job["state"], "running")
+        logs = "/api/jobs/logs?" + urlencode(dict(id=key))
+        rows = self.wait_for(logs, lambda data: len(data["lines"]) >= 2)["lines"]
+        self.assertCountEqual([(r["stream"], r["text"]) for r in rows],
+                              [("out", "progress"), ("err", "warning")])
+        self.assertEqual(self.ok(logs + "&after=" + str(rows[0]["seq"]))["lines"], rows[1:])
+        self.assertEqual(self.request("/api/jobs/start", command)[0], 400)
+        # A second port must not "recover" the live history as a crashed job.
+        with self.assertRaisesRegex(OSError, "暂存区"):
+            with Server(0, self.dataset, self.staging, self.server.runs):
+                self.fail("Duplicate workspace opened")
+        saved = json.loads((self.staging / "ui/jobs/history.json").read_bytes())
+        self.assertEqual(saved[0]["state"], "running")
+        self.assertEqual(self.request("/api/jobs/cancel", {"id": "job_999999"})[0], 400)
+        cache = self.ok("/api/cache")
+        self.assertTrue(cache["jobs"][0]["protected"])
+        run = cache["staging_runs"][0]
+        self.assertTrue(run["protected"])
+        delete = "/api/cache/delete"
+        for data in [dict(jobs=[key]), dict(staging_runs=[run["id"]])]:
+            self.assertEqual(self.request(delete, data)[0], 400)
+        self.ok("/api/jobs/cancel", {"id": key})
+        latest = self.wait_for("/api/jobs", lambda jobs: jobs[0]["state"] != "running")[0]
+        self.assertEqual(latest["state"], "cancelled")
+        self.assertEqual(latest["params"]["seed"], command["params"]["seed"])
+        self.assertEqual(self.request(delete, dict(jobs=[key], staging_runs=["../../dataset"]))[0], 400)
+        self.assertEqual(self.ok(logs)["lines"], rows)
+        cleared = self.ok(delete, dict(jobs=[key], include_outputs=True))
+        self.assertEqual(cleared["staging_runs"], [])
+        self.assertEqual(self.ok("/api/jobs"), [])
+        self.assertEqual(self.request(logs)[0], 400)
+        self.assertFalse((self.staging / "ui" / run["id"]).exists())
+        self.assertFalse((self.staging / "ui/logs" / (key + ".log")).exists())
+
+    def index_episode(self, folder):
+        folder.mkdir(parents=True)
+        entry = dict(episode_id="episode_000001", world_id="world_000001",
+                     capture_id="capture_000001", route_id="route_000001")
+        (folder / "index.jsonl").write_text(json.dumps(entry))
+        return entry["episode_id"]
+
+    def test_replay_selects_only_listed_datasets(self):
+        dataset_id = "captures/cap_000001"
+        episode = self.index_episode(self.staging / dataset_id)
+        self.assertIn(dict(id=dataset_id, indexed=True), self.ok("/api/datasets"))
+        self.assertEqual(self.ok("/api/episodes"), [])
+        rows = self.ok("/api/episodes?" + urlencode(dict(dataset_id=dataset_id)))
+        self.assertEqual([row["id"] for row in rows], [episode])
+        query = urlencode(dict(kind="episode", id=episode, index=0, dataset_id="../" + dataset_id))
+        for endpoint in ("/api/episodes", "/api/episode", "/api/frame"):
+            self.assertEqual(self.request(endpoint + "?" + query)[0], 400)
+
+    def test_online_credentials_never_returned(self):
+        episode = self.index_episode(self.dataset)
+        secret = "temporary-key-420"
+        params = dict(mode="online", episode_id=episode, model="vision", api_key=secret,
+                      api_url="http://127.0.0.1:8888/v1/chat/completions")
+        command = dict(command_id="api_eval", params=params)
+        preview = self.ok("/api/commands/preview", command)
+        completed = subprocess.CompletedProcess([], 0, json.dumps(dict(ending="stop", echo=secret)), secret)
+        with patch("dev_ui.runner.subprocess.Popen", return_value=completed):
+            job = self.ok("/api/jobs/start", command)
+        jobs = self.wait_for("/api/jobs", lambda rows: rows[0]["state"] != "running")
+        self.assertEqual(jobs[0]["state"], "succeeded")
+        self.assertEqual(jobs[0]["receipt"]["ending"], "stop")
+        logs = self.ok("/api/jobs/logs?" + urlencode(dict(id=job["id"])))
+        responses = json.dumps([preview, job, jobs, logs, self.ok("/api/job"), self.ok("/api/cache")])
+        self.assertNotIn(secret, responses)
+        self.assertNotIn('"api_key"', responses)
+        # Release the Windows workspace lock before inspecting every file on disk.
+        self.server.shutdown()
+        self.server.server_close()
+        for path in self.staging.rglob("*"):
+            if path.is_file():
+                self.assertNotIn(secret.encode(), path.read_bytes())
+        with Server(0, self.dataset, self.staging, self.server.runs) as reopened:
+            self.assertEqual(reopened.runner.list(), jobs)
+            self.assertEqual(reopened.runner.logs(job["id"]), logs)
 
     def test_only_accept_local_json_job_requests(self):
         self.assertEqual(self.request("/api/info", Host="example.invalid")[0], 403)

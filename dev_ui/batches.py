@@ -55,15 +55,22 @@ class _Source:
                     return_to_start=self.returning, status=self.status)
 
 
-def _sources(root):
+def worlds(root: Path):
+    """Yield maps even before their first route batch has been generated."""
     for current, children, files in os.walk(root):
         world = Path(current)
         is_map = "manifest.json" in files
         # A root can itself be a map and still receive newly generated maps.
         skip = {"world", "routes", "instructions", "capture", "save"} if is_map else set()
+        if "index.jsonl" in files:
+            skip.update(("worlds", "captures", "routes", "splits"))
         children[:] = sorted(name for name in children if name not in skip and _plain(world / name))
-        if not is_map or not _plain(world / "manifest.json"):
-            continue
+        if is_map and _plain(world / "manifest.json"):
+            yield world
+
+
+def _sources(root):
+    for world in worlds(root):
         base = world / "routes"
         for folder in (*_folders(base, r"batch_[0-9]{6,}"), base):
             routes, report = folder / "routes.json", folder / "generation_report.json"
