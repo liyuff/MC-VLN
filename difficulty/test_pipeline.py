@@ -5,12 +5,13 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from instruction import InstructionConfig, InstructionGenerationError, SceneContext, generate_instructions
+from instruction import InstructionConfig, InstructionGenerationError, RouteContext, SceneContext, generate_instructions
 from instruction import generator, visibility
 from common.obstacle_labels import ObstacleIndex
 from common.route_batches import route_inputs
 from dataset_tools.validation import check_path, world_geometry
 from instruction.return_to_start import return_route
+from . import pipeline
 from .pipeline import generate
 from .profiles import make_plan
 
@@ -25,6 +26,10 @@ class ProfilePipelineTests(unittest.TestCase):
                 patch.object(ObstacleIndex, "__init__", autospec=True, side_effect=ObstacleIndex.__init__) as obstacles,
                 patch.object(generator, "load_templates", wraps=generator.load_templates) as templates,
                 patch.object(visibility, "VisibilityIndex", wraps=visibility.VisibilityIndex) as views,
+                patch.object(RouteContext, "build", wraps=RouteContext.build) as analyses,
+                patch.object(pipeline, "path_stats", wraps=pipeline.path_stats) as paths,
+                patch.object(pipeline, "route_environment", wraps=pipeline.route_environment) as environments,
+                patch.object(generator, "extract_events", wraps=generator.extract_events) as renders,
             ):
                 first = generate(root, plan)
                 second = generate(root, plan, reuse_world=True)
@@ -34,6 +39,21 @@ class ProfilePipelineTests(unittest.TestCase):
             self.assertEqual((scenes.call_count, obstacles.call_count, templates.call_count), (4, 4, 2))
             self.assertEqual([call.kwargs.get("cache_ratios", False) for call in views.call_args_list],
                              [True, False, True, False])
+            # Each attempt is analyzed once. Only the four published routes
+            # should be analyzed again, independently, during disk verification.
+            self.assertEqual(analyses.call_count, paths.call_count + 4)
+            contexts = {id(call.args[1]): call.kwargs["route_context"] for call in paths.call_args_list}
+            for call in environments.call_args_list:
+                self.assertIs(call.kwargs["route_context"], contexts[id(call.args[1])])
+            replays = []
+            for call in renders.call_args_list:
+                candidate = id(call.args[0])
+                if candidate in contexts:
+                    self.assertIs(call.kwargs["route_context"], contexts[candidate])
+                else:
+                    self.assertIsNone(call.kwargs["route_context"])
+                    replays.append(call)
+            self.assertEqual(len(replays), 4)
             for key in ("routes_path", "instructions_path"):
                 a, b = (json.loads(Path(r[key]).read_bytes())["routes"] for r in (first, second))
                 self.assertEqual(len(a), 2)

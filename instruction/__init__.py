@@ -23,6 +23,7 @@ from .events import (
     build_scene_context,
     extract_events,
 )
+from .route_context import RouteContext
 from .language import (
     LanguageResult,
     RenderedSentence,
@@ -44,6 +45,7 @@ __all__ = [
     "InstructionConfig",
     "NavigationEvent",
     "SceneContext",
+    "RouteContext",
     "build_scene_context",
     "extract_events",
     "LanguageResult",

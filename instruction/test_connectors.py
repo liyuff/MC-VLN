@@ -111,6 +111,25 @@ class EntranceTurns(unittest.TestCase):
                              extract_events(self.route, self.world, anchors=lookup, planned=True,
                                             connector_turns=False)))
 
+    def test_shared_entrance_reuses_geometry_without_splitting_the_graph(self):
+        from . import RouteContext
+        from .generator import _InstructionBatch
+
+        expected = self.render()
+        lookup = {a["anchor_id"]: a for a in self.route.pop("anchors")}
+        original = deepcopy(self.route)
+        batch = _InstructionBatch(self.world, self.cfg)
+        context = RouteContext.build(batch.scene, self.route, anchors=lookup)
+        for _ in range(2):
+            found = batch.generate(self.route, anchors=lookup, route_context=context).routes[0]
+            self.assertEqual(found, expected)
+            self.assertEqual([e["route_index"] for e in found["events"] if e["type"] == "CONNECTOR_TURN"], [4])
+            self.assertEqual(context.edge_ends, (11, 16))
+            self.assertEqual(self.route, original)
+        lookup["door"]["world_pos"] = [42, 5, 7]
+        with self.assertRaisesRegex(ValueError, "RouteContext"):
+            batch.generate(self.route, anchors=lookup, route_context=context)
+
     def test_dictionary_anchors_and_mirrored_direction(self):
         self.route["anchors"] = {a["anchor_id"]: a for a in self.route["anchors"]}
         for p in self.route["path_world"]:

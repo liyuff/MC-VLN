@@ -1,11 +1,48 @@
 """Verified walkable geometry, queried in local (x, z) coordinates."""
 
-from functools import cached_property
+from functools import cached_property, wraps
+from math import floor
 
 from world_generation.trigger_limits import DEFAULT_MAX_TRIGGER_DISTANCE
 from world_generation.frontage import checked_frontage
 from world_generation.grades import read_pavement
 from world_generation.obstacles import gap_offsets, verify_obstacles
+
+from .spatial_index import CELL_SIZE, cells_for_box
+
+
+def _invalidates_grid(method):
+    @wraps(method)
+    def mutate(self, *args):
+        try:
+            return method(self, *args)
+        finally:
+            # An iterator passed to extend can fail after adding some items.
+            self.__dict__.pop("grid", None)
+    return mutate
+
+
+class _FootprintList(list):
+    """Keep direct list edits visible to collision queries. Order is irrelevant."""
+
+    append = _invalidates_grid(list.append)
+    extend = _invalidates_grid(list.extend)
+    insert = _invalidates_grid(list.insert)
+    remove = _invalidates_grid(list.remove)
+    pop = _invalidates_grid(list.pop)
+    clear = _invalidates_grid(list.clear)
+    __setitem__ = _invalidates_grid(list.__setitem__)
+    __delitem__ = _invalidates_grid(list.__delitem__)
+    __iadd__ = _invalidates_grid(list.__iadd__)
+    __imul__ = _invalidates_grid(list.__imul__)
+
+    @cached_property
+    def grid(self):
+        buckets = {}
+        for rect in self:
+            for cell in cells_for_box(*rect):
+                buckets.setdefault(cell, []).append(rect)
+        return {cell: tuple(rects) for cell, rects in buckets.items()}
 
 
 def crossing_rows(site):
@@ -40,7 +77,7 @@ class NavigationGeometry:
         segments = roads.get("segments", [])
         by_id = segments if isinstance(segments, dict) else {s.get("segment_id"): s for s in segments}
         buildings = manifest.get("buildings", [])
-        self.footprints = []
+        self.footprints = _FootprintList()
         for building in buildings.values() if isinstance(buildings, dict) else buildings:
             box = building.get("footprint_xz") or building.get("bbox")
             if box is None and "schema_version" not in manifest:
@@ -125,9 +162,14 @@ class NavigationGeometry:
         return 0 <= x < self.width and 0 <= z < self.length
 
     def _outdoors(self, point):
+        if not self.in_bounds(point):
+            return False
         x, z = point
-        return self.in_bounds(point) and not any(
-            a <= x <= b and c <= z <= d for a, c, b, d in self.footprints)
+        cell = floor(x / CELL_SIZE), floor(z / CELL_SIZE)
+        for a, c, b, d in self.footprints.grid.get(cell, ()):
+            if a <= x <= b and c <= z <= d:
+                return False
+        return True
 
     @cached_property
     def reference_graph(self):

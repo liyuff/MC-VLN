@@ -1,7 +1,7 @@
 """Choose unambiguous, visible nearest-road cues before rendering a route."""
 
 from itertools import groupby
-from math import isfinite
+from math import inf, isfinite, nextafter
 
 from .decisions import _is_building
 from .events import _building_geometry, _numbered
@@ -32,7 +32,10 @@ def _best(scene, planner, config, junction, path, start, previous_ref):
     if target not in measure.measures or len(measure.measures) < 2:
         return None
     choices = []
-    for bid, item in sorted(scene.buildings.items()):
+    x, _, z = path[stop]
+    # Include boundary candidates whose exact distance rounds to the limit.
+    for bid in scene.building_grid.near_point(x, z, nextafter(planner.max_distance, inf)):
+        item = scene.buildings[bid]
         ref = item["building_ref"]
         # Bare "the house" cannot replace the verified ordinal and side.
         if (not _is_building(item) or _numbered(item) or ref.casefold() in _GENERIC

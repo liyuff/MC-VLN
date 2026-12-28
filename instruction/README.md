@@ -210,6 +210,7 @@ python -m instruction --map-dir dataset/.staging/maps/map_42 --routes-path route
 | `__main__.py` | 提供 `python -m instruction` 命令行入口。 |
 | `config.py` | 配置输入输出路径、随机种子、版本数和组合概率。 |
 | `events.py` | 关联道路、锚点和建筑，从完整路线提取导航事件。 |
+| `route_context.py` | 为单条候选路线保存只读几何信息和路口数据，供难度筛选和事件提取复用。 |
 | `relations.py` | 按实际出口判断路形，根据行进方向和建筑占地确定左右。 |
 | `landmarks.py`、`visibility.py` | 选择地标、剔除歧义并计算几何可见区间。 |
 | `planner.py`、`intervals.py` | 选择可合并的直行区间，保留原始事件和路线下标。 |
@@ -320,6 +321,22 @@ result.save()
 体素模式在一次调用内缓存同一建筑与相机位姿的可见比例，最多保存 8192 条。设置 `cache_ratios=False` 可逐次重算，独立复验始终按此方式执行。此选项不写入指令文件。
 省略 `templates` 时读取配置中的模板文件；已有模板字典可通过该参数直接传入。
 显式调用 `result.save()` 才写入默认文件；`result.save("exports/copy.json")` 按调用时的工作目录另存，不改变默认路径。
+
+### 重复分析同一条候选路线
+
+对同一条路线比较不同地标距离时，可以复用坐标和路口信息。每次 `extract_events` 都返回一组新的事件，后续地标标注只影响这一组。
+
+```python
+from instruction import RouteContext, build_scene_context, extract_events
+
+scene = build_scene_context(manifest)
+route = routes["routes"][0]
+context = RouteContext.build(scene, route)
+near = extract_events(route, scene, route_context=context, pass_distance=6)
+far = extract_events(route, scene, route_context=context, pass_distance=12)
+```
+
+复用时应传入同一场景、路线和共享锚点，保持 `heading_window`、`straight_angle` 和 `legacy` 一致。更改路径、锚点、路段或起终点后需重建上下文。路线编号可能在补采时重复，不能用它查找旧的上下文。
 
 ## 4. 输入数据约定
 

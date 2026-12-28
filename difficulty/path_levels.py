@@ -1,9 +1,8 @@
 """Outbound route geometry and memory demands, independent of wording."""
 
-from itertools import accumulate, pairwise
-from math import hypot, isclose
+from math import isclose
 
-from instruction.events import extract_events
+from instruction.route_context import RouteContext
 
 
 # Step bounds, diagonal segments, and turns (including diagonal entry and exit).
@@ -52,7 +51,7 @@ def _peak(distances, choices):
     return peak
 
 
-def path_stats(scene, route, route_level, memory_level):
+def path_stats(scene, route, route_level, memory_level, *, route_context=None):
     """Measure the one-way route. Return a JSON report and its first rejection reason.
 
     A straight continuation past a branch is a choice. A forced bend is a turn
@@ -64,22 +63,23 @@ def path_stats(scene, route, route_level, memory_level):
     opts = route_options(route_level)
     limits = path_limits(route_level, memory_level)
     returning = memory_options(memory_level)["return_to_start"]
-    path = route["path_world"]
-    distances = list(accumulate((hypot(b[0]-a[0], b[2]-a[2]) for a,b in pairwise(path)), initial=0.0))
+    if route_context is None:
+        route_context = RouteContext.build(scene, route)
+    else:
+        route_context.check(scene, route)
+    distances = route_context.cumulative_distances
     # Use the same signed road headings as the instruction generator. A lateral
     # lane correction or an obstacle bypass is not an extra navigation turn.
     turns, angles, choices, transitions = [], [], [], []
-    for event in extract_events(route, scene, include_pass_buildings=False):
-        if event.type != "JUNCTION":
-            continue
-        if len(scene.exits.get(event.source_ids["node_id"], ())) >= 3:
-            choices.append(event.route_index)
-        if event.slots["direction"] != "straight":
-            turns.append(event.route_index)
-            angles.append(event.metadata["turn_angle_degrees"])
-        if "diagonal_transition" in event.slots:
-            transitions.append(event.slots["diagonal_transition"])
-    n = len(path)-1
+    for junction in route_context.junction_specs:
+        if len(scene.exits.get(junction.node_id, ())) >= 3:
+            choices.append(junction.route_index)
+        if junction.slots["direction"] != "straight":
+            turns.append(junction.route_index)
+            angles.append(junction.turn_angle_degrees)
+        if "diagonal_transition" in junction.slots:
+            transitions.append(junction.slots["diagonal_transition"])
+    n = len(route_context.trajectory) - 1
     diag = sum(scene.segments[sid].get("axis") == "diag" for sid in route["road_segment_ids"])
     turns_45 = sum(isclose(abs(angle), 45) for angle in angles)
     peak = _peak(distances, choices)

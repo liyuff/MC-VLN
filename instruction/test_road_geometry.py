@@ -1,6 +1,7 @@
 """Road-selection geometry tests without loading a Minecraft runtime."""
 from math import sqrt
 from unittest import TestCase
+from unittest.mock import Mock
 
 from .events import NavigationEvent, build_scene_context
 from .road_geometry import road_distances, road_options
@@ -65,6 +66,19 @@ class RoadDistanceTests(TestCase):
         road_distances(scene, event("east"), box)
         self.assertEqual(len(scene.road_measures), 2)
         self.assertFalse(graph(ends).road_measures)
+
+    def test_measure_once_per_box_without_sharing_mutable_evidence(self):
+        scene = graph({"in": (0, -8), "out": (-10, 0), "east": (10, 0)})
+        options = road_options(scene, event())
+        gap = options.measures["out"] = Mock(wraps=options.measures["out"])
+        box = [-6, 2, -5, 3]
+        distances = options(box)
+        distances["out"] = 99.
+        self.assertEqual(road_distances(scene, event(), tuple(box))["out"], 2.)
+        gap.assert_called_once()
+        box[1] = 1
+        self.assertEqual(options(box)["out"], 1.)
+        self.assertEqual(gap.call_count, 2)
 
     def test_opposite_exits_are_finite_and_use_the_whole_footprint(self):
         scene = graph({"in": (0, -8), "out": (-10, 0), "east": (10, 0)})

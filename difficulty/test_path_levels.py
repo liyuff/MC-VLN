@@ -2,8 +2,11 @@
 
 from math import sqrt
 import unittest
+from unittest.mock import patch
 
+from instruction import RouteContext
 from instruction.events import build_scene_context
+from .environment import route_environment
 from .path_levels import memory_options, path_limits, path_stats, route_options
 
 
@@ -33,6 +36,27 @@ def fixture(points, branches=()):
 
 
 class PathLevelTests(unittest.TestCase):
+    def test_distance_uses_input_precision_before_event_normalization(self):
+        origin = 2**53
+        scene, route = fixture([(origin, 0), (origin+3, 0)])
+        context = RouteContext.build(scene, route)
+        self.assertEqual(context.cumulative_distances, (0., 1., 2., 3.))
+        self.assertIsInstance(context.path[0][0], float)
+        self.assertEqual(path_stats(scene, route, "easy", "easy", route_context=context)[0]["length_blocks"], 3.)
+
+    def test_statistics_share_distances_and_need_no_events(self):
+        scene, route = fixture([(0, 0), (30, 0), (40, 10), (40, 85)], [(1, (5, 0))])
+        context = RouteContext.build(scene, route)
+        distances = context.cumulative_distances
+        self.assertAlmostEqual(distances[-1], 105 + 10 * sqrt(2))
+        with patch.object(RouteContext, "make_junction_events", side_effect=AssertionError):
+            expected = path_stats(scene, route, "medium", "easy")
+            with patch.object(RouteContext, "build", side_effect=AssertionError):
+                self.assertEqual(path_stats(scene, route, "medium", "easy", route_context=context), expected)
+                self.assertIs(context.cumulative_distances, distances)
+                self.assertEqual(route_environment(scene, route, "medium", route_context=context),
+                                 route_environment(scene, route, "medium"))
+
     def test_option_fields_and_invalid_levels(self):
         self.assertEqual(route_options("hard"),dict(min_steps=200,max_steps=300,
                                                    min_diagonal_segments=1,max_diagonal_segments=2))

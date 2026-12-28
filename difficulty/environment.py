@@ -39,12 +39,16 @@ def _counts(degrees):
                 max_outgoing_choices=max(degrees, default=1) - 1)
 
 
-def route_environment(scene, route, level):
+def route_environment(scene, route, level, *, route_context=None):
     """Filter on distinct junctions encountered strictly inside the outbound path."""
     degrees = scene.junctions
     path = route["path_world"]
     end = route.get("turnaround_index", len(path) - 1)
-    passed = {_xz(p) for p in path[1:end]}
+    if route_context is None:
+        passed = {_xz(p) for p in path[1:end]}
+    else:
+        route_context.check(scene, route)
+        passed = set(route_context.points_xz[1:end])
     stats = _counts(degrees[k] for k in passed if k in degrees)
     limits = environment_limits(level)
     reason = None

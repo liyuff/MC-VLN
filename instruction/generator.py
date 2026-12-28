@@ -283,14 +283,12 @@ class _InstructionBatch:
                 self.library.get("edge_templates", {}).get("NEAREST_ROAD")):
             raise ValueError("Missing NEAREST_ROAD edge templates")
 
-    def _render(self, route, world_id, route_id, *, anchor_records, settings):
+    def _render(self, route, world_id, route_id, *, anchor_records, settings, route_context=None):
         manifest, config, scene = self.manifest, self.config, self.scene
         library, planner = self.library, self.planner
         difficulty = config.instruction_difficulty
         try:
-            if config.connector_turn_version == 2:
-                route = with_shared_anchors(route, anchor_records)
-            check_route(route, anchor_records, scene)
+            check_route(route, anchor_records, scene, route_context=route_context)
             if config.connector_turn_version == 2 and planner and planner.visibility is not None:
                 reason = endpoint_issue(route, planner.visibility.blocked_approaches)
                 if reason:
@@ -305,8 +303,11 @@ class _InstructionBatch:
             entrance_stops = "ARRIVE_IN_FRONT" in library.get("edge_templates", {}) and not config.return_to_start
             events = extract_events(route, scene, anchors=anchor_records, legacy=self.legacy, planned=planned,
                                     turn_relations=library["template_version"] in ("v3", "v4"),
-                                    entrance_stops=entrance_stops,
+                                    entrance_stops=entrance_stops, route_context=route_context,
                                     connector_turns=config.connector_turn_version == 2)
+            if config.connector_turn_version == 2:
+                # Validate and extract on the original geometry before expanding shared anchors.
+                route = with_shared_anchors(route, anchor_records, route_context=route_context)
             if scene.ordinal_mode == "on" and not planned:
                 raise ValueError("ordinal_mode=on requires a planned route with anchor edges")
             if planned:
@@ -404,13 +405,19 @@ class _InstructionBatch:
             raise InstructionGenerationError(world_id, route_id, error) from error
         return record
 
-    def generate(self, routes, *, anchors=None, repair=None):
+    def generate(self, routes, *, anchors=None, repair=None, route_context=None):
         # A rejected candidate must not reserve any ID or carry annotations into a retry.
-        route_records, batch_world_id, batch_anchors = _unpack_routes(routes)
+        if route_context is None:
+            route_records, batch_world_id, batch_anchors = _unpack_routes(routes)
+            anchor_records = _shared_anchors(anchors if anchors is not None else batch_anchors)
+        else:
+            if not isinstance(routes, Mapping) or "route_id" not in routes or "routes" in routes:
+                raise ValueError("RouteContext requires a single candidate")
+            route_context.check(self.scene, routes, anchors=anchors, legacy=self.legacy)
+            route_records, batch_world_id, anchor_records = [routes], None, anchors
         if not route_records:
             raise ValueError("Cannot publish instructions for an empty route batch.")
         default_world_id = batch_world_id if batch_world_id is not None else self.config.map_dir.name
-        anchor_records = _shared_anchors(anchors if anchors is not None else batch_anchors)
         settings = self.config.to_dict()
         settings["landmark_mode"] = self.landmark_mode
         if self.scene.ordinal_mode != "legacy":
@@ -431,7 +438,9 @@ class _InstructionBatch:
             except ValueError as error:
                 raise InstructionGenerationError(world_id, route_id, error) from error
             try:
-                record = render(route, world_id, route_id)
+                # A repair calls render with a replacement, so never bind this
+                # candidate's context in the partial passed to the resampler.
+                record = render(route, world_id, route_id, route_context=route_context)
             except _LandmarkShortfall as error:
                 if repair is None:
                     raise
