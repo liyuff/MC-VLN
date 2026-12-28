@@ -40,13 +40,16 @@ from collections import defaultdict
 from dataclasses import asdict, dataclass, field, is_dataclass
 from functools import cached_property
 from itertools import accumulate
-from math import atan2, degrees, floor, inf, isfinite, nextafter, sqrt
-from typing import Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple, Union
+from math import floor, inf, isfinite, nextafter, sqrt
+from typing import TYPE_CHECKING, Any, Dict, Iterable, List, Mapping, Optional, Sequence, Tuple, Union
 
 from common.spatial_index import SpatialGrid
 
 from .house_ordinals import count_houses, count_templates
 from .relations import junction_slots, landmark_side, road_exits, turn_landmark_relation
+
+if TYPE_CHECKING:
+    from .route_context import RouteContext
 
 
 __all__ = [
@@ -560,64 +563,6 @@ def _road_heading(
     return None
 
 
-def _junction_events(
-    path: Sequence[Point3], points: Sequence[Point2], scene: SceneContext, visits: Mapping[str, Sequence[int]],
-    spans: Sequence[Tuple[int, int, str]], heading_window: int, straight_angle: float,
-    legacy: bool,
-) -> Tuple[List[NavigationEvent], Dict[int, Point2]]:
-    by_index: Dict[int, List[str]] = defaultdict(list)
-    for node_id, indices in visits.items():
-        node = scene.nodes[node_id]
-        exits = () if legacy else scene.exits.get(node_id, ())
-        # A bend may carry a plain connection label in an older graph.
-        bend = len(exits) == 2 and any((-dx, -dz) not in exits for dx, dz in exits)
-        if (_kind(node) in JUNCTION_KINDS or len(scene.adjacency.get(node_id, ())) >= 3
-                or len(exits) >= 3 or bend):
-            for index in indices:
-                if 0 < index < len(path) - 1:
-                    by_index[index].append(node_id)
-    boundaries = [0] + sorted(by_index) + [len(path) - 1]
-    events = []
-    turn_headings = {}
-    for order, index in enumerate(boundaries[1:-1], 1):
-        node_ids = sorted(by_index[index], key=lambda node_id: (-len(scene.adjacency.get(node_id, ())), node_id))
-        node_id = node_ids[0]
-        incoming = [span for span in spans if span[0] < index <= span[1]]
-        outgoing = [span for span in spans if span[0] <= index < span[1]]
-        incoming_id = max(incoming)[2] if incoming else None
-        outgoing_id = min(outgoing)[2] if outgoing else None
-        before = max(boundaries[order - 1], index - heading_window)
-        after = min(boundaries[order + 1], index + heading_window)
-        exits = () if legacy else scene.exits.get(node_id, ())
-        if exits:
-            before, after = index - 1, index + 1
-        point = points[index]
-        a = _road_heading(scene, incoming_id, node_id, True, point) or _sub(point, points[before])
-        b = _road_heading(scene, outgoing_id, node_id, False, point) or _sub(points[after], point)
-        angle = degrees(atan2(a[0] * b[1] - a[1] * b[0], _dot(a, b)))
-        direction = "straight" if abs(angle) <= straight_angle else "right" if angle > 0 else "left"
-        if direction != "straight":
-            turn_headings[index] = a
-        source_ids: Dict[str, Any] = {"node_id": node_id, "node_ids": node_ids}
-        if incoming_id is not None:
-            source_ids["incoming_segment_id"] = incoming_id
-        if outgoing_id is not None:
-            source_ids["outgoing_segment_id"] = outgoing_id
-        slots = {"direction": direction,
-                 "junction_ref": _reference(scene.nodes[node_id], "junction_ref", "the next intersection")}
-        if not legacy:
-            slots.update(junction_slots(exits, a, b) or {"junction_kind": "junction"})
-            incoming_diag = scene.segments.get(incoming_id, {}).get("axis") == "diag"
-            outgoing_diag = scene.segments.get(outgoing_id, {}).get("axis") == "diag"
-            if incoming_diag != outgoing_diag:
-                slots["diagonal_transition"] = "enter" if outgoing_diag else "exit"
-        events.append(NavigationEvent(
-            "", "JUNCTION", index, (index, index), path[index],
-            slots, source_ids, {"turn_angle_degrees": angle},
-        ))
-    return events, turn_headings
-
-
 def _box(value: Any) -> Box2:
     if isinstance(value, Mapping):
         if "min_x" in value:
@@ -872,6 +817,7 @@ def extract_events(
     planned: bool = False,
     turn_relations: bool = True,
     entrance_stops: bool = True,
+    route_context: Optional[RouteContext] = None,
 ) -> List[NavigationEvent]:
     """提取单条完整路线的事件，输入数据保持不变。
 
@@ -882,6 +828,7 @@ def extract_events(
     legacy=True 仅用于原版指令的复验，按 v1 的分类和字段复现事件。
     turn_relations=False 用于复验没有转弯地标位置关系的旧版指令。
     entrance_stops=False 保留旧版对建筑入口支路的泛称，用于复验和往返折返点。
+    route_context 只供同一场景、候选路线和提取参数复用。每次调用都生成独立事件。
 
     planned=True 时加入去程 BYPASS、JUMP、WAIT_AND_PASS 和 INTERACT，是否提示由语言层决定。
     点事件按路径下标排序；同一下标先列路口或障碍，再按建筑 ID 排列
@@ -889,16 +836,18 @@ def extract_events(
     普通建筑全程至多一次 PASS。房屋按每段直路和左右侧计数，拐入终点房屋的入口时可用序数定位。
     """
     scene = manifest_or_context if isinstance(manifest_or_context, SceneContext) else build_scene_context(manifest_or_context)
-    path = [tuple(float(value) for value in point) for point in route["path_world"]]
-    points = [_xz(point) for point in path]
-    lookup = _anchor_lookup(route, anchors)
-    visits = _node_visits(route, points, scene, lookup)
-    edge_ends = _edge_ends(route, points, lookup)
-    spans = _road_spans(route, visits, scene, edge_ends)
-    start = _resolve_target(route.get("start_anchor_id"), points[0], scene, lookup, route.get("start_building_id"))
-    goal = _resolve_target(route.get("goal_anchor_id"), points[-1], scene, lookup, route.get("goal_building_id"))
-
-    marks, turn_headings = _junction_events(path, points, scene, visits, spans, heading_window, straight_angle, legacy)
+    if route_context is None:
+        from .route_context import RouteContext
+        route_context = RouteContext.build(scene, route, anchors=anchors, heading_window=heading_window,
+                                           straight_angle=straight_angle, legacy=legacy)
+    else:
+        route_context.check(scene, route, anchors=anchors, heading_window=heading_window,
+                            straight_angle=straight_angle, legacy=legacy)
+    path, points = route_context.path, route_context.points_xz
+    edge_ends, spans = route_context.edge_ends, route_context.road_spans
+    start, goal = route_context.start_target, route_context.goal_target
+    marks = route_context.make_junction_events()
+    turn_headings = route_context.turn_headings
     if include_pass_buildings:
         excluded = {target["building_id"] for target in (start, goal) if target.get("building_id") is not None}
         if not legacy:

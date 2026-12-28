@@ -7,7 +7,7 @@ from pathlib import Path
 import subprocess
 import sys
 
-from instruction import InstructionConfig, verify_instructions
+from instruction import InstructionConfig, RouteContext, verify_instructions
 from instruction.batches import digest, instruction_stats
 from instruction.generator import _InstructionBatch, _LandmarkShortfall
 from common.world_context import WorldContext
@@ -133,14 +133,15 @@ def generate(map_dir, plan, *, reuse_world=False):
         if required_gaps and not required_gaps.issubset(
                 ob.get("template_id") for ob in candidate.get("obstacles", ())):
             return "missing_gap_template"
+        # One snapshot per attempt: a retry can have the same route_id and a different path.
+        context = RouteContext.build(scene, candidate)
         # Multiple anchors may refer to the same cells. Keep one demonstration.
-        key = tuple(map(tuple, candidate["path_world"]))
-        if key in trajectories:
+        if context.trajectory in trajectories:
             return "duplicate_trajectory"
-        path, reason = path_stats(scene, candidate, levels["route"], levels["memory"])
+        path, reason = path_stats(scene, candidate, levels["route"], levels["memory"], route_context=context)
         if reason:
             return reason
-        surroundings, reason = route_environment(scene, candidate, levels["environment"])
+        surroundings, reason = route_environment(scene, candidate, levels["environment"], route_context=context)
         if reason:
             return reason
         candidate["difficulty"] = dict(levels)
@@ -151,14 +152,14 @@ def generate(map_dir, plan, *, reuse_world=False):
         if batch is None:
             batch = _InstructionBatch(world, instructions)
         try:
-            output = batch.generate(candidate)
+            output = batch.generate(candidate, route_context=context)
         except _LandmarkShortfall as exc:
             return exc.reason
         record = output.routes[0]
         labels = instruction_stats(record)
         if labels["nearest_turns"] < plan["instruction_limits"]["min_road_relation_turns"]:
             return "too_few_road_relation_turns"
-        trajectories.add(key)
+        trajectories.add(context.trajectory)
         row = dict(route_id=candidate["route_id"], path=path, environment=surroundings,
                    obstacle=obstacle_stats(candidate, record), instruction=labels)
         if manifest.get("dynamic_obstacles"):

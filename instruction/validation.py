@@ -14,7 +14,7 @@ from .return_to_start import RETURN_CUE, TASK
 from .road_choices import winning_gap
 
 
-def check_route(route, anchors, scene):
+def check_route(route, anchors, scene, *, route_context=None):
     """Validate the route fields used to position cues, including optional legacy fields."""
     path = route["path_world"]
     if len(path) < 2 or any(len(p) != 3 or not all(isfinite(x) for x in p) for p in path):
@@ -37,7 +37,7 @@ def check_route(route, anchors, scene):
         raise ValueError("start/goal anchor does not match anchor_ids")
     if "edge_distances" in route:
         # extract_events also checks interval count, positive lengths and total.
-        lookup = _anchor_lookup(route, anchors)
+        lookup = route_context.anchor_lookup if route_context is not None else _anchor_lookup(route, anchors)
         for key, step in zip(ids, accumulate(route["edge_distances"], initial=0)):
             anchor = lookup.get(str(key), {})
             pos = anchor.get("world_pos")
