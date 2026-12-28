@@ -1,7 +1,7 @@
 """A candidate can be rendered repeatedly without carrying planner annotations."""
 
 from copy import deepcopy
-from dataclasses import FrozenInstanceError
+from dataclasses import FrozenInstanceError, replace
 import unittest
 from unittest.mock import patch
 
@@ -9,6 +9,7 @@ from common.world_context import WorldContext
 
 from . import InstructionConfig, RouteContext, build_scene_context, extract_events
 from .generator import _InstructionBatch
+from .validation import check_route
 
 
 def _candidate():
@@ -35,6 +36,92 @@ def _candidate():
 
 
 class RouteContextTests(unittest.TestCase):
+    def test_temporary_candidate_cannot_alias_a_new_path(self):
+        scene = build_scene_context({})
+
+        def make(z):
+            return {"path_world": [(0, 5, 0), (0, 5, z)]}
+
+        context = RouteContext.build(scene, make(1))
+        other = make(99)  # CPython may reuse both the dict and list addresses.
+        with self.assertRaisesRegex(ValueError, "RouteContext"):
+            extract_events(other, scene, route_context=context)
+        with self.assertRaisesRegex(ValueError, "RouteContext"):
+            check_route(other, None, scene, route_context=context)  # No anchor_ids to validate.
+        context.check(scene, make(1))
+
+    def test_only_geometry_changes_invalidate_the_candidate(self):
+        manifest, route = _candidate()
+        scene = build_scene_context(manifest)
+        route.update(start_building_id=None, start_anchor={"source_id": "a"}, goal_anchor={"source_id": "e"},
+                     anchors=[dict(anchor_id="b", world_pos=[0, 5, 0])],
+                     anchor_visits=[dict(anchor_id="b", route_index=12)],
+                     segment_visits=[dict(road_segment_id="ab", start_index=0, end_index=12)])
+        context = RouteContext.build(scene, route)
+        route["difficulty"] = {"route": "medium"}
+        route["landmark_requirements"] = {"min_landmark_decisions": 1}
+        self.assertEqual(extract_events(route, scene, route_context=context), extract_events(route, scene))
+
+        for field, target, key, new in (
+            ("path_world", route["path_world"][1], 0, 1),
+            ("anchor_ids", route["anchor_ids"], 1, "alias"),
+            ("road_segment_ids", route["road_segment_ids"], 1, "bd"),
+            ("edge_distances", route["edge_distances"], 0, 11),
+            ("segment_visits", route["segment_visits"][0], "end_index", 11),
+            ("anchors", route["anchors"][0]["world_pos"], 0, 1),
+            ("anchor_visits", route["anchor_visits"][0], "route_index", 11),
+            ("start_anchor", route["start_anchor"], "source_id", "d"),
+            ("goal_anchor", route["goal_anchor"], "source_id", "c"),
+            ("start_anchor_id", route, "start_anchor_id", "d"),
+            ("goal_anchor_id", route, "goal_anchor_id", "c"),
+            ("start_building_id", route, "start_building_id", "bakery"),
+            ("goal_building_id", route, "goal_building_id", "bakery"),
+        ):
+            old = target[key]
+            target[key] = new
+            with self.subTest(field=field), self.assertRaisesRegex(ValueError, "RouteContext"):
+                extract_events(route, scene, route_context=context)
+            target[key] = old
+
+    def test_scene_indexes_must_be_the_same_objects(self):
+        manifest, route = _candidate()
+        scene = build_scene_context(manifest)
+        context = RouteContext.build(scene, route)
+        context.check(replace(scene, ordinal_mode="off"), route)
+        for name in ("nodes", "segments", "buildings", "exits", "adjacency"):
+            other = replace(scene, **{name: dict(getattr(scene, name))})
+            with self.subTest(index=name), self.assertRaisesRegex(ValueError, "RouteContext"):
+                context.check(other, route)
+
+    def test_validation_checks_inputs_independently_of_extraction_settings(self):
+        manifest, route = _candidate()
+        scene = build_scene_context(manifest)
+        anchors = {"b": dict(world_pos=[0, 5, 0])}
+        context = RouteContext.build(scene, route, anchors=anchors, heading_window=1, straight_angle=45, legacy=True)
+        check_route(route, anchors, scene, route_context=context)
+        other = dict(route, road_segment_ids=["ab", "bd", "ce"])
+        with self.assertRaisesRegex(ValueError, "RouteContext"):
+            check_route(other, anchors, scene, route_context=context)
+        anchors["b"]["world_pos"][0] = 1
+        with self.assertRaisesRegex(ValueError, "RouteContext"):
+            check_route(route, anchors, scene, route_context=context)
+
+    def test_shared_anchors_must_be_replayable_and_unchanged(self):
+        manifest, route = _candidate()
+        scene = build_scene_context(manifest)
+        anchors = [dict(anchor_id="b", world_pos=[0, 5, 0])]
+        iterator = iter(anchors)
+        with self.assertRaisesRegex(TypeError, r"list\(anchors\)"):
+            RouteContext.build(scene, route, anchors=iterator)
+        self.assertIs(next(iterator), anchors[0])
+        context = RouteContext.build(scene, route, anchors=anchors)
+        context.check(scene, route, anchors=[dict(anchor_id="b", world_pos=[0, 5, 0])])
+        with self.assertRaises(TypeError):
+            context.check(scene, route, anchors=iter(anchors))
+        anchors[0]["world_pos"][0] = 1
+        with self.assertRaisesRegex(ValueError, "RouteContext"):
+            extract_events(route, scene, anchors=anchors, route_context=context)
+
     def test_render_twice_with_nearest_road_and_spur(self):
         manifest, route = _candidate()
         cfg = InstructionConfig(".", seed=7, num_variants=3, instruction_difficulty="medium",
@@ -97,7 +184,7 @@ class RouteContextTests(unittest.TestCase):
         batch = _InstructionBatch(world, cfg)
         self.assertIsNot(batch.scene, world.scene)
         self.assertEqual(batch.generate(route, anchors=anchors, route_context=context).to_dict(),
-                         batch.generate(route, anchors=anchors).to_dict())
+                         batch.generate(route, anchors=iter(anchors)).to_dict())
 
     def test_snapshot_is_read_only_including_nested_geometry(self):
         manifest, route = _candidate()

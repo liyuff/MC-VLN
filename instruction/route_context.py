@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Mapping
-from dataclasses import dataclass
+from collections.abc import Iterator, Mapping, Sequence
+from dataclasses import dataclass, field, is_dataclass
 from functools import cached_property
 from itertools import accumulate, pairwise
 from math import atan2, degrees, hypot
@@ -12,7 +12,7 @@ from types import MappingProxyType
 
 from .events import (
     JUNCTION_KINDS, NavigationEvent, Point2, Point3, Record, SceneContext,
-    _anchor_lookup, _dot, _edge_ends, _kind, _node_visits, _reference,
+    _anchor_lookup, _dot, _edge_ends, _kind, _node_visits, _record, _reference,
     _resolve_target, _road_heading, _road_spans, _sub, _xz,
 )
 from .relations import junction_slots
@@ -20,22 +20,42 @@ from .relations import junction_slots
 
 def _freeze(value):
     """Detach nested JSON data such as anchor positions and entrance records."""
-    if type(value) in (str, int, float, bool) or value is None:
+    if value is None or isinstance(value, (str, int, float, bytes)):
         return value
-    if isinstance(value, (list, tuple)):
+    # Check common JSON containers before the abstract collection types.
+    if isinstance(value, (list, tuple, Sequence)):
         return tuple(map(_freeze, value))
-    if isinstance(value, Mapping):
+    if isinstance(value, (dict, Mapping)):
         return MappingProxyType({k: _freeze(v) for k, v in value.items()})
     if isinstance(value, set):
         return frozenset(map(_freeze, value))
+    if is_dataclass(value) or hasattr(value, "__dict__"):
+        return _freeze(_record(value))
     return value
 
 
-def _binding(scene, route, anchors, heading_window, straight_angle, legacy):
+def _scene_indexes(scene):
     # A legacy map can be rendered with ordinals disabled. The scene copy
     # shares its physical indexes even when the rendering mode differs.
-    return (id(scene.nodes), id(scene.segments), id(scene.buildings),
-            id(route), id(route["path_world"]), id(anchors), heading_window, straight_angle, legacy)
+    return scene.nodes, scene.segments, scene.buildings, scene.exits, scene.adjacency
+
+
+# The path is already snapshotted in trajectory. Difficulty and landmark
+# requirements are filled in after the geometry filters have run.
+_GEOMETRY_FIELDS = (
+    "start_anchor_id", "goal_anchor_id", "start_building_id", "goal_building_id",
+    "anchor_ids", "road_segment_ids", "edge_distances", "segment_visits",
+    "anchors", "anchor_visits", "start_anchor", "goal_anchor",
+)
+
+
+def _route_signature(route, anchors):
+    if anchors is not None and (
+        isinstance(anchors, (Iterator, str, bytes, bytearray)) or not isinstance(anchors, (Mapping, Sequence))
+    ):
+        raise TypeError("RouteContext requires a mapping or sequence of anchors. Use list(anchors) first.")
+    geometry = tuple((key, _freeze(route[key])) for key in _GEOMETRY_FIELDS if key in route)
+    return geometry, _freeze(anchors)
 
 
 @dataclass(frozen=True, slots=True)
@@ -70,11 +90,15 @@ class RouteContext:
     goal_target: Record
     junction_specs: tuple[JunctionSpec, ...]
     turn_headings: Mapping[int, Point2]
-    _binding: tuple
+    _indexes: tuple = field(repr=False, compare=False)
+    _signature: tuple = field(repr=False)
+    _settings: tuple
 
     @classmethod
     def build(cls, scene: SceneContext, route: Record, *, anchors=None, heading_window=3,
               straight_angle=30.0, legacy=False) -> RouteContext:
+        # Reject one-shot anchors before _anchor_lookup can consume them.
+        signature = _route_signature(route, anchors)
         trajectory = tuple(map(tuple, route["path_world"]))
         points = tuple(map(_xz, trajectory))
         lookup = _anchor_lookup(route, anchors)
@@ -89,12 +113,19 @@ class RouteContext:
         return cls(trajectory, points, _freeze(lookup),
                    MappingProxyType({node: tuple(indices) for node, indices in visits.items()}),
                    ends, spans, _freeze(start), _freeze(goal), specs, MappingProxyType(headings),
-                   _binding(scene, route, anchors, heading_window, straight_angle, legacy))
+                   _scene_indexes(scene), signature, (heading_window, straight_angle, legacy))
+
+    def check_route(self, scene, route, *, anchors=None):
+        """Validate geometry inputs without imposing rendering settings."""
+        if (any(old is not new for old, new in zip(self._indexes, _scene_indexes(scene), strict=True))
+                or self.trajectory != tuple(map(tuple, route["path_world"]))
+                or self._signature != _route_signature(route, anchors)):
+            raise ValueError("RouteContext does not match the scene, route geometry or anchors")
 
     def check(self, scene, route, *, anchors=None, heading_window=3, straight_angle=30.0, legacy=False):
-        # The sampler can reuse a route_id for a completely different candidate.
-        if self._binding != _binding(scene, route, anchors, heading_window, straight_angle, legacy):
-            raise ValueError("RouteContext belongs to a different candidate, scene or extraction settings")
+        self.check_route(scene, route, anchors=anchors)
+        if self._settings != (heading_window, straight_angle, legacy):
+            raise ValueError("RouteContext does not match the extraction settings")
 
     @cached_property
     def path(self) -> tuple[Point3, ...]:

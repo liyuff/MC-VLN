@@ -16,6 +16,8 @@ from .road_choices import winning_gap
 
 def check_route(route, anchors, scene, *, route_context=None):
     """Validate the route fields used to position cues, including optional legacy fields."""
+    if route_context is not None:
+        route_context.check_route(scene, route, anchors=anchors)
     path = route["path_world"]
     if len(path) < 2 or any(len(p) != 3 or not all(isfinite(x) for x in p) for p in path):
         raise ValueError("path_world must contain at least two finite XYZ positions")
