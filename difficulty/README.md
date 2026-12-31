@@ -1,12 +1,12 @@
 # MC-VLN 五维难度
 
-## 可选地标、街区与地形
+## 可选地标、街区与路网
 
 在项目根目录运行。下面两次生成分别要求每条去程在 Y 形路口选择分支、穿过水渠上的桥。地图目录应分别使用新路径。
 
 ```sh
-python -m difficulty --map-dir demo/snow_fork --seed 95304 --style snowy --difficulty easy --route-difficulty medium --terrain rolling --block-layout irregular --junction-mode y --bridge-mode stream --require-feature fork --num-routes 4 --num-variants 3 --granularity natural --wording-set expanded --landmark-set expanded
-python -m difficulty --map-dir demo/desert_bridge --seed 95307 --style desert --difficulty easy --route-difficulty medium --terrain gentle --block-layout irregular --junction-mode y --bridge-mode stream --require-feature bridge --num-routes 4 --num-variants 3 --granularity natural --wording-set expanded --landmark-set expanded
+python -m difficulty --map-dir demo/snow_fork --seed 95304 --style snowy --difficulty easy --route-difficulty medium --block-layout irregular --junction-mode y --bridge-mode stream --require-feature fork --num-routes 4 --num-variants 3 --granularity natural --wording-set expanded --landmark-set expanded
+python -m difficulty --map-dir demo/desert_bridge --seed 95307 --style desert --difficulty easy --route-difficulty medium --block-layout irregular --junction-mode y --bridge-mode stream --require-feature bridge --num-routes 4 --num-variants 3 --granularity natural --wording-set expanded --landmark-set expanded
 ```
 
 各选项可以独立启用。去掉新参数即可回到原有默认配置。可先加 `--plan-only` 核对参数。
@@ -15,16 +15,15 @@ python -m difficulty --map-dir demo/desert_bridge --seed 95307 --style desert --
 | --- | --- | --- |
 | `--landmark-set` | `classic` | `expanded` 增加雪地与沙漠各 6 个候选。每张图按种子采样，不能保证某个地标一定出现 |
 | `--wording-set` | `classic` | `expanded` 增加英文句式和沿路提示。配合 `--num-variants 3`、`--granularity natural` 查看三版表达 |
-| `--terrain` | `flat` | `gentle` 缓坡或 `rolling` 起伏，路面按半格变化 |
 | `--block-layout` | `regular` | `irregular` 使用不等长街段和错开的交叉口，`ring` 使用多层环路和连接街 |
 | `--junction-mode` | `standard` | `y` 在主街加入对称的两个斜向分支，反方向经过为合流 |
-| `--bridge-mode` | `off` | `stream` 保留一段道路作为跨水渠石桥 |
+| `--bridge-mode` | `off` | `stream` 在路面下开水渠，桥面与两岸道路等高 |
 | `--topology` | `plaza_grid` | `multi_cluster` 使用多中心布局，要求经典街区、标准路口、Easy 或 Medium 路线 |
-| `--require-feature` | 省略 | 三选一。`slope` 要求去程在桥段之外有高度变化，`fork` 要求从主干进入 Y 形分支，`bridge` 要求过桥 |
+| `--require-feature` | 省略 | `fork` 要求从主干进入 Y 形分支，`bridge` 要求过桥 |
 
-地图中有特定设施时，普通路线仍可绕开它。`--require-feature` 需同时开启对应模式。`fork` 需要 Medium 或 Hard 的路线难度，Easy 环境可以单独搭配 `--route-difficulty medium`。`generation_report.json` 的 `difficulty.routes[].features` 记录去程最低和最高站立高度、扣除桥段后的累计升降、选择分支次数和是否过桥。默认平面规则街区沿用旧报告格式。
+地图中有特定设施时，普通路线仍可绕开它。`--require-feature` 需同时开启对应模式。`fork` 需要 Medium 或 Hard 的路线难度，Easy 环境可以单独搭配 `--route-difficulty medium`。`generation_report.json` 的 `difficulty.routes[].features` 记录去程选择分支的次数和是否过桥。为兼容历史报告，保留最低和最高站立高度及累计升降字段。新地图上的站立高度一致，累计升降为零。默认平面规则街区沿用旧报告格式。
 
-指定大体量地标的精确序数、交互或必经条件会减少可选路线。数量不足时检查报告里的拒绝原因，或使用 `--reserve-seeds` 逐张尝试备用地图。复用旧世界时保持地图参数不变。英文句式可另选，复验时读取该批指令记录的设置。扩展地标与采样说明见[地图生成](../world_generation/README.md)，英文与可见性规则见[指令模块](../instruction/README.md)。
+指定大体量地标的精确序数、交互或必经条件会减少可选路线。数量不足时检查报告里的拒绝原因，或使用 `--reserve-seeds` 逐张尝试备用地图。复用平地地图时保持地图参数不变。旧起伏地图可用原存档回放和复验指令。英文句式可另选，复验时读取该批指令记录的设置。扩展地标与采样说明见[地图生成](../world_generation/README.md)，英文与可见性规则见[指令模块](../instruction/README.md)。
 
 ## 同模板建筑序数
 

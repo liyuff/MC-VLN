@@ -67,7 +67,6 @@ class WorldSpec:
     ordinal_template: str | None = None
     ordinal_count: int | None = None
     block_layout: str = "regular"
-    terrain: str = "flat"
     landmark_set: str = "classic"
     junction_mode: str = "standard"
     bridge_mode: str = "off"
@@ -159,8 +158,6 @@ class WorldSpec:
             raise ValueError("invalid block_layout")
         if self.block_layout != "regular" and (self.topology != "plaza_grid" or self.building_count < 26):
             raise ValueError(f"{self.block_layout} blocks require plaza_grid with at least 26 buildings")
-        if self.terrain not in ("flat", "gentle", "rolling"):
-            raise ValueError("invalid terrain")
         if self.landmark_set not in ("classic", "expanded"):
             raise ValueError("invalid landmark_set")
         if self.junction_mode not in ("standard", "y"):
@@ -201,8 +198,6 @@ def add_generate_args(parser):
                       help="默认 plaza_grid（网格），可选 multi_cluster（多聚落）或 auto（按种子选择）")
     opts.add_argument("--block-layout", choices=("regular", "irregular", "ring"), default=argparse.SUPPRESS,
                       help="irregular 错开部分路口并改变街区宽度，ring 使用环路和连接道路，需至少 26 栋建筑")
-    opts.add_argument("--terrain", choices=("flat", "gentle", "rolling"), default=argparse.SUPPRESS,
-                      help="flat 保留平地，gentle 使用缓坡，rolling 沿路形成起伏")
     opts.add_argument("--landmark-set", choices=("classic", "expanded"), default=argparse.SUPPRESS,
                       help="classic 保留原版，expanded 加入扩展地标")
     opts.add_argument("--junction-mode", choices=("standard", "y"), default=argparse.SUPPRESS,

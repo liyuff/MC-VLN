@@ -199,7 +199,7 @@ def _bend(group, s, style, fork):
     return (command,)
 
 
-def forms(group, slots, style, target, source):
+def forms(group, slots, style, target, source, *, early_count=False):
     if group == "RETURN_TO_START":
         return _RETURNS[style]
     if group == "NEAREST_ROAD":
@@ -207,7 +207,8 @@ def forms(group, slots, style, target, source):
         if "excluded_straight_segment_id" in data:
             group = "NEAREST_TURN"
     if group == "TURN_BY":
-        return turn_forms(target["slots"]["direction"], source["slots"], style, source["metadata"])
+        return turn_forms(target["slots"]["direction"], source["slots"], style,
+                          {} if early_count else source["metadata"])
     if group in ("BEND", "DIAGONAL_ENTER", "DIAGONAL_EXIT"):
         return _bend(group, slots, style, target["metadata"].get("fork"))
     if group == "PAST_LANDMARK":

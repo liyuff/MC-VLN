@@ -7,6 +7,8 @@ import re
 from common.obstacle_labels import ObstacleIndex, mirror_obstacles, validate_obstacles
 from world_generation.obstacles import gap_offsets
 
+from .count_prompts import navigation_only
+
 
 def route_hint(record, config):
     """Draw once per route independently of batch order and language variants."""
@@ -254,6 +256,7 @@ def add_obstacle_hints(route, record, config, *, planned=False):
 
 def check_obstacle_hints(route, variant, *, events=None):
     """Check a generated or captured variant against outbound or expanded route labels."""
+    variant = navigation_only(route, events, variant)
     planned = events is not None and variant.get("landmark_planning")
     if planned or (events and any(e["type"] in ("INTERACT", "WAIT_AND_PASS") for e in events)):
         _check_markers(route, events)

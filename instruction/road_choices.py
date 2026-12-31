@@ -36,6 +36,7 @@ def _best(scene, planner, config, junction, path, start, previous_ref):
         ref = item["building_ref"]
         # Bare "the house" cannot replace the verified ordinal and side.
         if (not _is_building(item) or _numbered(item) or ref.casefold() in _GENERIC
+                or item.get("navigation", {}).get("ordinary_house")
                 or (scene.ordinal_mode == "on" and bid in scene.ordinal_candidates)
                 or _key(ref) == previous_ref):
             continue

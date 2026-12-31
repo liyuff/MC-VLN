@@ -33,9 +33,9 @@ world_y = geometry.feet_at(world_x, world_z)
 world_z = grid_z + origin_z
 ```
 
-其中 `(grid_x, grid_z)` 为二维网格坐标，`geometry` 为 `common.navigation.NavigationGeometry` 实例。经典平地返回固定的 `feet_y`。坡道和桥梁由 `road_network.segments[].grade_half_units` 记录相对基准路面的半格高度。角色站在整数坐标时会横跨相邻方块，实际脚底高度取脚掌覆盖的最高路面。`path_world` 可能包含 5.5 等高度，采集时保留小数。路径长度、转向和可见距离仍按水平投影计算。
+其中 `(grid_x, grid_z)` 为二维网格坐标，`geometry` 为 `common.navigation.NavigationGeometry` 实例。所有新地图的道路和桥面均返回固定的 `feet_y`。旧地图的坡道和抬高桥面由 `road_network.segments[].grade_half_units` 记录相对基准路面的半格高度。角色站在整数坐标时会横跨相邻方块，实际脚底高度取脚掌覆盖的最高路面。`path_world` 可能包含 5.5 等高度，采集时保留小数。路径长度、转向和可见距离仍按水平投影计算。
 
-建筑入口使用可站立的接近点。台阶或门廊侵入落脚范围时，在有足够进深的支路上把站位退回一格。高度或路面不匹配的次入口不作锚点，可在 `skipped_entrances` 检查原因。图中有坡道、Y 形路口或桥梁时，可通过[难度组合生成](../difficulty/README.md)的 `--require-feature` 指定去程必须经过的特征。
+建筑入口使用可站立的接近点。台阶或门廊侵入落脚范围时，在有足够进深的支路上把站位退回一格。高度或路面不匹配的次入口不作锚点，可在 `skipped_entrances` 检查原因。图中有 Y 形路口或桥梁时，可通过[难度组合生成](../difficulty/README.md)的 `--require-feature` 指定去程必须经过的特征。
 
 ### 2.2 `manifest.json`
 

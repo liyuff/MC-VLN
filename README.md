@@ -8,14 +8,22 @@
 | [route_generation](route_generation/README.md) | 构建路网，搜索和筛选路线 |
 | [instruction](instruction/README.md) | 计算地标可见性，生成和复验英文指令 |
 | [difficulty](difficulty/README.md) | 按路线、指令、环境、障碍和记忆难度联合生成 |
+| [benchmark200](benchmark200/README.md) | 按 24 类任务生成 200 条路线，实机验收、补采并统计首条候选通过率 |
 | [capture](capture/README.md) | 采集第一人称画面、位姿和动作 |
 | [dataset_tools](dataset_tools/README.md) | 构建、合并和校验数据集，生成数据单独存放在 `dataset/` |
 | [api_eval](api_eval/README.md) | 运行视觉模型导航评测 |
+| [dev_ui](dev_ui/README.md) | 在浏览器中生成地图与指令、检查路线、配置采集与评测、查看任务和回放 |
 | [common](common/) | 共享相机参数、通行规则、机关、障碍标注和批次路径 |
 
 在 [world_generation/templates/](world_generation/templates/) 中保留 301 份经典结构。默认按 [recognizable.json](world_generation/recognizable.json) 中的模板 ID 和英文名称采样，关闭建筑序数。需要“右侧第四座风车”等计数任务时加 `--ordinal-mode on`。
 
-可单独启用 `--landmark-set expanded`（雪地、沙漠各增加 6 个候选地标）和 `--wording-set expanded`（扩展英文表达）。`--terrain gentle` 或 `rolling` 会生成真实起伏路面，`--block-layout irregular` 或 `ring` 可以改变街区布局。桥梁、Y 形岔路和强制经过指定地形的用法见[组合生成示例](difficulty/README.md#可选地标街区与地形)。不加这些参数时继续使用经典模板、原版英文、规则街区和平地。
+可单独启用 `--landmark-set expanded`（雪地、沙漠各增加 6 个候选地标）和 `--wording-set expanded`（扩展英文表达）。新地图的道路和桥面等高，`--block-layout irregular` 或 `ring` 可以改变街区布局。桥梁、Y 形岔路和指定去程必经路段的用法见[组合生成示例](difficulty/README.md#可选地标街区与路网)。不加这些参数时继续使用经典模板、原版英文、规则街区和平地。
+
+## MC-VLN Studio 本地工作台
+
+在 Windows 文件资源管理器中双击 [start_ui.cmd](start_ui.cmd)，或在仓库根目录运行 `python -B -m dev_ui --open-browser`。默认打开[本机工作台](http://127.0.0.1:8765/)。
+
+在「路线生成」选地图和难度，点击「生成路线」。进入「路线检查」可切换第一人称模拟和路线图，点击英文句子定位路段。另有「实机采集」「模型评测」「实验分析」三个页面。常用设置直接可见，详细约束可以展开，完整命令、任务记录和日志保留在「命令工作台」。初次使用、依赖和历史回放见[工作台指南](dev_ui/README.md)。
 
 ## 生成与评测设置
 

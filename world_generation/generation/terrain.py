@@ -1,16 +1,9 @@
-"""Lift each lot, street and its actual Minecraft blocks together.
-
-Feet Y and surface Y retain the flat base reference. The manifest stores real
-3-D endpoints and a reproducible half-block profile on each road. Grading is
-reversible so that offline verification can also apply all original layout,
-paving, obstacle, gate and outdoor clearance checks to the underlying map.
-"""
+"""Place level bridges and reconstruct archived graded maps for verification."""
 from copy import deepcopy
 
-import nbtlib
 import numpy as np
 
-from grades import footprint, grade_plan, xz
+from grades import footprint, grade_plan, uses_legacy_grades, xz
 from .bridge import changes, bridge_sites
 from .dynamic_sites import RADIUS
 from .geometry import approach
@@ -72,11 +65,11 @@ def _elevations(buildings, roads, spawn, mode, gates, dynamic, origin, size):
     return heights, nodes, profiles, pads
 
 
-def _positions(buildings, roads, nodes, profiles, pads, direction):
+def _restore_positions(buildings, roads, nodes, profiles, pads):
     # The generator shares list objects for many coincident endpoints. Always
     # replace a coordinate instead of mutating an aliased list in place.
     def shifted(p, rise):
-        return [p[0], p[1] + direction*rise, p[2]]
+        return [p[0], p[1] - rise, p[2]]
 
     for b in buildings:
         rise = pads[b["instance_id"]]
@@ -94,12 +87,9 @@ def _positions(buildings, roads, nodes, profiles, pads, direction):
     for s in roads["segments"]:
         s["centerline"] = [shifted(p, nodes[xz(p)]) for p in s["centerline"]]
         expected = profiles[s["segment_id"]]
-        if direction == 1:
-            s["grade_half_units"] = expected
-        else:
-            stored = s.pop("grade_half_units", None)
-            if stored != expected or any(type(v) is not int for v in stored):
-                raise ValueError("incorrect grade profile")
+        stored = s.pop("grade_half_units", None)
+        if stored != expected or any(type(v) is not int for v in stored):
+            raise ValueError("incorrect grade profile")
 
 
 def _landings(buildings, roads, grid, origin, *, restore=False):
@@ -133,45 +123,14 @@ def _landings(buildings, roads, grid, origin, *, restore=False):
         entry["approach_world_pos"] = s["centerline"][1] = node["world_pos"] = target
 
 
-def apply_terrain(canvas, spec, buildings, roads, spawn, gates, dynamic):
+def apply_bridge(canvas, spec, buildings, roads):
+    """Keep the road and all placements level, lowering only the water channel."""
     _landings(buildings, roads, canvas.grid, canvas.origin)
-    heights, nodes, profiles, pads = _elevations(buildings, roads, spawn, spec.terrain, gates,
-                                                dynamic, canvas.origin, canvas.grid.shape)
     ox, oz = xz(canvas.origin)
-    old = canvas.grid
-    width, height, depth = old.shape
-    raised = max(b["bbox"]["max"][1]+pads[b["instance_id"]] for b in buildings)
-    top = max(raised, spec.surface_y+int(heights.max()//2)+4)
-    new_height = max(height, ((top+16)//16)*16)
-    if new_height > 256:
-        raise ValueError("terrain exceeds world height")
-    # Add dirt just above bedrock, preserving all foundations and excavations.
-    grid = np.zeros((width, new_height, depth), dtype=old.dtype)
-    grid[:, 0, :] = old[:, 0, :]
-    for delta in np.unique(heights//2):
-        i, k = np.where(heights//2 == delta)
-        end = min(height, new_height-delta)
-        if old[i, end:, k].any():
-            raise ValueError("raising terrain would truncate a block")
-        grid[i, 1:1+delta, k] = canvas.index("minecraft:dirt")
-        grid[i, 1+delta:end+delta, k] = old[i, 1:end, k]
-    i, k = np.where(heights % 2)
-    y = spec.surface_y + 1 + heights[i, k]//2
-    if grid[i, y, k].any() or grid[i, y+1, k].any() or grid[i, y+2, k].any():
-        raise ValueError("insufficient headroom above a grade transition")
-    grid[i, y, k] = canvas.index(SLAB)
-    if "bridge" in roads:
-        for (x, y, z), before, after in changes(roads["bridge"], spec.surface_y, spec.road_block, canvas.ground):
-            if canvas.palette[grid[x-ox, y, z-oz]] != before:
-                raise ValueError("occupied bridge crossing")
-            grid[x-ox, y, z-oz] = canvas.index(after)
-    entities = {}
-    for (x, y, z), tag in canvas.entities.items():
-        new_y = y + int(heights[x-ox, z-oz]//2)
-        tag["y"] = nbtlib.Int(new_y)
-        entities[x, new_y, z] = tag
-    canvas.entities, canvas.grid = entities, grid
-    _positions(buildings, roads, nodes, profiles, pads, 1)
+    for (x, y, z), before, after in changes(roads["bridge"], spec.surface_y, spec.road_block, canvas.ground):
+        if canvas.palette[canvas.grid[x-ox, y, z-oz]] != before:
+            raise ValueError("occupied bridge crossing")
+        canvas.grid[x-ox, y, z-oz] = canvas.index(after)
 
 
 def verified_base(manifest, actual, ids, ground):
@@ -181,22 +140,28 @@ def verified_base(manifest, actual, ids, ground):
     buildings, gates = base["buildings"], base.get("interactions", ())
     origin = world["bounds"]["min"]
     ox, oz = xz(origin)
+    graded = uses_legacy_grades(spec, roads)
     if spec.get("bridge_mode") == "stream":
-        if roads.get("bridge") not in bridge_sites(base["seed"], roads, buildings):
+        site = dict(roads["bridge"])
+        site.pop("deck_y", None)
+        if site not in bridge_sites(base["seed"], roads, buildings):
             raise ValueError("incorrect bridge plan")
         if any(item["road_segment_id"] == roads["bridge"]["road_segment_id"]
                for item in (*roads.get("obstacles", ()), *gates, *base.get("dynamic_obstacles", ()))):
             raise ValueError("occupied bridge segment")
-    heights, nodes, profiles, pads = _elevations(buildings, roads, world["spawn_pos"],
-                                                spec.get("terrain", "flat"), gates,
-                                                base.get("dynamic_obstacles", ()), origin, actual.shape)
-    _positions(buildings, roads, nodes, profiles, pads, -1)
     grid = actual.copy()
     if "bridge" in roads:
         for (x, y, z), before, after in changes(roads["bridge"], spec["surface_y"], spec["road_block"], ground):
             if grid[x-ox, y, z-oz] != ids[after]:
                 raise ValueError("bridge voxel mismatch")
             grid[x-ox, y, z-oz] = ids[before]
+    if not graded:
+        _landings(buildings, roads, grid, origin, restore=True)
+        return base, grid
+    heights, nodes, profiles, pads = _elevations(buildings, roads, world["spawn_pos"],
+                                                spec.get("terrain", "flat"), gates,
+                                                base.get("dynamic_obstacles", ()), origin, actual.shape)
+    _restore_positions(buildings, roads, nodes, profiles, pads)
     i, k = np.where(heights % 2)
     y = world["feet_y"] + heights[i, k]//2
     if (np.any(grid[i, y, k] != ids[SLAB]) or grid[i, y+1, k].any() or grid[i, y+2, k].any()):

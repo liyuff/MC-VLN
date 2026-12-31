@@ -1,4 +1,4 @@
-"""Geometry, saved blocks and failure paths for opt-in terrain layouts."""
+"""Level bridges, saved blocks and legacy road profiles."""
 from copy import deepcopy
 from itertools import pairwise
 import json
@@ -8,12 +8,12 @@ import unittest
 
 import numpy as np
 
-from grades import _profile, grade_plan, read_pavement, xz
+from grades import _profile, grade_plan, read_pavement
 from generation import WorldSpec, generate_world, verify_generated_map
 from generation.forks import verify_forks
 from generation.geometry import overlaps
 from generation.layout import _landmark_views
-from generation.terrain import SLAB, verified_base
+from generation.terrain import verified_base
 from generation.verifier import _surface
 
 
@@ -50,8 +50,32 @@ class GradeRules(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "no usable grade"):
             grade_plan(dict(segments=[segment(0)], obstacles=roads["obstacles"]), [0,5,0], "gentle")
 
+    def test_archived_flat_preset_still_reads_a_raised_bridge(self):
+        # No deck_y was stored before level bridges. Each old ramp had two
+        # half-height cells between the road and the nine raised deck cells.
+        points = [[0, 5, 0], [20, 5, 0]]
+        segment = dict(segment_id="s", axis="x", kind="main", centerline=points,
+                       bbox_xz={"min":[0,-1], "max":[20,1]},
+                       grade_half_units=[0]*4 + [1]*2 + [2]*9 + [1]*2 + [0]*4)
+        roads = dict(surface_y=4, nodes=[dict(world_pos=p) for p in points],
+                     segments=[segment], bridge=dict(road_segment_id="s", center=[10,5,0]))
+        manifest = dict(spec={"bridge_mode":"stream"}, road_network=roads,
+                        world=dict(spawn_pos=points[0], feet_y=5))
+        pavement = read_pavement(manifest)
+        self.assertEqual([pavement[i,0] for i in range(21)], segment["grade_half_units"])
+        segment["grade_half_units"][4] = 0
+        with self.assertRaisesRegex(ValueError, "incorrect grade"):
+            read_pavement(manifest)
+        roads["bridge"]["deck_y"] = 4
+        with self.assertRaisesRegex(ValueError, "unexpected grade"):
+            read_pavement(manifest)
+        del segment["grade_half_units"]
+        self.assertEqual(read_pavement(manifest), {})
+
     def test_modes_and_limits(self):
-        for options in (dict(terrain="steep"), dict(bridge_mode="dry"), dict(junction_mode="x"),
+        with self.assertRaises(TypeError):
+            WorldSpec(terrain="rolling")
+        for options in (dict(bridge_mode="dry"), dict(junction_mode="x"),
                         dict(landmark_set="unlisted"), dict(junction_mode="y", max_diagonal_roads=1),
                         dict(junction_mode="y", topology="multi_cluster"), dict(block_layout="ring", building_count=25)):
             with self.subTest(options=options), self.assertRaises(ValueError):
@@ -83,7 +107,7 @@ class TerrainSave(unittest.TestCase):
         cls.addClassCleanup(tmp.cleanup)
         cls.folder = Path(tmp.name)/"snow"
         spec = WorldSpec(output_dir=cls.folder, seed=95304, style="snowy", building_count=36,
-                         road_geometry="diagonal", template_reuse=0., terrain="rolling",
+                         road_geometry="diagonal", template_reuse=0.,
                          block_layout="irregular", junction_mode="y", bridge_mode="stream",
                          landmark_set="expanded")
         generate_world(spec)
@@ -95,22 +119,19 @@ class TerrainSave(unittest.TestCase):
             cls.ids = {state:i for i,state in enumerate(data["palette"])}
             cls.origin = data["origin"]
 
-    def test_saved_world_has_real_grades_and_connected_entrances(self):
+    def test_level_roads_and_connected_entrances(self):
         self.assertEqual(verify_generated_map(self.folder)["status"], "ok")
-        pavement = read_pavement(self.manifest)
-        self.assertGreater(max(pavement.values()), 2)
+        self.assertNotIn("terrain", self.manifest["spec"])
+        self.assertEqual(read_pavement(self.manifest), {})
+        self.assertTrue(all("grade_half_units" not in s for s in self.roads["segments"]))
+        feet = self.world["feet_y"]
+        self.assertEqual({n["world_pos"][1] for n in self.roads["nodes"]}, {feet})
         pins = [b for b in self.manifest["buildings"] if b["entrances"]]
-        self.assertTrue(any(b["origin"][1]+b["placement_ground_y"] > self.world["surface_y"] for b in pins))
+        self.assertTrue(pins)
         for b in pins:
             entry, = (e for e in b["entrances"] if e["is_primary"])
-            approach = entry["approach_world_pos"]
-            self.assertEqual(self.world["feet_y"] + pavement[xz(approach)]/2, approach[1])
-        self.assertTrue(any(v%2 for v in pavement.values()))
-        for (x,z), half in pavement.items():
-            if half%2:
-                i, y, k = (x, self.world["feet_y"]+half//2, z) - self.origin
-                self.assertEqual(self.grid[i,y,k], self.ids[SLAB])
-                self.assertFalse(self.grid[i,y+1:y+3,k].any())
+            self.assertEqual(b["origin"][1] + b["placement_ground_y"], feet)
+            self.assertEqual(entry["approach_world_pos"][1], feet)
 
     def test_three_exits_and_no_hidden_crossing(self):
         verify_forks(self.roads, True)
@@ -120,7 +141,7 @@ class TerrainSave(unittest.TestCase):
             incident = [s for s in self.roads["segments"] if hub["node_id"] in (s["from_node"], s["to_node"])]
             self.assertEqual(len(incident), 3)
             self.assertEqual(sum(s["axis"] == "diag" for s in incident), 2)
-            self.assertTrue(all(len(set(s["grade_half_units"]))==1 for s in incident if s["axis"]=="diag"))
+            self.assertEqual({p[1] for s in incident for p in s["centerline"]}, {self.world["feet_y"]})
         broken = deepcopy(self.roads)
         broken["segments"].remove(next(s for s in broken["segments"] if s["segment_id"].startswith("road_fork_")))
         with self.assertRaisesRegex(ValueError, "two symmetric exits"):
@@ -135,11 +156,11 @@ class TerrainSave(unittest.TestCase):
         for spec in ({"bridge_mode":"bogus"}, {"bridge_mode":"stream"}):
             with self.assertRaisesRegex(ValueError, "bridge option"):
                 read_pavement({"spec":spec})
-        for target in ("profile", "junction", "endpoint"):
+        for target in ("deck", "junction", "endpoint"):
             bad = deepcopy(self.manifest)
             roads = bad["road_network"]
-            if target == "profile":
-                roads["segments"][0]["grade_half_units"][0] += 1
+            if target == "deck":
+                roads["bridge"]["deck_y"] += 1
             elif target == "junction":
                 roads["nodes"][0]["world_pos"][1] += 1
             else:
@@ -147,13 +168,15 @@ class TerrainSave(unittest.TestCase):
             with self.subTest(target=target), self.assertRaisesRegex(ValueError, "incorrect"):
                 read_pavement(bad)
 
-    def test_bridge_and_slab_tampering(self):
+    def test_bridge_and_channel_tampering(self):
         x, y, z = self.roads["bridge"]["center"]
         i, j, k = (x,y,z) - self.origin
-        self.assertEqual(self.grid[i,j,k], self.ids["minecraft:stone_bricks"])
-        self.assertEqual(self.grid[i,j-1,k], self.ids["minecraft:water[level=0]"])
-        for pos, error in (((i,j,k), "bridge voxel"), (tuple(np.argwhere(self.grid == self.ids[SLAB])[0]),"slab")):
+        self.assertEqual(self.roads["bridge"]["deck_y"], self.world["surface_y"])
+        self.assertFalse(self.grid[i,j:j+2,k].any())
+        self.assertEqual(self.grid[i,j-1,k], self.ids["minecraft:stone_bricks"])
+        self.assertEqual(self.grid[i,j-2,k], self.ids["minecraft:water[level=0]"])
+        for pos in ((i,j-1,k), (i,j-2,k)):
             wrong = self.grid.copy()
             wrong[pos] = 0
-            with self.subTest(error=error), self.assertRaisesRegex(ValueError, error):
+            with self.subTest(pos=pos), self.assertRaisesRegex(ValueError, "bridge voxel"):
                 verified_base(self.manifest, wrong, self.ids, _surface(self.world))

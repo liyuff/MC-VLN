@@ -1,17 +1,17 @@
 # MC-VLN 模板库与世界生成
 
-## 可选的地标、坡度和街区
+## 可选的地标、街区和路网
 
-从仓库根目录可直接生成并校验地图。下面的示例将扩展地标、起伏路面、错开的街口、Y 形岔路和桥梁组合在同一张图中。
+从仓库根目录可直接生成并校验地图。下面的示例将扩展地标、错开的街口、Y 形岔路和桥梁组合在同一张图中。
 
 ```sh
-python -m world_generation generate --seed 8852 --style desert --building-count 50 --landmark-set expanded --terrain rolling --block-layout irregular --junction-mode y --bridge-mode stream --output-dir demo/desert_8852
+python -m world_generation generate --seed 8852 --style desert --building-count 50 --landmark-set expanded --block-layout irregular --junction-mode y --bridge-mode stream --output-dir demo/desert_8852
 python -m world_generation verify-map --map-dir demo/desert_8852
 ```
 
 `--landmark-set classic` 默认使用经典索引。`expanded` 额外读取 [expanded_landmarks.json](templates/expanded_landmarks.json)，逐一核对结构文件的 SHA-256、入口及名称。显式使用自己的模板白名单时，只采样白名单内的候选。重新导出新增模型可运行 `python world_generation/landmark_models.py demo/overlay`，先在空目录检查产物。
 
-新增地标在清单中同时保留整块用地 `footprint_xz` 和地面以上的模型边界 `landmark_body_xz`。生成器从旋转、抬高后的实际方块计算后者，验图时从体素重新计算。普通转弯提示用它区分“经过地标后”和“与地标并排时”，道路接入和沿街计数继续使用原有范围。
+新增地标在清单中同时保留整块用地 `footprint_xz` 和地面以上的模型边界 `landmark_body_xz`。生成器从旋转、放置后的实际方块计算后者，验图时从体素重新计算。普通转弯提示用它区分“经过地标后”和“与地标并排时”，道路接入和沿街计数继续使用原有范围。
 
 | 风格 | 新增 6 种候选地标 |
 | --- | --- |
@@ -20,9 +20,9 @@ python -m world_generation verify-map --map-dir demo/desert_8852
 
 `--block-layout regular` 沿用原版。`irregular` 在街区间错开横街和纵街，`ring` 布置连通的环形道路。后两者要求 `plaza_grid` 和至少 26 个建筑名额。`--junction-mode y` 使用两条相对主干左右各偏 45° 的支路，至少需要两条斜路的名额。`--bridge-mode stream` 预留整段横跨水渠的石桥，桥面两侧有护栏和灯。
 
-`--terrain flat` 默认无地势起伏。`gentle` 的地势最高比基准高 4 格，`rolling` 最高高 5 格。实际高度取决于种子、路长与设施占地。坡道使用半砖衔接，斜向道路、路口、入口和设施保留平坦落脚区。地形、建筑、路网、体素与存档一起升高。桥梁自带两侧引坡，可单独在平地启用。校验器按路网重算高度并核对存档和体素。`world.feet_y` 仍是基准，实际站位见[坐标说明](../route_generation/README.md#21-世界与坐标)。
+新地图采用统一路面高度。石桥的 `road_network.bridge.deck_y` 等于 `world.surface_y`，水渠下挖两格，桥面与两岸相接，角色行走高度为 `world.feet_y`。旧地图仍按原半格路面和桥梁记录校验、回放，见[坐标说明](../route_generation/README.md#21-世界与坐标)。
 
-地图设置决定可用内容。需要每条路线确实经过目标地形时，使用[组合生成入口](../difficulty/README.md#可选地标街区与地形)的 `--require-feature`。
+地图设置决定可用内容。需要每条路线确实经过指定路口或桥梁时，使用[组合生成入口](../difficulty/README.md#可选地标街区与路网)的 `--require-feature`。
 
 ## 按种子放置动态障碍
 

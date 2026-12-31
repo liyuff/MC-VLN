@@ -6,7 +6,7 @@ from .geometry import overlaps
 
 
 def bridge_sites(seed, roads, buildings):
-    """Choose an unobstructed crossing. The landing starts before each ramp."""
+    """Choose an unobstructed crossing. Keep both approaches clear."""
     options = []
     rng = Random(f"bridge:{seed}")
     segments = roads["segments"]
@@ -38,13 +38,13 @@ def bridge_sites(seed, roads, buildings):
 def with_bridge(spec, buildings, roads, spawn):
     """Reserve one bridge, retaining all obstacle, gate and moving-site requirements."""
     from obstacles import plan_obstacles
-    from grades import grade_plan
     from .geometry import layout_chunk_bounds
     from .dynamic_sites import plan_installations
 
     failure = None
     for site in bridge_sites(spec.seed, roads, buildings):
-        planned = dict(roads, bridge=site)
+        # Older bridges lack deck_y and have raised approaches. Never change their interpretation.
+        planned = dict(roads, bridge=dict(site, deck_y=roads["surface_y"]))
         try:
             plan_obstacles(spec, planned, buildings)
             lo, hi = layout_chunk_bounds(buildings, planned, spec.border_margin)
@@ -53,8 +53,6 @@ def with_bridge(spec, buildings, roads, spawn):
             gates, dynamic = plan_installations(spec.seed, buildings, planned, spawn, bounds,
                                                 spec.interaction_types, spec.button_side, spec.dynamic_types,
                                                 spec.max_trigger_distance)
-            if spec.terrain != "flat":
-                grade_plan(planned, spawn, spec.terrain, gates, dynamic)
         except ValueError as exc:
             failure = exc
             continue
@@ -63,7 +61,9 @@ def with_bridge(spec, buildings, roads, spawn):
 
 
 def changes(bridge, surface, road, ground):
-    """Yield world position, original state after elevation, and bridge state."""
+    """Build at road height. The old deck at surface+1 is for verification only."""
+    deck_y = bridge.get("deck_y", surface + 1)
+    level = deck_y == surface
     x, _, z = bridge["center"]
     dx, dz = (1, 0) if bridge["axis"] == "x" else (0, 1)
     air, stone, water = "minecraft:air", "minecraft:stone_bricks", "minecraft:water[level=0]"
@@ -73,16 +73,18 @@ def changes(bridge, surface, road, ground):
             deck = abs(v) <= 1
             rail = abs(v) == 2
             if abs(u) <= 2:
-                # Fill to the bank so the channel remains visible from the road.
-                yield (i, surface-1, k), "minecraft:dirt", water
-                yield (i, surface, k), "minecraft:dirt" if deck else ground, water
-            elif rail or (abs(u) == 3 and not deck):
+                # Recess the channel under a level deck, opening the banks above the water.
+                yield (i, deck_y-2, k), "minecraft:dirt", water
+                yield (i, deck_y-1, k), "minecraft:dirt" if level or deck else ground, water
+                if level and not (deck or rail):
+                    yield (i, surface, k), ground, air
+            elif (rail and not level) or (abs(u) == 3 and not (deck or rail)):
                 yield (i, surface, k), ground, stone
             if deck:
-                yield (i, surface+1, k), road, stone
+                yield (i, deck_y, k), road, stone
             elif rail:
-                yield (i, surface+1, k), air, stone
+                yield (i, deck_y, k), ground if level else air, stone
                 cap = "minecraft:chiseled_stone_bricks" if abs(u) == 4 else "minecraft:stone_brick_slab[type=bottom,waterlogged=false]"
-                yield (i, surface+2, k), air, cap
+                yield (i, deck_y+1, k), air, cap
                 if abs(u) == 4:
-                    yield (i, surface+3, k), air, "minecraft:sea_lantern"
+                    yield (i, deck_y+2, k), air, "minecraft:sea_lantern"

@@ -110,8 +110,14 @@ class InstructionConfig:
     variant_version: int = 2  # v1 replay allows repeated final text without a retry.
     feature_version: int = 2  # v1 replay checks the building as a whole.
     wording_set: str = "classic"
+    wording_version: int = 2  # Only v1 replay renders grade cues from archived paths.
+    count_prompt_version: int = 2  # v1 replay announces the ordinal at the target only.
 
     def __post_init__(self) -> None:
+        if type(self.count_prompt_version) is not int or self.count_prompt_version not in (1, 2):
+            raise ValueError("invalid count_prompt_version")
+        if type(self.wording_version) is not int or self.wording_version not in (1, 2):
+            raise ValueError("invalid wording_version")
         if self.wording_set not in WORDING_SETS:
             raise ValueError(f"wording_set must be one of {WORDING_SETS}")
         map_dir = Path(self.map_dir).expanduser().resolve()
@@ -235,6 +241,8 @@ class InstructionConfig:
             "variant_version": self.variant_version,
             "feature_version": self.feature_version,
             **({"wording_set": self.wording_set} if self.wording_set != "classic" else {}),
+            **({"wording_version": self.wording_version}
+               if self.wording_set == "expanded" and self.wording_version != 1 else {}),
             **({"road_choice_version": self.road_choice_version} if self.instruction_difficulty else {}),
             **{key: getattr(self, key) for key, default in ROAD_DEFAULTS.items()
                if self.instruction_difficulty is not None or getattr(self, key) != default},

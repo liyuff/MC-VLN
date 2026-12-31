@@ -33,7 +33,7 @@ def make_plan(difficulty="medium", *, overrides=None, seed=None, route_seed=None
               required_interactions=(), interaction_hint="explicit",
               max_trigger_distance=DEFAULT_MAX_TRIGGER_DISTANCE, dynamic_types=None,
               min_dynamic_obstacles=None, ordinal_mode="off", ordinal_template=None, ordinal_count=None,
-              block_layout="regular", terrain="flat", topology="plaza_grid", junction_mode="standard",
+              block_layout="regular", topology="plaza_grid", junction_mode="standard",
               bridge_mode="off", landmark_set="classic", wording_set="classic", require_feature=None):
     """Return a serializable plan, including effective defaults and actual seeds."""
     if difficulty not in LEVELS or set(overrides or {}) - set(AXES):
@@ -87,7 +87,6 @@ def make_plan(difficulty="medium", *, overrides=None, seed=None, route_seed=None
     # Omit all default options so existing world receipts and seeded runs still match.
     for key, value, choices in (
             ("block_layout", block_layout, ("regular", "irregular", "ring")),
-            ("terrain", terrain, ("flat", "gentle", "rolling")),
             ("junction_mode", junction_mode, ("standard", "y")),
             ("bridge_mode", bridge_mode, ("off", "stream")),
             ("topology", topology, ("plaza_grid", "multi_cluster")),
@@ -161,10 +160,8 @@ def make_plan(difficulty="medium", *, overrides=None, seed=None, route_seed=None
         text.update(interaction_hint=interaction_hint)
     limits = path_limits(route, memory)
     if require_feature is not None:
-        if require_feature not in ("slope", "fork", "bridge"):
+        if require_feature not in ("fork", "bridge"):
             raise ValueError("Unknown required route feature")
-        if require_feature == "slope" and terrain == "flat":
-            raise ValueError("A required slope needs gentle or rolling terrain")
         if require_feature == "fork":
             if junction_mode != "y" or route == "easy":
                 raise ValueError("A required fork needs Y junctions and medium or hard route geometry")

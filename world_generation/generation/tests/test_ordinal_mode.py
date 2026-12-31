@@ -38,8 +38,23 @@ class OrdinalSamplingTests(unittest.TestCase):
                 self.assertFalse(r["navigation"]["can_be_destination"])
             self.assertIn("distinctiveness", r["visual"])
 
+    def test_spoken_names_are_specific_and_legacy_ordinal_queries_still_work(self):
+        names = self.review["names"]
+        for ref in names.values():
+            self.assertNotIn(ref.casefold(), {"the house", "the building", "the brick building"})
+            self.assertNotIn("colorful", ref.casefold())
+        schools = {v for k, v in names.items() if "/kindergarten/" in k}
+        self.assertEqual(schools, {"the yellow building with a pink roof and a red flag",
+                                   "the yellow building with pink and blue towers"})
+        opts = dict(ordinal_mode="on", ordinal_count=4, style="taiga", building_count=24)
+        legacy = self.draw(ordinal_template="windmill", **opts)[2]
+        current = self.draw(ordinal_template="timber-framed windmill", **opts)[2]
+        self.assertEqual(legacy, current)
+        self.assertEqual({p.record["navigation_ref"] for p in legacy if p.ordinal},
+                         {"the timber-framed windmill"})
+
     def test_review_does_not_derive_permissions_from_new_name(self):
-        tid = next(t for t, name in self.review["names"].items() if name == "the windmill")
+        tid = next(t for t, name in self.review["names"].items() if name == "the windmill with white sails")
         attrs = self.review["attributes"][tid]
         data = {"keep": [tid], "names": {tid: "the painted mill"}, "attributes": {tid: attrs}}
         with TemporaryDirectory() as tmp:
@@ -70,6 +85,7 @@ class OrdinalSamplingTests(unittest.TestCase):
             picks = self.draw(**opts)[2]
             self.assertEqual(picks, self.draw(**opts)[2])
             self.assertEqual(sum(not p.prop for p in picks), 36)
+            self.assertTrue(all(not p.record["navigation"]["ordinary_house"] for p in picks))
             self.assertTrue(all(p.record["navigation_ref"] != "the house" for p in picks))
             row = [p for p in picks if p.ordinal]
             self.assertEqual(len(row), 4)
@@ -83,7 +99,10 @@ class OrdinalSamplingTests(unittest.TestCase):
                     ordinal_template="windmill", building_count=24, quota={"windmill": 4})
                 buildings, roads, _ = layout(spec, topo, picks, rng)
                 ids = {b["instance_id"] for b in buildings if b.get("ordinal_member")}
-                mills = [b for b in buildings if b["building_ref"] == "the windmill"]
+                mills = [b for b in buildings if "windmill" in b["keywords"]]
+                self.assertTrue(ids.issubset({b["instance_id"] for b in mills}))
+                self.assertTrue(all(b["building_ref"] == self.review["names"][b["template_id"]]
+                                    for b in mills))
                 self.assertEqual(len(ids), 4)
                 self.assertEqual(len({b["template_id"] for b in mills}), 1)
                 self.assertEqual(len({b["rotation"] for b in mills if b["instance_id"] in ids}), 1)

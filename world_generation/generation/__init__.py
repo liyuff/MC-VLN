@@ -64,9 +64,9 @@ def generate_world(spec: WorldSpec) -> dict:
         gates, dynamic = plan_installations(spec.seed, buildings, roads, spawn, bounds, spec.interaction_types,
                                             spec.button_side, spec.dynamic_types, spec.max_trigger_distance)
     place_interactions(canvas, gates)
-    if spec.terrain != "flat" or spec.bridge_mode != "off":
-        from .terrain import apply_terrain
-        apply_terrain(canvas, spec, buildings, roads, spawn, gates, dynamic)
+    if spec.bridge_mode == "stream":
+        from .terrain import apply_bridge
+        apply_bridge(canvas, spec, buildings, roads)
 
     target.parent.mkdir(parents=True, exist_ok=True)
     work = target.parent / f".mc-map-build-{target.name}-{uuid4().hex}"

@@ -9,6 +9,7 @@ from pathlib import Path
 import numpy as np
 
 from catalog import EXPANSION_ID, validate_attributes
+from grades import uses_legacy_grades
 from utils.nbt import read_root
 from frontage import DOOR_PATHS, checked_frontage, door_spur_cells, orient_spur
 from obstacles import CLEARANCE, gap_offsets, obstacle_blocks, verify_obstacles
@@ -82,7 +83,7 @@ def _manifest(path):
             require(spec[key] in options, "invalid " + key)
     network = manifest["road_network"]
     require(("bridge" in network) == ("bridge_mode" in spec), "inconsistent bridge option")
-    graded = "terrain" in spec or "bridge_mode" in spec
+    graded = uses_legacy_grades(spec, network)
     require(all(("grade_half_units" in s) == graded for s in network["segments"]), "missing or unexpected grades")
     if "landmark_set" not in spec:
         require(not any(b["template_id"].startswith("mcvln:local_landmarks/") for b in manifest["buildings"]),

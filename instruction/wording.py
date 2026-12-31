@@ -3,6 +3,7 @@
 from collections import Counter
 from typing import NamedTuple
 
+from .count_prompts import selected_counts
 from .intervals import bridge_in_count, counted_run
 from .language import _make_rng, _road_feature, _with_side, turn_locator
 from .obstacles import _action, _crossings, _ordered_actions, _spoken
@@ -105,7 +106,7 @@ def _with_grade(group, text, grade, style):
     return (f"Head {grade}. ", f"Follow the road {grade}. ", f"Continue {grade}. ")[style] + text
 
 
-def _maneuvers(cue, window, style, deck):
+def _maneuvers(cue, window, style, deck, *, early_count=False):
     group, slots = cue["group_id"], cue["slots"]
     if group == "STRAIGHT_RUN":
         return _straight_run(cue, window, style, deck)
@@ -159,7 +160,7 @@ def _maneuvers(cue, window, style, deck):
         fork = target["metadata"]["fork"]
         if fork != facts["direction"] + " fork" or abs(target["metadata"]["turn_angle_degrees"]) != 45:
             raise ValueError("fork disagrees with turn")
-    return forms(group, slots, style, target, source)
+    return forms(group, slots, style, target, source, early_count=early_count)
 
 
 def _preview_allowed(cue, window, deck=None):
@@ -186,6 +187,8 @@ def _alternatives(route, events, variant):
     style = variant["variant_id"] % len(STYLES)
     cues = variant["sentences"]
     spoken = _spoken(route, variant.get("obstacle_hint"), variant.get("interaction_hint", "off"))
+    early_count = variant.get("count_prompt_version", 1) == 2
+    count_starts = {m["count_from_index"] for m in selected_counts(events)} if early_count else set()
     banks, linkable = [], []
     for cue, items in _crossings(spoken, cues):
         group, slots = cue["group_id"], cue["slots"]
@@ -194,14 +197,16 @@ def _alternatives(route, events, variant):
                      if e["type"] == "FOLLOW" and "bridge_span" in e["metadata"]), None)
         if deck and not cue["path_span"][0] <= deck[0] < deck[1] <= cue["path_span"][1]:
             deck = None
-        base = _maneuvers(cue, window, style, deck)
+        base = _maneuvers(cue, window, style, deck, early_count=early_count)
         if group in ("PAST_LANDMARK", "STRAIGHT_RUN"):
             counted = next((e["metadata"] for e in window if e["metadata"].get("building_ordinal")
                             and e["metadata"].get("landmark", {}).get("status") == "selected"), None)
-            if counted:
+            if counted and not early_count:
                 base = tuple(count_context(text, style, counted) for text in base)
         crossing = deck and group != "STRAIGHT_RUN" and not items
-        grade = _grade(route["path_world"], cue, window) if base and not deck else None
+        grade = None
+        if variant.get("wording_version", 1) == 1 and base and not deck:
+            grade = _grade(route["path_world"], cue, window)
         choices = []
         preview = (group not in ("TURN_BY", "PAST_LANDMARK", "SPUR_TURN")
                    or _preview_allowed(cue, window, deck))
@@ -246,7 +251,7 @@ def _alternatives(route, events, variant):
     # Connect adjacent simple turns without merging their subtitle or action windows.
     if style == 1:
         for i in range(1, len(cues)):
-            if not linkable[i-1] or not linkable[i]:
+            if not linkable[i-1] or not linkable[i] or cues[i]["path_span"][0] in count_starts:
                 continue
             first = [x for x in banks[i-1] if "," not in x.text]
             second = [x for x in banks[i] if "," not in x.text]
@@ -279,7 +284,7 @@ def _draw(cues, banks, rng):
     return chosen
 
 
-def expand_wording(route, record, seed, scene, *, bridge=None):
+def expand_wording(route, record, seed, scene, *, bridge=None, wording_version=2):
     """Vary only wording. Return the verified outbound span for turn validation."""
     events = record["events"]
     deck = bridge_crossing(route["path_world"], events, bridge)
@@ -305,6 +310,8 @@ def expand_wording(route, record, seed, scene, *, bridge=None):
                     counted = counted_run(route, events, *cue["path_span"])
                     if counted:
                         cue["text"] = counted
+        if wording_version != 1:
+            variant["wording_version"] = wording_version
         banks = _alternatives(route, events, variant)
         for attempt in range(MAX_WORDING_RETRIES + 1):
             chosen = _draw(cues, banks, rng)
@@ -331,7 +338,9 @@ def expand_wording(route, record, seed, scene, *, bridge=None):
 
 def check_expanded(route, events, variant, returning):
     vid = variant["variant_id"]
-    if (type(vid) is not int or vid < 0 or variant.get("wording_set") != "expanded"
+    version = variant.get("wording_version", 1)
+    if (type(version) is not int or version not in (1, 2)
+            or type(vid) is not int or vid < 0 or variant.get("wording_set") != "expanded"
             or variant.get("wording_style") != STYLES[vid % len(STYLES)]):
         raise ValueError("wrong expanded wording set or style")
     cues = variant["sentences"]

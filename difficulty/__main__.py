@@ -39,11 +39,10 @@ def main(argv=None):
     parser.add_argument("--topology", choices=("plaza_grid", "multi_cluster"), default="plaza_grid")
     parser.add_argument("--junction-mode", choices=("standard", "y"), default="standard")
     parser.add_argument("--bridge-mode", choices=("off", "stream"), default="off")
-    parser.add_argument("--terrain", choices=("flat", "gentle", "rolling"), default="flat")
     parser.add_argument("--landmark-set", choices=("classic", "expanded"), default="classic")
     parser.add_argument("--wording-set", choices=("classic", "expanded"), default="classic")
-    parser.add_argument("--require-feature", choices=("slope", "fork", "bridge"),
-                        help="Require each outbound route to climb or descend, choose a Y arm, or cross the bridge.")
+    parser.add_argument("--require-feature", choices=("fork", "bridge"),
+                        help="Require each outbound route to choose a Y arm or cross the bridge.")
     parser.add_argument("--bypass-side", choices=("left", "right", "either", "random"))
     parser.add_argument("--obstacle-mode", choices=tuple(GAP_MODES),
                         help="Override the preset obstacle mix. gaps requires both a pit and a lava trench on each route.")

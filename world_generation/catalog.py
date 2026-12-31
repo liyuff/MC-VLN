@@ -116,7 +116,8 @@ def reviewed_records(records, path):
     if not isinstance(keep, list) or not keep or not all(isinstance(t, str) and t.strip() for t in keep):
         raise ValueError("template selection requires a nonempty keep list of template IDs")
     # Only the built-in review is extended. A custom whitelist must remain exact.
-    if Path(path).resolve() == DEFAULT_REVIEW.resolve():
+    builtin = Path(path).resolve() == DEFAULT_REVIEW.resolve()
+    if builtin:
         for record in records:
             if not record.get("_expanded_review"):
                 continue
@@ -150,5 +151,15 @@ def reviewed_records(records, path):
         if not isinstance(item, dict):
             raise ValueError(f"{tid}: invalid template review")
         validate_attributes(record, item.get("navigation"), item.get("visual"))
-        result.append(dict(record, navigation_ref=ref, navigation=item["navigation"], visual=item["visual"]))
+        # Keep seed-based layout and legacy --ordinal-template queries independent
+        # from the more detailed names spoken in newly generated worlds.
+        sampling_ref = item.get("sampling_ref", ref)
+        if builtin and item["navigation"]["ordinary_house"]:
+            sampling_ref = "the house"
+        if not isinstance(sampling_ref, str) or len(sampling_ref) > 80 or not _NAME.fullmatch(sampling_ref):
+            raise ValueError(f"{tid}: invalid sampling reference")
+        reviewed = dict(record, navigation_ref=ref, navigation=item["navigation"], visual=item["visual"])
+        if sampling_ref != ref:
+            reviewed["sampling_ref"] = sampling_ref
+        result.append(reviewed)
     return result

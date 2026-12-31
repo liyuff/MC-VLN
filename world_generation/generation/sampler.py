@@ -67,20 +67,20 @@ def _single_styles(spec, styles, quotas):
     return choices
 
 
+def _sampling_ref(record):
+    return (record.get("sampling_ref") or record.get("navigation_ref")
+            or record.get("building_ref") or record["template_id"]).casefold()
+
+
 def _reuse_pool(core, used, distinct):
     """Prefer unused names until the requested number of templates is reached."""
     selected = [r for r in core if used[r["template_id"]]]
     if len(selected) >= distinct or len(selected) == len(core):
         return selected
 
-    def ref(record):
-        # The review list can give several different structures the same name.
-        return (record.get("navigation_ref") or record.get("building_ref")
-                or record["template_id"]).casefold()
-
-    names = {ref(r) for r in selected}
+    names = {_sampling_ref(r) for r in selected}
     fresh = [r for r in core if not used[r["template_id"]]]
-    return [r for r in fresh if ref(r) not in names] or fresh
+    return [r for r in fresh if _sampling_ref(r) not in names] or fresh
 
 
 def _ordinal_candidates(spec, records):
@@ -89,7 +89,8 @@ def _ordinal_candidates(spec, records):
     name = query.casefold().removeprefix("the ")
     pool = [r for r in records if r["navigation"]["can_be_ordinal"]
             and (not query or query == r["template_id"]
-                 or name == r["navigation_ref"].casefold().removeprefix("the "))]
+                 or name == r["navigation_ref"].casefold().removeprefix("the ")
+                 or name == _sampling_ref(r).removeprefix("the "))]
     if not pool:
         raise ValueError(f"no eligible ordinal template for {query!r}")
     return pool
@@ -183,12 +184,17 @@ def sample(spec, records, rng):
             eligible = repeated or eligible
         target = random.Random(f"ordinal:{spec.seed}").choice(eligible)
         target_ref = target["navigation_ref"].casefold()
+        target_group = _sampling_ref(target)
+
+    def compatible(record):
+        return record is target or (_sampling_ref(record) != target_group
+                                    and record["navigation_ref"].casefold() != target_ref)
 
     def choose(pool):
         # Explicit quotas may include a special structure without a style.
         pool = [r for r in pool if r["style"] in (style, None)]
         if target is not None:
-            pool = [r for r in pool if r is target or r["navigation_ref"].casefold() != target_ref]
+            pool = [r for r in pool if compatible(r)]
         if not pool:
             raise ValueError("template library lacks candidates for requested theme/style or ordinal target")
         def priority(r):
@@ -232,7 +238,7 @@ def sample(spec, records, rng):
     main_pool = single_pool if theme == "single_style" else cores
     core = [r for r in main_pool if r["style"] == style]
     if target is not None:
-        core = [r for r in core if r is target or r["navigation_ref"].casefold() != target_ref]
+        core = [r for r in core if compatible(r)]
     if slots and theme == "single_style" and topology == "plaza_grid" and not any(
         p.record["subcategory"] == "town_center" for p in picks
     ):

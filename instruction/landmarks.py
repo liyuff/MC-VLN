@@ -179,7 +179,7 @@ class LandmarkPlanner:
             goal.slots["goal_ref"] = "the end of the path"
         # A view after turning cannot justify naming the destination beforehand.
         ref = building["building_ref"]
-        if self.visibility is None or _key(ref) == "house":
+        if self.visibility is None or _key(ref) == "house" or building.get("navigation", {}).get("ordinary_house"):
             return
         candidate = replace(turn, source_ids={"building_id": bid}, slots={"building_ref": ref}, metadata={})
         info = self._assess(candidate, "decision", route["path_world"], edge[0].route_index, {})

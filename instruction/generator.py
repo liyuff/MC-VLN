@@ -42,6 +42,7 @@ from typing import Any, Dict, Iterable, List, Mapping, Optional, Tuple, Union
 from urllib.parse import quote
 
 from .config import InstructionConfig
+from .count_prompts import MissingCountStart, add_count_prompts, selected_counts
 from .connectors import AmbiguousConnector
 from .batches import prepare_revision, protect_published_file
 from .decisions import LandmarkDecisions, unmet_requirement
@@ -366,10 +367,15 @@ class _InstructionBatch:
                     variant["instruction_difficulty"] = difficulty
                     variant["road_relation_counts"] = dict(choice_counts)
             finish_wording(route, record, config, planned, scene)
+            early_count = config.count_prompt_version == 2 and selected_counts(record["events"])
+            if early_count:
+                for variant in record["instructions"]:
+                    variant["count_prompt_version"] = config.count_prompt_version
             bridge_span = None
             if config.wording_set == "expanded":
                 from .wording import expand_wording
                 bridge_span = expand_wording(route, record, config.seed, scene,
+                                             wording_version=config.wording_version,
                                              bridge=(manifest.get("road_network") or {}).get("bridge"))
             elif planned and config.variant_version == 2 and len(variants) > 1:
                 diversify_wording(route, record, config, scene, events, library)
@@ -399,6 +405,13 @@ class _InstructionBatch:
                     variant["landmark_counts"] = counts
             # Let an unmet route constraint trigger the normal bounded resampling
             # path before validating the final text selected for publication.
+            if early_count:
+                for variant in record["instructions"]:
+                    try:
+                        add_count_prompts(route, record["events"], variant)
+                    except MissingCountStart as exc:
+                        raise _LandmarkShortfall(world_id, route_id, "missing_count_start",
+                                                 variant["variant_id"]) from exc
             check_record(route, record, config)
         except (KeyError, ValueError, IndexError, TypeError) as error:
             raise InstructionGenerationError(world_id, route_id, error) from error
@@ -415,6 +428,8 @@ class _InstructionBatch:
         settings["landmark_mode"] = self.landmark_mode
         if self.scene.ordinal_mode != "legacy":
             settings["ordinal_mode"] = self.scene.ordinal_mode
+            if self.scene.ordinal_mode == "on" and self.config.count_prompt_version != 1:
+                settings["count_prompt_version"] = self.config.count_prompt_version
         render = partial(self._render, anchor_records=anchor_records, settings=settings)
         generated_routes: List[Dict[str, Any]] = []
         seen = set()

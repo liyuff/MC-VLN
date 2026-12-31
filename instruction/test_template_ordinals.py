@@ -1,8 +1,10 @@
 """Ordinal cues must be reproducible from a visible, ordered prefix."""
 import unittest
+from copy import deepcopy
 from unittest.mock import patch
 
 from . import InstructionConfig, InstructionGenerationError, generate_from_data
+from .count_prompts import MissingCountStart, add_count_prompts, navigation_only
 from .events import build_scene_context, extract_events
 from .house_ordinals import count_templates
 from .test_house_instructions import street
@@ -48,6 +50,62 @@ class TemplateOrdinalTests(unittest.TestCase):
             meta["counted_building_ids"][0] = "m1"
             with self.assertRaisesRegex(ValueError, "ordinal"):
                 check_events(route["path_world"], events, False)
+
+    def test_departure_prompt_precedes_first_match_and_keeps_legacy_replay(self):
+        world, route = mills()
+        for granularity, wording in (("anchor", "classic"), ("natural", "classic"),
+                                     ("natural", "expanded")):
+            with self.subTest(granularity=granularity, wording=wording):
+                options = dict(granularity=granularity, wording_set=wording)
+                current = self.render(world, route, **options)
+                old = self.render(world, route, count_prompt_version=1, **options)
+                self.assertNotIn("count_prompt_version", old.config)
+                self.assertEqual(current.config["count_prompt_version"], 2)
+                prefix = "From the starting point, count each windmill on your right. "
+                self.assertEqual(old.routes[0]["events"], current.routes[0]["events"])
+                for before, after in zip(old.instructions, current.instructions):
+                    self.assertNotIn("count each", before["text"])
+                    self.assertTrue(after["sentences"][0]["text"].startswith(prefix))
+                    self.assertEqual(after["text"].count("count each"), 1)
+                    self.assertEqual(after["text"].count("the fourth windmill"), 1)
+                    self.assertNotIn("start of this straight stretch", after["text"])
+                    self.assertEqual([s["path_span"] for s in before["sentences"]],
+                                     [s["path_span"] for s in after["sentences"]])
+                    for cue in after["sentences"]:
+                        self.assertEqual(after["text"][slice(*cue["char_span"])], cue["text"])
+
+    def test_turn_origin_ignores_straight_junctions_and_return(self):
+        route = dict(path_world=[[0, 0, 0], [1, 0, 0], [2, 0, 0], [2, 0, 1],
+                                 [2, 0, 2], [2, 0, 3], [2, 0, 4]])
+        meta = dict(landmark={"status": "selected"}, building_ordinal=2, ordinal_side="left",
+                    count_from_index=2, ordinal_name="snowman", counted_building_indices=[3, 6])
+        events = [dict(type="JUNCTION", route_index=2, metadata={},
+                       slots=dict(direction="right", junction_kind="t_junction")),
+                  dict(type="JUNCTION", route_index=4, metadata={}, slots=dict(direction="straight")),
+                  dict(type="LANDMARK", route_index=6, metadata=meta, slots={})]
+        variant = dict(count_prompt_version=2, sentences=[
+            dict(path_span=[0, 2], group_id="TURN", text="Turn right at the T-junction."),
+            dict(path_span=[2, 4], group_id="STRAIGHT", text="Go straight."),
+            dict(path_span=[4, 6], group_id="TURN_BY", text="Turn at the second snowman on your left."),
+            dict(path_span=[6, 12], group_id="RETURN_TO_START", text="Return to the start.")])
+        add_count_prompts(route, events, variant)
+        prefix = "After the right turn at the T-junction, count each snowman on your left. "
+        self.assertEqual(variant["sentences"][1]["text"], prefix + "Go straight.")
+        self.assertEqual(variant["text"].count("count each"), 1)
+        stripped = navigation_only(route, events, variant)
+        self.assertEqual(stripped["text"], variant["text"].replace(prefix, ""))
+        for changed in ("", prefix * 2, prefix.replace("left", "right"),
+                        prefix.replace("right", "left"), prefix.replace("snowman", "windmill")):
+            bad = deepcopy(variant)
+            for item in [bad, bad["sentences"][1]]:
+                item["text"] = item["text"].replace(prefix, changed)
+            with self.assertRaises(ValueError):
+                navigation_only(route, events, bad)
+        with self.assertRaises(MissingCountStart):
+            add_count_prompts(route, events[1:], stripped)
+        meta["count_from_index"] = 4
+        with self.assertRaises(ValueError):
+            add_count_prompts(route, events, stripped)
 
     def test_hidden_predecessor_and_unverified_modes_are_rejected(self):
         world, route = mills()

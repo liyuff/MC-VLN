@@ -5,6 +5,7 @@ from math import atan2, degrees, isfinite
 import re
 
 from .connectors import entrance_turns
+from .count_prompts import navigation_only, selected_counts
 from .events import _anchor_lookup
 from .house_ordinals import ordinal
 from .intervals import can_merge, counted_run
@@ -279,6 +280,7 @@ def check_connector_turns(route, events):
 
 def check_sentence_windows(route, variant, events, ends, returning):
     """Validate text and event coverage and return the accepted sentence endpoints."""
+    variant = navigation_only(route, events, variant)
     sentences = variant["sentences"]
     granularity = variant.get("granularity", "anchor")
     if any(e["type"] == "CONNECTOR_TURN" for e in events):
@@ -409,8 +411,13 @@ def check_record(route, record, config):
     if route.get("interactions") and record.get("interaction_hint") != interaction_hint(record, config):
         raise ValueError("Wrong interaction_hint for this route and seed")
     for i, variant in enumerate(record["instructions"]):
+        expected_count_version = config.count_prompt_version if selected_counts(events) else 1
+        if variant.get("count_prompt_version", 1) != expected_count_version:
+            raise ValueError(f"variant {i}: count prompt version differs from config")
         if variant.get("wording_set", "classic") != config.wording_set:
             raise ValueError(f"variant {i}: wording set differs from config")
+        if config.wording_set == "expanded" and variant.get("wording_version", 1) != config.wording_version:
+            raise ValueError(f"variant {i}: wording version differs from config")
         if (variant["world_id"] != record["world_id"] or variant["route_id"] != record["route_id"]
                 or variant["variant_id"] != i or variant["seed"] != config.seed):
             raise ValueError(f"variant {i}: wrong world, route, variant ID or seed")

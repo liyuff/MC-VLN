@@ -203,7 +203,9 @@ class LayoutTests(unittest.TestCase):
             buildings, _, _ = self.draw(seed=42, building_count=8, theme=theme,
                                         quota={"watchtower": 1, "windmill": 1})
             windmill = next(b for b in buildings if "windmill" in b["keywords"])
-            self.assertEqual(windmill["name_en"], "windmill")
+            self.assertIn(windmill["name_en"], {"windmill with white sails", "red brick windmill",
+                                                "timber-framed windmill"})
+            self.assertEqual(windmill["building_ref"], "the " + windmill["name_en"])
             self.assertIn("windmill", windmill["building_ref"])
 
     def test_special_quota_and_regular_pool(self):

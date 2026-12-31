@@ -55,7 +55,7 @@ def write_manifest(path, spec, digest, topology, theme, buildings, roads, spawn,
     manifest["spec"]["style"] = next(iter(styles), spec.style)
     manifest["spec"]["ordinal_mode"] = spec.ordinal_mode
     for name, default in (("block_layout", "regular"), ("landmark_set", "classic"),
-                          ("terrain", "flat"), ("junction_mode", "standard"), ("bridge_mode", "off")):
+                          ("junction_mode", "standard"), ("bridge_mode", "off")):
         if getattr(spec, name) != default:
             manifest["spec"][name] = getattr(spec, name)
     if spec.ordinal_mode == "on":

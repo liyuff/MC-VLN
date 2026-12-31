@@ -22,10 +22,11 @@ class ReviewedSamplingTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.records = json.loads((DEFAULT_OUTPUT / "worldgen_templates.json").read_bytes())
-        cls.names = json.loads(DEFAULT_SELECTION.read_bytes())["names"]
+        review = json.loads(DEFAULT_SELECTION.read_bytes())
+        cls.names = review["names"]
         cls.houses = [next(r["template_id"] for r in cls.records
                            if r["style"] == style and r["worldgen_tier"] == "core_building"
-                           and cls.names.get(r["template_id"]) == "the house")
+                           and review["attributes"][r["template_id"]]["navigation"]["ordinary_house"])
                       for style in ("plains", "savanna")]
 
     def setUp(self):

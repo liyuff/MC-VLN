@@ -169,7 +169,7 @@ class TerrainWordingTests(TestCase):
         event["slots"]["direction"] = "left"
         self.assertIsNone(fork_hint(build_scene_context(world), event))
 
-    def test_reverse_slope_and_tampering(self):
+    def test_grade_language_is_limited_to_legacy_replay(self):
         world, route = street()
         world["buildings"] = []
         for index, point in enumerate(route["path_world"]):
@@ -177,6 +177,12 @@ class TerrainWordingTests(TestCase):
         cfg = replace(self.cfg, return_to_start=True)
         rec = generate_from_data(world, route, cfg).routes[0]
         for v in rec["instructions"]:
+            self.assertEqual(v["wording_version"], 2)
+            self.assertNotRegex(v["text"].lower(), "uphill|downhill")
+        cfg = replace(cfg, wording_version=1)
+        rec = generate_from_data(world, route, cfg).routes[0]
+        for v in rec["instructions"]:
+            self.assertNotIn("wording_version", v)
             self.assertIn("uphill", v["sentences"][0]["text"])
             self.assertIn("downhill", v["sentences"][-1]["text"])
         v["sentences"][-1]["text"] = v["sentences"][-1]["text"].replace("downhill", "uphill")

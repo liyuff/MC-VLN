@@ -1,8 +1,9 @@
-"""Reproducible road grades. All graph distances and profiles use integers.
+"""Read legacy road grades. All graph distances and profiles use integers.
 
 The saved profile is a half-block displacement from the world's base feet Y,
-including both end nodes. The map writer, offline checker and route generator
-use the same convention. A junction and every spur attached to it stay level.
+including both end nodes. New maps have no profiles. The offline checker and
+route generator still use the original convention for archived maps. A junction
+and every spur attached to it stay level.
 """
 from collections import defaultdict
 from heapq import heappop, heappush
@@ -107,6 +108,20 @@ def grade_plan(roads, spawn, mode, interactions=(), dynamic=()):
     return nodes, profiles, pavement
 
 
+def uses_legacy_grades(spec, roads):
+    """A stream used to imply raised approaches, even for the flat preset."""
+    mode = spec.get("terrain", "flat")
+    if mode not in ("flat", "gentle", "rolling"):
+        raise ValueError("invalid terrain")
+    bridge = roads.get("bridge", {})
+    if "deck_y" in bridge:
+        if (mode != "flat" or type(bridge["deck_y"]) is not int
+                or bridge["deck_y"] != roads.get("surface_y")):
+            raise ValueError("incorrect level bridge height")
+        return False
+    return mode != "flat" or "bridge" in roads
+
+
 def read_pavement(manifest):
     """Validate the stored road heights without loading a voxel array."""
     roads, spec = manifest.get("road_network", {}), manifest.get("spec", {})
@@ -114,9 +129,15 @@ def read_pavement(manifest):
     bridge = spec.get("bridge_mode", "off")
     if bridge not in ("off", "stream") or ("bridge" in roads) != (bridge == "stream"):
         raise ValueError("inconsistent bridge option")
-    if mode == "flat" and bridge == "off":
+    if not uses_legacy_grades(spec, roads):
         if any("grade_half_units" in segment for segment in roads.get("segments", ())):
             raise ValueError("unexpected grade profile on flat roads")
+        if "bridge" in roads:
+            feet = manifest["world"]["feet_y"]
+            if any(node["world_pos"][1] != feet for node in roads["nodes"]):
+                raise ValueError("incorrect junction height")
+            if any(p[1] != feet for seg in roads["segments"] for p in seg["centerline"]):
+                raise ValueError("incorrect endpoint height")
         return {}
     world = manifest["world"]
     nodes, profiles, pavement = grade_plan(roads, world["spawn_pos"], mode,

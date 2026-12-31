@@ -35,7 +35,8 @@ class RouteDiversityTest(unittest.TestCase):
                     self.assertEqual(route["route_id"], record["route_id"])
                     self.assertEqual(stats["path"]["num_steps"], route["num_steps"])
                     self.assertEqual(stats["instruction"]["ordinals"][0]["rank"], 4)
-                    self.assertTrue(all("fourth windmill" in i["text"] for i in record["instructions"]))
+                    self.assertTrue(all("fourth timber-framed windmill" in i["text"]
+                                        for i in record["instructions"]))
                 return data, prompts, report.get("diversity")
 
             original, prior, disabled = run("off", False)
@@ -85,7 +86,10 @@ class OrdinalWorldTest(unittest.TestCase):
                 self.assertIsNotNone(span)
                 self.assertEqual(span, meta["counted_visible_spans"][i])
             for variant in row["instructions"]:
-                self.assertIn("the fourth windmill on your " + meta["ordinal_side"], variant["text"])
+                noun = meta["ordinal_name"]
+                self.assertIn(noun, {"windmill with white sails", "red brick windmill"})
+                self.assertIn(f"the fourth {noun} on your " + meta["ordinal_side"], variant["text"])
+                self.assertIn(f"count each {noun} on your " + meta["ordinal_side"], variant["text"])
         self.assertEqual(sides, {"left", "right"})
 
     def test_context_scope_config_keys_and_fresh_replay(self):
@@ -150,8 +154,9 @@ class OrdinalWorldTest(unittest.TestCase):
         route = self.routes["routes"][0]
         row = self.saved["routes"][0]
         variant = deepcopy(row["instructions"][0])
+        self.assertIn("the fourth ", variant["text"])
         for part in [variant, *variant["sentences"]]:
-            part["text"] = part["text"].replace("fourth windmill", "second windmill")
+            part["text"] = part["text"].replace("the fourth ", "the second ")
         ends = list(accumulate(route["edge_distances"]))
         with self.assertRaisesRegex(ValueError, "ordinal landmark text"):
             check_sentence_windows(route, variant, row["events"], ends, False)

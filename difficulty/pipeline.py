@@ -136,6 +136,9 @@ def _route_features(route, network, forks):
 
 def generate(map_dir, plan, *, reuse_world=False):
     """Generate the world once, then require all five criteria on each same path."""
+    required_feature = plan.get("path_limits", {}).get("require_feature")
+    if "terrain" in plan["world"] or required_feature not in (None, "fork", "bridge"):
+        raise ValueError("New maps use level roads. Only fork and bridge can be required.")
     root = Path(map_dir).expanduser().absolute()
     if root.is_symlink():
         raise ValueError("A symlink cannot be a generation target")
@@ -154,8 +157,7 @@ def generate(map_dir, plan, *, reuse_world=False):
     network = manifest.get("road_network", {})
     forks = {"road:"+n["node_id"]: "road:"+n["stem_node"] for n in network.get("nodes", ())
              if n.get("junction_type") == "y_fork"}
-    required_feature = plan.get("path_limits", {}).get("require_feature")
-    measure = required_feature or forks or "bridge" in network or "terrain" in manifest.get("spec", {})
+    measure = required_feature or forks or "bridge" in network
     required_gaps = set(GAP_MODES.get(plan["world"].get("obstacle_mode"), ()))
     folder, _ = reserve_output(root, cfg.output_dir)
     instructions = InstructionConfig(root, routes_path=folder / "routes.json",
@@ -182,8 +184,6 @@ def generate(map_dir, plan, *, reuse_world=False):
             return "duplicate_trajectory"
         if measure:
             metrics = _route_features(candidate, network, forks)
-            if required_feature == "slope" and metrics["ascent"] + metrics["descent"] == 0:
-                return "no_slope_on_route"
             if required_feature == "fork" and not metrics["fork_count"]:
                 return "no_forward_fork_on_route"
             if required_feature == "bridge" and not metrics["bridge"]:
