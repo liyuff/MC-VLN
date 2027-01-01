@@ -112,6 +112,7 @@ class InstructionConfig:
     wording_set: str = "classic"
     wording_version: int = 2  # Only v1 replay renders grade cues from archived paths.
     count_prompt_version: int = 2  # v1 replay announces the ordinal at the target only.
+    endpoint_version: int = 2  # v1 predates entrance and walkway boundary cues.
 
     def __post_init__(self) -> None:
         if type(self.count_prompt_version) is not int or self.count_prompt_version not in (1, 2):
@@ -159,6 +160,8 @@ class InstructionConfig:
             raise ValueError("invalid visibility settings")
 
     def _resolve_road_options(self) -> None:
+        if type(self.endpoint_version) is not int or self.endpoint_version not in (1, 2):
+            raise ValueError("unsupported endpoint_version")
         if type(self.feature_version) is not int or self.feature_version not in (1, 2):
             raise ValueError("unsupported feature_version")
         if type(self.variant_version) is not int or self.variant_version not in (1, 2):
@@ -237,6 +240,7 @@ class InstructionConfig:
             **({"ordinal_mode": self.ordinal_mode} if self.ordinal_mode is not None else {}),
             "visibility": dict(self.visibility),
             "spur_turn_version": self.spur_turn_version,
+            "endpoint_version": self.endpoint_version,
             "connector_turn_version": self.connector_turn_version,
             "variant_version": self.variant_version,
             "feature_version": self.feature_version,

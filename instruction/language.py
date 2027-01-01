@@ -246,6 +246,11 @@ def _check_probability(combine_probability: float) -> None:
         raise ValueError("combine_probability must be between 0 and 1.")
 
 
+def arrival_reference(slots: Record) -> Optional[str]:
+    """A specific stopping point takes precedence over the landmark it faces."""
+    return slots.get("goal_ref") or slots.get("building_ref")
+
+
 def _road_feature(slots: Record, fallback: str) -> str:
     """Use the approach-relative road shape without replacing a named goal."""
     if fallback not in ("the intersection", "the next intersection", "the bend"):
@@ -306,7 +311,7 @@ def _spatial_match(window, target, landmark, groups, patterns):
             slots.update(landmark_ref=ref, landmark_event_id=landmark["event_id"])
             locator = turn_locator(ref, location)
     if target["type"] == "ARRIVE":
-        goal = facts.get("building_ref") or facts.get("goal_ref")
+        goal = arrival_reference(facts)
         if not goal:
             return None
         group = "SPUR_STOP" if target["metadata"].get("stop_after_turn") else "ARRIVE_AT"

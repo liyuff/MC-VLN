@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from copy import deepcopy
 
+from .language import arrival_reference
 from .obstacles import mirror_obstacles
 
 from common.interactions import mirror_interactions
@@ -36,7 +37,7 @@ def _approach(arrival, last):
             slots["maneuver"] = text
             text = "Go past " + slots["approach_ref"] + ", then continue to " + slots["goal_ref"] + "."
         return text, slots
-    target = arrival["slots"].get("building_ref") or arrival["slots"].get("goal_ref")
+    target = arrival_reference(arrival["slots"])
     if arrival["metadata"]["goal_kind"] == "building_entrance" and target:
         target = f"the entrance to {target}"
     target = target or "the end of this stretch"

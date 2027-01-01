@@ -60,6 +60,7 @@ def verify_instructions(config: InstructionConfig, *, anchors=None, _publishing=
                      obstacle_hint=settings.get("obstacle_hint", "off"),
                      road_choice_version=settings.get("road_choice_version", 1),
                      spur_turn_version=settings.get("spur_turn_version", 1),
+                     endpoint_version=settings.get("endpoint_version", 1),
                      connector_turn_version=settings.get("connector_turn_version", 1),
                      variant_version=settings.get("variant_version", 1),
                      feature_version=settings.get("feature_version", 1),

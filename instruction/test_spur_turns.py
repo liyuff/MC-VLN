@@ -1,8 +1,11 @@
 """A spur endpoint is not an instruction to keep searching for a main T-junction."""
+import json
 import unittest
+from dataclasses import replace
+from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
-from . import InstructionConfig, generate_from_data
+from . import InstructionConfig, generate_from_data, verify_instructions
 from .return_to_start import RETURN_CUE
 from .validation import check_record
 
@@ -78,6 +81,75 @@ class DestinationPathTest(unittest.TestCase):
         self.assertEqual(first["group_id"], "SPUR_TURN")
         self.assertEqual(last["group_id"], "ARRIVE_IN_FRONT")
         self.assertIn("in front of the entrance", last["text"])
+
+    def test_walkway_stop_is_not_merged_into_the_turn(self):
+        self.cfg.num_variants = 3
+        for template, ref in (
+            ("mcvln:local_landmarks/snowy/holiday_tree", "the Christmas tree"),
+            ("mcvln:nature/beach_oasis/desert_lagoon_beach_oasis", "the palm trees around the lagoon"),
+        ):
+            self.target.update(template_id=template, building_ref=ref)
+            for wording in ("classic", "expanded"):
+                with self.subTest(template=template, wording=wording):
+                    self.cfg.wording_set = wording
+                    out = self.generate()
+                    goal = out["events"][-1]
+                    self.assertEqual(goal["slots"]["building_ref"], ref)
+                    self.assertNotIn("stop_after_turn", goal["metadata"])
+                    for variant in out["instructions"]:
+                        last = variant["sentences"][-1]
+                        self.assertEqual(last["path_span"], [12, 16])
+                        self.assertIn("the start of the wooden walkway leading to " + ref, last["text"])
+                        self.assertEqual(last["landmark_mentions"][0]["building_id"], "p")
+
+    def test_passage_entrance_for_stops_and_turnarounds(self):
+        del self.route["goal_building_id"]
+        self.cfg.wording_set = "expanded"
+        self.cfg.granularity = "natural"
+        self.cfg.num_variants = 3
+        for template, ref, cue in (
+            ("mcvln:chinese/archway/desert_single_span_chinese_archway", "the gray stone archway",
+             "the near side of the gray stone archway"),
+            ("mcvln:road_structure/city_gate/desert_sandstone_city_gate", "the sandstone gate",
+             "the entrance to the sandstone passage"),
+        ):
+            self.target.update(template_id=template, building_ref=ref)
+            for returning in (False, True):
+                with self.subTest(template=template, returning=returning):
+                    self.cfg.return_to_start = returning
+                    out = self.generate()
+                    for variant in out["instructions"]:
+                        point = variant["sentences"][-2 if returning else -1]
+                        self.assertEqual(point["path_span"], [12, 16])
+                        self.assertIn(cue, point["text"])
+                        if returning:
+                            self.assertEqual(variant["sentences"][-1]["group_id"], "RETURN_TO_START")
+                            self.assertNotIn("stop", point["text"].lower())
+
+    def test_walkway_needs_the_reviewed_template_and_its_actual_approach(self):
+        self.target["template_id"] = "mcvln:nature/beach_oasis/plains_palm_beach_oasis"
+        self.assertNotIn("walkway", self.generate()["instructions"][0]["text"])
+        self.target["template_id"] = "mcvln:nature/beach_oasis/desert_lagoon_beach_oasis"
+        self.entry["connected_road_segment_id"] = "other"
+        self.assertNotIn("walkway", self.generate()["instructions"][0]["text"])
+        self.entry.update(connected_road_segment_id="bc", door_world_positions=[[-6, 5, 0]])
+        self.assertNotIn("walkway", self.generate()["instructions"][0]["text"])
+
+    def test_replay_before_boundary_cues(self):
+        self.target["template_id"] = "mcvln:nature/beach_oasis/desert_lagoon_beach_oasis"
+        with self.assertRaisesRegex(ValueError, "endpoint_version"):
+            replace(self.cfg, endpoint_version=True)
+        with TemporaryDirectory() as folder:
+            cfg = InstructionConfig(folder, seed=42, landmark_mode="voxel", endpoint_version=1)
+            cfg.manifest_path.write_text(json.dumps(self.world), encoding="utf-8")
+            cfg.routes_path.parent.mkdir(parents=True, exist_ok=True)
+            cfg.routes_path.write_text(json.dumps(self.route), encoding="utf-8")
+            saved = generate_from_data(self.world, self.route, cfg).to_dict()
+            self.assertNotIn("walkway", saved["routes"][0]["instructions"][0]["text"])
+            del saved["config"]["endpoint_version"]
+            cfg.output_path.parent.mkdir(parents=True, exist_ok=True)
+            cfg.output_path.write_text(json.dumps(saved), encoding="utf-8")
+            self.assertEqual(verify_instructions(replace(cfg, endpoint_version=2))["num_instructions"], 1)
 
     def test_ordinary_t_and_old_replay_keep_the_original_junction(self):
         self.cfg.spur_turn_version = 1

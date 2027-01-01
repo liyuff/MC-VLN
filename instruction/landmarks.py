@@ -10,6 +10,17 @@ from .relations import _axis, _delta, turn_landmark_relation
 
 _GENERIC = {"the building", "the roadside decoration", "the meeting point"}
 
+# Reviewed street connections. Other arches can open onto plazas, and not
+# every palm tree template has a wooden walkway.
+_PASSAGE_ENTRIES = {
+    "mcvln:chinese/archway/desert_single_span_chinese_archway": "the near side of the gray stone archway",
+    "mcvln:road_structure/city_gate/desert_sandstone_city_gate": "the entrance to the sandstone passage",
+}
+_WOODEN_WALKWAYS = {
+    "mcvln:nature/beach_oasis/desert_lagoon_beach_oasis",
+    "mcvln:local_landmarks/snowy/holiday_tree",
+}
+
 
 def _key(ref):
     return " ".join(ref.casefold().split()).removeprefix("the ")
@@ -134,6 +145,44 @@ class LandmarkPlanner:
         event.metadata["landmark"] = info
         return info
 
+    def _spur_destination(self, last, goal):
+        """Resolve a final approach by position, even for a road-node turnaround."""
+        ids = last.source_ids.get("road_segment_ids") or ()
+        if last.type != "FOLLOW" or goal.type != "ARRIVE" or len(ids) != 1:
+            return None
+        sid = ids[0]
+        spur = self.scene.segments.get(sid, {})
+        bid = spur.get("target_building_id")
+        building = self.scene.buildings.get(bid)
+        if (spur.get("kind") != "spur" or not building or goal.source_ids.get("building_id", bid) != bid
+                or building.get("worldgen_tier") == "prop" or building.get("structure_kind") == "prop"):
+            return None
+        for entry in self.scene.building_entrances.get(bid, ()):
+            if (entry.get("connected_road_segment_id") == sid
+                    and tuple(entry.get("approach_world_pos") or ()) == tuple(goal.world_pos)):
+                return bid, building, entry
+        return None
+
+    def plan_endpoint(self, events):
+        """Locate the stopping boundary independently of turn and ordinal wording."""
+        if len(events) < 2:
+            return
+        goal = events[-1]
+        target = self._spur_destination(events[-2], goal)
+        if not target:
+            return
+        _, building, entry = target
+        if entry.get("role") != "street_connection" or entry.get("door_world_positions"):
+            return
+        template = building.get("template_id")
+        kind = goal.metadata["goal_kind"]
+        if (kind == "road_endpoint" and template in _PASSAGE_ENTRIES
+                and goal.slots.get("goal_ref") == "the end of the road"):
+            goal.slots["goal_ref"] = _PASSAGE_ENTRIES[template]
+        elif kind == "building" and template in _WOODEN_WALKWAYS:
+            # Keep the original landmark (including "that" after counting) for verification.
+            goal.slots["goal_ref"] = "the start of the wooden walkway leading to " + goal.slots["building_ref"]
+
     def plan_spur_turn(self, route, events, *, returning):
         """Describe a final move off the main road, keeping the original path and timing."""
         if len(events) < 3 or self.scene.ordinal_mode == "on":
@@ -149,19 +198,12 @@ class LandmarkPlanner:
             return
         incoming = self.scene.segments.get(turn.source_ids.get("incoming_segment_id"), {})
         sid = turn.source_ids.get("outgoing_segment_id")
-        spur = self.scene.segments.get(sid, {})
-        if (incoming.get("kind") != "main" or spur.get("kind") != "spur"
-                or last.source_ids.get("road_segment_ids") != [sid]):
+        if incoming.get("kind") != "main" or last.source_ids.get("road_segment_ids") != [sid]:
             return
-        bid = spur.get("target_building_id")
-        building = self.scene.buildings.get(bid)
-        # A turnaround may be recorded as a road endpoint, without a building ID.
-        if (not building or building.get("worldgen_tier") == "prop" or building.get("structure_kind") == "prop"
-                or goal.source_ids.get("building_id", bid) != bid
-                or not any(e.get("connected_road_segment_id") == sid
-                           and tuple(e.get("approach_world_pos") or ()) == tuple(goal.world_pos)
-                           for e in self.scene.building_entrances.get(bid, ()))):
+        target = self._spur_destination(last, goal)
+        if not target:
             return
+        bid, building, _ = target
         # Keep existing turn landmarks and ordinals. An earlier "go past …"
         # confirmation is retained as the prefix of the new maneuver.
         edge = [e for e in events if e.metadata["edge_index"] == turn.metadata["edge_index"]]
@@ -190,7 +232,7 @@ class LandmarkPlanner:
         turn.metadata["landmark"] = dict(info, status="selected")
         # Preserve separate time spans for the turn and stop, even in one sentence.
         if (not returning and goal.metadata["goal_kind"] == "building"
-                and goal.slots.get("building_ref") == ref):
+                and goal.slots.get("building_ref") == ref and "goal_ref" not in goal.slots):
             turn.metadata["joined_stop"] = True
             goal.metadata["stop_after_turn"] = turn.event_id
 

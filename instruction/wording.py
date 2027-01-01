@@ -5,7 +5,7 @@ from typing import NamedTuple
 
 from .count_prompts import selected_counts
 from .intervals import bridge_in_count, counted_run
-from .language import _make_rng, _road_feature, _with_side, turn_locator
+from .language import _make_rng, _road_feature, _with_side, arrival_reference, turn_locator
 from .obstacles import _action, _crossings, _ordered_actions, _spoken
 from .phrases import (STYLES, _cap, _lower, approach, bridge_approach, bridge_command,
                       count_context, forms)
@@ -143,7 +143,7 @@ def _maneuvers(cue, window, style, deck, *, early_count=False):
                     if key in slots and slots[key].strip().casefold() != locator.casefold():
                         raise ValueError("turn locator disagrees with its landmark")
     if group in ("ARRIVE_AT", "ARRIVE_IN_FRONT", "WAYPOINT") and target["type"] in ("ARRIVE", "WAYPOINT"):
-        goal = facts.get("building_ref") or facts.get("goal_ref")
+        goal = arrival_reference(facts)
         if target["metadata"].get("goal_kind") == "building_entrance" and goal:
             goal = "the entrance to " + goal
         goal = _road_feature(facts, goal) if goal else "the end of this stretch"

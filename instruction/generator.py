@@ -329,6 +329,8 @@ class _InstructionBatch:
                     scene, planner, route, events, config, world_id, route_id)
                 if choice_counts["selected"] < config.min_road_relation_decisions:
                     raise _LandmarkShortfall(world_id, route_id, "too_few_road_relation_decisions", 0)
+            if planned and config.endpoint_version == 2:
+                planner.plan_endpoint(events)
             if (planned and config.spur_turn_version == 2
                     and "SPUR_TURN" in library.get("edge_templates", {})):
                 planner.plan_spur_turn(route, events, returning=config.return_to_start)

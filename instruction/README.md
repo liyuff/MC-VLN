@@ -33,6 +33,8 @@ python -m instruction --map-dir dataset/.staging/maps/map_42 --output-dir instru
 - `--return-to-start` 始终保留一个完整的返程提示，要求沿原路返回并在起点停下，不列出中间动作。
 - 扩展版的 `config.wording_set` 和各版本的 `wording_style` 随文件保存。新扩展指令写入 `wording_version=2`。复验无版本号的旧扩展指令时按原规则还原坡向。缺少 `wording_set` 的历史文件按 `classic` 处理。自定义道路名中的复合动作、门口衔接、部分停车连句和长计数直行仍可沿用原句。极短路线的可用表达不足时检查 `duplicate_of`。
 
+- 新指令使用 `endpoint_version=2`。当最后一段支路连接已核验的入口，且示范停点与入口位置一致时，灰石拱门和砂岩通道用入口近端指明停点或折返点。圣诞树和潟湖边棕榈树的指令明确要求在通往树的木道起点停下。只改变表述，原地标、路线、计数与返程动作保留。缺少该版本号的历史文件按 v1 复验。
+
 ## 难度批次的指令版本
 
 使用 `python -m difficulty` 生成的完整批次保留原始路线、指令与报告。再次生成指令时，默认写到该批次的 `instruction_versions/version_000001/`，按次递增。原始指令仍是默认采集和复验的对象。显式指定独立 `--output-dir` 时以指定目录为准。普通路线批次沿用已有行为。
